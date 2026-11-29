@@ -5,6 +5,7 @@ import { PROFILES, getProfile } from './profiles.js'
 export const PIPELINES: Record<string, readonly JobStage[]> = Object.fromEntries(Object.values(PROFILES).map((p) => [p.id, p.stages]))
 
 export function pipelineFor(profile: string): readonly JobStage[] {
+  if (profile === 'tracker_scene_clip') return ['ASSET']
   return getProfile(profile).stages
 }
 
@@ -16,6 +17,7 @@ export function nextStage(profile: string, stage: JobStage): JobStage | null {
 }
 
 export function firstStage(profile: string, hasPlan: boolean): JobStage {
+  if (profile === 'tracker_scene_clip') return 'ASSET'
   const p = getProfile(profile)
   return hasPlan && p.resumeWithPlanAt ? p.resumeWithPlanAt : p.stages[0]
 }

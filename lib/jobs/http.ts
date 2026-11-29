@@ -1,3 +1,4 @@
+import { clipHttp, readClip } from './sceneClip.js'
 import { styleApprovalRef, imageStyleFeatures, thumbnailTextOf, parseLongformThumbnailStyle } from '../generative/styleApproval.js'
 import { summaryUsd } from '../generative/usageLedger.js'
 import { wisdomUploadText } from '../generative/wisdomUploadText.js'
@@ -187,6 +188,24 @@ export function createJobsHttp(deps: JobsDeps) {
       const workspaceId = workspaceOf(req)
       const input: any = req.method === 'GET' ? req.query || {} : req.body && typeof req.body === 'object' ? req.body : {}
       let taskType = String(input.taskType || '')
+      if (taskType === 'job_scene_clip_download') {
+        if (req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED','POST required')
+        const store = await deps.getStore()
+        const job = await store.getJob(String(input.jobId || ''),workspaceId)
+        if (job?.profile !== 'tracker_scene_clip' || job.status !== 'COMPLETE') throw new JobError('NOT_FOUND','영상이 없습니다.')
+        const run = await store.getLatestSucceeded(job.id,'ASSET')
+        const data = run?.outputRef && await readClip(deps.blobs,run.outputRef)
+        if (!data) throw new JobError('NOT_FOUND','영상 파일이 없습니다.')
+        return res.type('video/mp4').send(data)
+      }
+      if (taskType === 'job_scene_clip' || taskType === 'job_scene_clip_status') {
+        if (req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED','POST required')
+        try { return res.status(200).json({ok:true,...await clipHttp(await deps.getStore(),deps.blobs,workspaceId,input)}) }
+        catch (e) {
+          if (e instanceof ApprovalError) return res.status(e.code === 'APPROVAL_USED' ? 409 : 402).json({ok:false,error:{code:e.code,message:e.message},...e.extra})
+          throw e
+        }
+      }
       if (taskType === TTS_CLIPS_TASK || taskType === TTS_ASSEMBLE_TASK) {
         if (req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED', `${taskType} requires POST`)
         try {

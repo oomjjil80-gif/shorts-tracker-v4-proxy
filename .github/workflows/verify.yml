@@ -99,7 +99,10 @@ jobs:
           MODULE_ORDER_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^worker/modules/features[.]ts$' || true)"
           EPISODE_SYNC_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/sync/\[\.\.\.path\]\.ts|lib/objectStorage\.ts|tools/episode-sync-(contract\.test\.mjs|revision\.test\.ts)|\.github/workflows/verify\.yml)$' || true)"
           EPISODE_SYNC_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^api/sync/\[\.\.\.path\]\.ts$' || true)"
-          if [ -z "$EPISODE_SYNC_OTHER" ] && [ -n "$EPISODE_SYNC_PRESENT" ]; then
+          CLIP_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(sceneClip|http|pipeline|store)\.ts|worker/runJob\.ts|tools/scene-clip\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
+          if [ -z "$CLIP_OTHER" ] && grep -qx 'lib/jobs/sceneClip.ts' <<< "$CHANGED" && grep -qx 'tools/scene-clip.test.ts' <<< "$CHANGED"; then
+            echo "mode=scene-clip" >> "$GITHUB_OUTPUT"
+          elif [ -z "$EPISODE_SYNC_OTHER" ] && [ -n "$EPISODE_SYNC_PRESENT" ]; then
             echo "mode=episode-sync" >> "$GITHUB_OUTPUT"
           elif [ -z "$MODULE_ORDER_OTHER" ] && [ -n "$MODULE_ORDER_PRESENT" ]; then
             echo "mode=module-order" >> "$GITHUB_OUTPUT"
@@ -151,6 +154,10 @@ jobs:
           else
             echo "mode=full" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Scene clip and shared approval / worker regressions
+        if: steps.scope.outputs.mode == 'scene-clip'
+        run: npx tsx --test tools/scene-clip.test.ts tools/paid-approval.test.ts tools/block-engine.test.ts
 
       - name: Verify shared feature order (focused, free)
         if: steps.scope.outputs.mode == 'module-order'
