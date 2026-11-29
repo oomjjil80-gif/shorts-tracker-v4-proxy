@@ -52,7 +52,7 @@ function unavailableClipStatus(input: any, storageUnavailable: boolean) {
     storageUnavailable && '영상 작업 DB 사용 한도가 초과되어 생성·조회를 진행할 수 없습니다.',
     !permissionVerified && permissionMessage,
   ].filter(Boolean).join(' ')
-  return {status:'UNAVAILABLE',permissionVerified,estimate,message}
+  return {status:'UNAVAILABLE' as const,permissionVerified,estimate,message}
 }
 
 // Mirrors storyboardInputDigest for the server-owned episode snapshot (including uploaded boards).
@@ -169,7 +169,7 @@ export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string,
     }
     return { recovered: true, status: job.status, jobId: job.id, url }
   }
-  if (statusOnly) return hasVideoPermission() ? {status:'NOT_STARTED'} : unavailableClipStatus(input,false)
+  if (statusOnly) return hasVideoPermission() ? {status:'NOT_STARTED' as const} : unavailableClipStatus(input,false)
   const {spec,quote} = clipTerms(ws,input)
   requireVideoPermission()
   await verifyMaster(blobs,ws,spec)

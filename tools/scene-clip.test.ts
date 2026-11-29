@@ -55,7 +55,8 @@ test('explicit approval, one paid submission and immutable R2 recovery',async()=
   const a=await exec.run(ctx), b=await exec.run(ctx)
   assert.equal(a.outputHash,b.outputHash)
   assert.deepEqual(await blobs.getBytes(a.outputRef!),fakeMp4)
-  assert.equal((await clipHttp(store,blobs,ws,input)).recovered,true)
+  const recovered=await clipHttp(store,blobs,ws,input)
+  assert.ok('recovered' in recovered && recovered.recovered)
   assert.equal(calls,1)
 })
 test('lost submit response never submits again',async()=>{
