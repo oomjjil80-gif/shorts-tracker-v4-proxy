@@ -30,7 +30,9 @@ async function setup() {
   await assert.rejects(clipHttp(store,blobs,ws,input),(e:any)=>{approval=e.extra;return e.code==='COST_APPROVAL_REQUIRED'})
   assert.equal(job,undefined)
   await clipHttp(store,blobs,ws,{...input,costApproved:true,approvedUsd:approval.estimate.usd,approvalId:approval.approval.approvalId})
-  return {blobs,job,store}
+  const queued=await store.getJobByIdempotencyKey()
+  assert.ok(queued)
+  return {blobs,job:queued,store}
 }
 test('selected scene quote, workspace scope and single-stage job',()=>{
   assert.equal(clipTerms(ws,input).quote.calls,1)
