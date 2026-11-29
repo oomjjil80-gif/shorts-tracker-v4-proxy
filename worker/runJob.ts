@@ -1,3 +1,4 @@
+import { clipExecutor, clipProfile } from '../lib/jobs/sceneClip.js'
 import type { JobStore } from '../lib/jobs/store.js'
 import type { JobBlobStore } from '../lib/jobs/blobs.js'
 import { LeaseLostError, type Job } from '../lib/jobs/types.js'
@@ -32,7 +33,7 @@ export async function runOnce(deps: RunDeps): Promise<RunOutcome> {
   const executors = new Map(deps.executors.map((e) => [e.stage, e]))
   const job = await store.claimJob({ workerId, stages: [...executors.keys()], leaseMs, canGate: !!deps.blocks })
   if (!job) return { ran: false }
-  const exec = executors.get(job.stage)!
+  const exec = job.profile === clipProfile ? clipExecutor() : executors.get(job.stage)!
 
   // Recipe gate: runs before the budget check and before any paid call. A job without a recipe is never touched (PASS).
   let gate: Awaited<ReturnType<BlockGate['before']>> = { kind: 'PASS' }

@@ -123,7 +123,7 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
 
     // this workspace's jobs, newest first (the phone keeps only a local list; this is how it finds them again)
     async listJobs(workspaceId: string, limit = 50): Promise<Job[]> {
-      const r = await db.query('SELECT * FROM production_jobs WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT $2', [workspaceId, Math.max(1, Math.min(200, Math.floor(limit)))])
+      const r = await db.query("SELECT * FROM production_jobs WHERE workspace_id = $1 AND profile <> 'tracker_scene_clip' ORDER BY created_at DESC LIMIT $2", [workspaceId, Math.max(1, Math.min(200, Math.floor(limit)))])
       return r.rows.map(mapJob)
     },
 
