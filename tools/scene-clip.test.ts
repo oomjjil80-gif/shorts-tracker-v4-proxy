@@ -98,3 +98,24 @@ test('invalid provider MP4 and corrupt R2 never become completed clips',async()=
   await assert.rejects(clipHttp(store,blobs,ws,input),/MP4/)
   assert.equal(calls,1)
 })
+
+test('free status estimates 720p/5s during DB quota exhaustion without approval or work creation', async()=>{
+  const blobs=createMemoryBlobStore()
+  const request={...input,taskType:'job_scene_clip_status'}
+  const unavailable:any={getJobByIdempotencyKey:async()=>{throw Object.assign(new Error('quota'),{code:'53000'})},
+    createJob:async()=>assert.fail('must not create a job')}
+  delete process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT
+  try {
+    const result=await clipHttp(unavailable,blobs,ws,request)
+    assert.equal(result.status,'UNAVAILABLE')
+    assert.equal(result.permissionVerified,false)
+    assert.equal(result.estimate?.usd,0.38)
+    assert.match(result.message || '',/사용 한도.*권한/)
+    const healthy={...unavailable,getJobByIdempotencyKey:async()=>null}
+    const blocked=await clipHttp(healthy,blobs,ws,request)
+    assert.equal(blocked.status,'UNAVAILABLE')
+    assert.match(blocked.message || '',/권한/)
+    await assert.rejects(clipHttp(unavailable,blobs,ws,{...input,costApproved:true}),{code:'53000'})
+    assert.equal(blobs.files.size,0)
+  } finally {process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT=verified}
+})
