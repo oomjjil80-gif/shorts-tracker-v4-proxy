@@ -100,7 +100,7 @@ jobs:
           EPISODE_SYNC_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/sync/\[\.\.\.path\]\.ts|lib/objectStorage\.ts|tools/episode-sync-(contract\.test\.mjs|revision\.test\.ts)|\.github/workflows/verify\.yml)$' || true)"
           EPISODE_SYNC_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^api/sync/\[\.\.\.path\]\.ts$' || true)"
           CLIP_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(sceneClip|http|pipeline|store)\.ts|worker/runJob\.ts|tools/scene-clip\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
-          WORKER_IDLE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(workerWake|http|store|db)\.ts|lib/trending/trending\.ts|server/railwayApi\.ts|worker/(index|waitForWork)\.ts|tools/worker-idle\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
+          WORKER_IDLE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(workerWake|http|store|db)\.ts|lib/trending/trending\.ts|server/railwayApi\.ts|worker/(index|waitForWork)\.ts|tools/(worker-idle|jobs-api)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           if [ -z "$WORKER_IDLE_OTHER" ] && grep -qx 'worker/waitForWork.ts' <<< "$CHANGED"; then
             echo "mode=worker-idle" >> "$GITHUB_OUTPUT"
           elif [ -z "$CLIP_OTHER" ] && grep -qx 'lib/jobs/sceneClip.ts' <<< "$CHANGED" && grep -qx 'tools/scene-clip.test.ts' <<< "$CHANGED"; then

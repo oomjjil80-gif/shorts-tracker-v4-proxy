@@ -113,6 +113,19 @@ async function main() {
         return getSourceAsset(id) as any
       }
       const out = await runOnce({ store, blobs, workerId, executors, resolveSourceAsset, resolveSourceFile: createBlobSourceFileResolver(blobGet as any), leaseMs: 120_000, blocks })
+      const now = Date.now()
+      if (!stopping && trendKey && now >= nextTrendAt && !trendRun) {
+        nextTrendAt = now + COLLECT_EVERY_MS
+        trendRun = collectTrending(db, { apiKey: trendKey, now: new Date(now) }).then((r) => {
+          if (r.ran) console.log(`[worker ${workerId}] [trending] KR=${r.inserted.KR} GLOBAL=${r.inserted.GLOBAL}${r.errors.length ? ` errors=${JSON.stringify(r.errors)}` : ''}`)
+          if (r.nextAt && r.nextAt < nextTrendAt) {
+            nextTrendAt = r.nextAt
+            work.wake()
+          }
+        }).catch((e: any) => {
+          console.error(`[worker ${workerId}] [trending] failed: ${String(e?.message || e).replace(/key=[^&\s]+/g, 'key=[hidden]')}`)
+        }).finally(() => { trendRun = undefined })
+      }
       if (out.ran) {
         idlePollMs = pollMs
         let detail = ''
@@ -127,19 +140,6 @@ async function main() {
         }
         console.log(`[worker ${workerId}] job=${out.jobId} stage=${out.stage} -> ${out.outcome}${detail}`)
       } else if (!stopping) {
-        const now = Date.now()
-        if (trendKey && now >= nextTrendAt && !trendRun) {
-          nextTrendAt = now + COLLECT_EVERY_MS
-          trendRun = collectTrending(db, { apiKey: trendKey, now: new Date(now) }).then((r) => {
-            if (r.ran) console.log(`[worker ${workerId}] [trending] KR=${r.inserted.KR} GLOBAL=${r.inserted.GLOBAL}${r.errors.length ? ` errors=${JSON.stringify(r.errors)}` : ''}`)
-            if (r.nextAt && r.nextAt < nextTrendAt) {
-              nextTrendAt = r.nextAt
-              work.wake()
-            }
-          }).catch((e: any) => {
-            console.error(`[worker ${workerId}] [trending] failed: ${String(e?.message || e).replace(/key=[^&\s]+/g, 'key=[hidden]')}`)
-          }).finally(() => { trendRun = undefined })
-        }
         const nextClaimAt = listener ? await store.nextClaimAt(executors.map(({ stage }) => stage)) : null
         const interval = listener ? IDLE_RECONCILE_MS : idlePollMs
         const scanAt = Math.min(now + interval, nextClaimAt ?? Infinity, nextTrendAt)
