@@ -140,7 +140,7 @@ async function main() {
             console.error(`[worker ${workerId}] [trending] failed: ${String(e?.message || e).replace(/key=[^&\s]+/g, 'key=[hidden]')}`)
           }).finally(() => { trendRun = undefined })
         }
-        const nextClaimAt = listener ? await store.nextClaimAt([...executors.keys()]) : null
+        const nextClaimAt = listener ? await store.nextClaimAt(executors.map(({ stage }) => stage)) : null
         const interval = listener ? IDLE_RECONCILE_MS : idlePollMs
         const scanAt = Math.min(now + interval, nextClaimAt ?? Infinity, nextTrendAt)
         if (!stopping) await work.wait(Math.max(pollMs, scanAt - Date.now()))

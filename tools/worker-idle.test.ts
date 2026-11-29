@@ -12,7 +12,7 @@ test('authenticated POST wakes the worker, probe and rejected callers do not', a
   try {
     const address = server.address()
     assert.ok(address && typeof address !== 'string')
-    const url = 'http://[::1]:' + address.port + WORKER_WAKE_PATH
+    const url = 'http://127.0.0.1:' + address.port + WORKER_WAKE_PATH
     assert.equal(await sendWorkerWake(url, 'wrong'), false)
     assert.equal(await sendWorkerWake(url, 'test-token', 'GET'), true)
     assert.equal(signals, 0)
