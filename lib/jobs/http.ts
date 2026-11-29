@@ -203,6 +203,9 @@ export function createJobsHttp(deps: JobsDeps) {
         try { return res.status(200).json({ok:true,...await clipHttp(await deps.getStore(),deps.blobs,workspaceId,input)}) }
         catch (e) {
           if (e instanceof ApprovalError) return res.status(e.code === 'APPROVAL_USED' ? 409 : 402).json({ok:false,error:{code:e.code,message:e.message},...e.extra})
+          if ((e as {code?: string})?.code === '53000') return res.status(503).json({ok:false,error:{
+            code:'CLIP_STORAGE_UNAVAILABLE',message:'영상 작업 DB 사용 한도가 초과되어 요청을 진행할 수 없습니다.'
+          }})
           throw e
         }
       }

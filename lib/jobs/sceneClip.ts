@@ -23,17 +23,36 @@ export function clipTerms(ws: string, body: any) {
   requireValue(id(projectId) && id(sceneId) && id(runId) && id(board))
   requireValue(typeof masterRef === 'string' && masterRef.startsWith('cardnews/'+ws+'/images/') && /^[a-f0-9]{64}\.(png|jpg|webp)$/.test(masterRef.slice(('cardnews/'+ws+'/images/').length)))
   requireValue(typeof direction === 'string' && direction.trim() && direction.length <= 2400)
-  requireValue(Number.isInteger(seconds) && seconds >= 3 && seconds <= 15 && Object.hasOwn(rates,resolution) && ['9:16','16:9'].includes(aspect))
-  const videoUsd = rates[resolution as keyof typeof rates] * seconds * 12 / 1e6
-  const quote = { task: clipProfile, calls: 1, usd: Math.ceil((videoUsd + 0.03)*100)/100, note: model+' · '+resolution+' · '+seconds+'초 · 1개 (입력 비용 여유분 포함)' }
+  requireValue(['9:16','16:9'].includes(aspect))
+  const quote = estimateClip(seconds,resolution)
   return { spec: {projectId, sceneId, runId, board, master, revision, approvedAt, cloudRevision, masterRef, direction, seconds, resolution, aspect, model}, quote }
 }
-function requireVideoPermission(key = process.env.GEMINI_API_KEY) {
-  // Operator attestation is scoped to the verified production key AND model. Rotation closes the gate.
+function estimateClip(seconds: number, resolution: string) {
+  requireValue(Number.isInteger(seconds) && seconds >= 3 && seconds <= 15 && Object.hasOwn(rates,resolution))
+  const videoUsd = rates[resolution as keyof typeof rates] * seconds * 12 / 1e6
+  return { task: clipProfile, calls: 1, usd: Math.ceil((videoUsd + 0.03)*100)/100, note: model+' · '+resolution+' · '+seconds+'초 · 1개 (입력 비용 여유분 포함)' }
+}
+
+function hasVideoPermission(key = process.env.GEMINI_API_KEY) {
   const fingerprint = key && createHash('sha256').update(model + ':' + key).digest('hex')
-  if (!fingerprint || process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT !== fingerprint) {
-    throw new JobError('BAD_REQUEST', '운영 키의 영상 모델 생성 권한이 확인되지 않았습니다.')
-  }
+  return Boolean(fingerprint && process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT === fingerprint)
+}
+
+const permissionMessage = '운영 키의 영상 모델 생성 권한이 확인되지 않았습니다.'
+
+function requireVideoPermission(key?: string) {
+  if (!hasVideoPermission(key)) throw new JobError('BAD_REQUEST', permissionMessage)
+}
+
+function unavailableClipStatus(input: any, storageUnavailable: boolean) {
+  const permissionVerified = hasVideoPermission()
+  const estimate = input.seconds === undefined && input.resolution === undefined
+    ? undefined : estimateClip(input.seconds,input.resolution)
+  const message = [
+    storageUnavailable && '영상 작업 DB 사용 한도가 초과되어 생성·조회를 진행할 수 없습니다.',
+    !permissionVerified && permissionMessage,
+  ].filter(Boolean).join(' ')
+  return {status:'UNAVAILABLE' as const,permissionVerified,estimate,message}
 }
 
 // Mirrors storyboardInputDigest for the server-owned episode snapshot (including uploaded boards).
@@ -131,7 +150,12 @@ type Plan = {spec: ReturnType<typeof clipTerms>['spec']; approval: Approval}
 export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string, input: any) {
   requireValue(id(input.projectId) && id(input.sceneId) && id(input.runId))
   const key = 'clip:'+input.projectId+':'+input.sceneId+':'+input.runId
-  const job = await store.getJobByIdempotencyKey(ws,key)
+  const statusOnly = input.taskType === 'job_scene_clip_status'
+  const job = await store.getJobByIdempotencyKey(ws,key).catch((error: unknown) => {
+    if (statusOnly && (error as {code?: string})?.code === '53000') return 'storage-quota' as const
+    throw error
+  })
+  if (job === 'storage-quota') return unavailableClipStatus(input,true)
   if (job) {
     requireValue(job.profile === clipProfile)
     let url: string | undefined
@@ -145,7 +169,7 @@ export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string,
     }
     return { recovered: true, status: job.status, jobId: job.id, url }
   }
-  if (input.taskType === 'job_scene_clip_status') return {status:'NOT_STARTED'}
+  if (statusOnly) return hasVideoPermission() ? {status:'NOT_STARTED' as const} : unavailableClipStatus(input,false)
   const {spec,quote} = clipTerms(ws,input)
   requireVideoPermission()
   await verifyMaster(blobs,ws,spec)
