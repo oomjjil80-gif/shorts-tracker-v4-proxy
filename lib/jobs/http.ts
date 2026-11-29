@@ -1,4 +1,4 @@
-import { clipHttp } from './sceneClip.js'
+import { clipHttp, readClip } from './sceneClip.js'
 import { styleApprovalRef, imageStyleFeatures, thumbnailTextOf, parseLongformThumbnailStyle } from '../generative/styleApproval.js'
 import { summaryUsd } from '../generative/usageLedger.js'
 import { wisdomUploadText } from '../generative/wisdomUploadText.js'
@@ -194,7 +194,7 @@ export function createJobsHttp(deps: JobsDeps) {
         const job = await store.getJob(String(input.jobId || ''),workspaceId)
         if (job?.profile !== 'tracker_scene_clip' || job.status !== 'COMPLETE') throw new JobError('NOT_FOUND','영상이 없습니다.')
         const run = await store.getLatestSucceeded(job.id,'ASSET')
-        const data = run?.outputRef && await deps.blobs.getBytes(run.outputRef)
+        const data = run?.outputRef && await readClip(deps.blobs,run.outputRef)
         if (!data) throw new JobError('NOT_FOUND','영상 파일이 없습니다.')
         return res.type('video/mp4').send(data)
       }

@@ -1,14 +1,28 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {createHash} from 'node:crypto'
+import {execFileSync} from 'node:child_process'
 import {createMemoryBlobStore} from '../lib/jobs/blobs.js'
 import {clipExecutor,clipHttp,clipTerms} from '../lib/jobs/sceneClip.js'
 import {firstStage,nextStage} from '../lib/jobs/pipeline.js'
 
-const ws='w', masterRef='cardnews/w/images/'+'a'.repeat(64)+'.png'
-const input={taskType:'job_scene_clip',projectId:'ep1',sceneId:'1',runId:'run1',board:'board1',masterRef,direction:'카메라가 가까워진다',seconds:5,resolution:'720p',aspect:'9:16'}
-const fakeMp4=Buffer.from('0000ftypisom00000000')
+const ws='w', masterRef='cardnews/w/images/'+createHash('sha256').update('image').digest('hex')+'.png'
+const input={taskType:'job_scene_clip',projectId:'ep1',sceneId:'1',runId:'run1',board:'board1',master:'asset',approvedAt:1,revision:'95637c83',cloudRevision:'saved',masterRef,direction:'카메라가 가까워진다',seconds:5,resolution:'720p',aspect:'9:16'}
+const fakeMp4=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=s=32x32:d=0.2','-c:v','mpeg4','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+process.env.GEMINI_API_KEY='mock'
+const verified=createHash('sha256').update('gemini-omni-1.2-flash:mock').digest('hex')
+process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT=verified
+
 async function setup() {
   const blobs=createMemoryBlobStore()
+  const slot='u'+'1'.repeat(32)
+  const ep={id:'ep1',simpleProductionV2:{lockedAt:1,parents:[{index:1,imageAssetId:'asset',direction:input.direction}],
+    masterStoryboardAssetId:'board1',storyboard:{assetId:'board1',approvedAt:1,source:'upload',layout:{v:2,cols:3,rows:4,panels:Array(12).fill([0,0,1,1])}}}}
+  const header=Buffer.from(JSON.stringify({episodes:[ep],assets:[{id:'asset',episodeId:'ep1',offset:0,length:5}]}))
+  const prefix=Buffer.from('SPB1    ');prefix.writeUInt32LE(header.length,4)
+  const bytes=Buffer.concat([prefix,header,Buffer.from('image')])
+  await blobs.putJson('tracker-sync/w/episodes/ep1.json',{episodeId:'ep1',revision:'saved',activeSlot:slot,byteLength:bytes.length})
+  await blobs.putBytes('tracker-sync/w/episodes/ep1/'+slot+'/chunk-0.bin',bytes,'application/octet-stream')
   let job:any
   const store:any={getJobByIdempotencyKey:async()=>job,createJob:async(arg:any)=>({job:job={...arg,id:'job1',status:'QUEUED',stage:'ASSET'}})}
   await blobs.putBytes(masterRef,Buffer.from('image'),'image/png')
@@ -48,5 +62,37 @@ test('lost submit response never submits again',async()=>{
   const ctx:any={job,blobs,signal:new AbortController().signal}
   await assert.rejects(exec.run(ctx))
   await assert.rejects(exec.run(ctx),/uncertain|unknown/)
+  assert.equal(calls,1)
+})
+
+test('unknown key, mismatched saved inputs and changed revision stop before spending',async()=>{
+  const {blobs,store,job}=await setup()
+  const fresh={...store,getJobByIdempotencyKey:async()=>null}
+  for (const patch of [{master:'other'},{direction:'other'},{revision:'other'},{cloudRevision:'old'},{approvedAt:2},
+    {masterRef:masterRef.replace(/[a-f0-9]{64}/,'b'.repeat(64))}]) {
+    await assert.rejects(clipHttp(fresh,blobs,ws,{...input,...patch}),/MASTER/)
+  }
+  delete process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT
+  const exec=clipExecutor(async()=>assert.fail('provider invoked'),'mock')
+  const ctx:any={job,blobs,signal:new AbortController().signal}
+  try {
+    await assert.rejects(clipHttp(fresh,blobs,ws,input),/권한/)
+    await assert.rejects(exec.run(ctx),/권한/)
+  } finally {process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT=verified}
+  assert.equal([...blobs.files.keys()].some(k=>k.startsWith('ai-spend/')),false)
+})
+test('invalid provider MP4 and corrupt R2 never become completed clips',async()=>{
+  const {blobs,job,store}=await setup()
+  const bad=Buffer.from('0000ftypisom0000')
+  const ctx:any={blobs,job,signal:new AbortController().signal}
+  let calls=0
+  const exec=clipExecutor(async()=>{calls++;return Response.json({steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:bad.toString('base64')}]}]})},'mock')
+  await assert.rejects(exec.run(ctx),/MP4/)
+  const outputRef='scene-clips/w/job1.mp4'
+  assert.equal(await blobs.getBytes(outputRef),null)
+  await blobs.putBytes(outputRef,bad,'video/mp4')
+  await assert.rejects(exec.run(ctx),/MP4/)
+  job.status='COMPLETE';store.getLatestSucceeded=async()=>({outputRef})
+  await assert.rejects(clipHttp(store,blobs,ws,input),/MP4/)
   assert.equal(calls,1)
 })

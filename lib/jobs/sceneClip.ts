@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { runFfmpeg } from '../media/ffmpeg.js'
 import { createHash } from 'node:crypto'
 import { ApprovalError, requireApproval, recordSpend, type Approval } from '../generative/paidApproval.js'
 import { executeApprovedScene } from '../sceneWorkerAdapter.js'
@@ -15,15 +19,114 @@ function requireValue(ok: unknown): asserts ok {
   if (!ok) throw new JobError('BAD_REQUEST', '영상 장면 또는 승인 입력을 확인하세요.')
 }
 export function clipTerms(ws: string, body: any) {
-  const { projectId, sceneId, runId, masterRef, direction, seconds, resolution, aspect, board } = body
+  const { projectId, sceneId, runId, masterRef, direction, seconds, resolution, aspect, board, master, revision, approvedAt, cloudRevision } = body
   requireValue(id(projectId) && id(sceneId) && id(runId) && id(board))
   requireValue(typeof masterRef === 'string' && masterRef.startsWith('cardnews/'+ws+'/images/') && /^[a-f0-9]{64}\.(png|jpg|webp)$/.test(masterRef.slice(('cardnews/'+ws+'/images/').length)))
   requireValue(typeof direction === 'string' && direction.trim() && direction.length <= 2400)
   requireValue(Number.isInteger(seconds) && seconds >= 3 && seconds <= 15 && Object.hasOwn(rates,resolution) && ['9:16','16:9'].includes(aspect))
   const videoUsd = rates[resolution as keyof typeof rates] * seconds * 12 / 1e6
   const quote = { task: clipProfile, calls: 1, usd: Math.ceil((videoUsd + 0.03)*100)/100, note: model+' · '+resolution+' · '+seconds+'초 · 1개 (입력 비용 여유분 포함)' }
-  return { spec: {projectId, sceneId, runId, board, masterRef, direction, seconds, resolution, aspect, model}, quote }
+  return { spec: {projectId, sceneId, runId, board, master, revision, approvedAt, cloudRevision, masterRef, direction, seconds, resolution, aspect, model}, quote }
 }
+function requireVideoPermission(key = process.env.GEMINI_API_KEY) {
+  // Operator attestation is scoped to the verified production key AND model. Rotation closes the gate.
+  const fingerprint = key && createHash('sha256').update(model + ':' + key).digest('hex')
+  if (!fingerprint || process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT !== fingerprint) {
+    throw new JobError('BAD_REQUEST', '운영 키의 영상 모델 생성 권한이 확인되지 않았습니다.')
+  }
+}
+
+// Mirrors storyboardInputDigest for the server-owned episode snapshot (including uploaded boards).
+function storyboardRevision(ep: any) {
+  const state=ep.simpleProductionV2
+  const clean=(v:unknown)=>String(v ?? '').replace(/\s+/g,' ').trim()
+  const scenes=state.parents.map((p:any)=>[clean(p.label),clean(p.narration),
+    p.directionStale ? '' : Array.from(clean(p.direction)).slice(0,600).join(''),clean(p.prompt)])
+  const characters=(state.autoProduction?.characters || []).map((c:any)=>{
+    const name=clean(c.name).split(/[/,]/).map(clean).find(Boolean) || clean(c.id)
+    const parts=[['age',c.age],['face',c.face],['hair/fur',c.hair],['build',c.build],['outfit',c.outfit],['colors',c.colors]]
+      .filter(([,v])=>clean(v)).map(([k,v])=>k+' '+clean(v))
+    return name+(clean(c.role)?' ('+clean(c.role)+')':'')+(parts.length?': '+parts.join(', '):'')
+  })
+  const requested=ep.creativeProfile?.requested?.visualStyleProfile
+  const style=requested && requested!=='auto' ? requested : ep.creativeProfile?.resolved?.visualStyleProfile || 'auto'
+  const text=JSON.stringify({scenes,note:clean(state.commonVisualNote),characters,style,title:clean(ep.title),format:state.contentFormat==='longform'?'16:9':'9:16'})
+  let hash=0x811c9dc5
+  for(let i=0;i<text.length;i++) hash=Math.imul(hash^text.charCodeAt(i),0x01000193)>>>0
+  return hash.toString(16).padStart(8,'0')
+}
+
+async function verifyMaster(blobs: JobBlobStore, ws: string, spec: ReturnType<typeof clipTerms>['spec']) {
+  const prefix = 'tracker-sync/'+ws+'/episodes/'+spec.projectId
+  const manifest = await blobs.getJson<any>(prefix+'.json')
+  const mismatch = () => new JobError('BAD_REQUEST','승인된 에피소드 클라우드 저장본과 MASTER 또는 연출이 일치하지 않습니다.')
+  if (!manifest || manifest.episodeId !== spec.projectId || !spec.cloudRevision || manifest.revision !== spec.cloudRevision) throw mismatch()
+  const chunkSize = 2 * 1024 * 1024
+  const legacy = manifest.object && manifest.object.startsWith(prefix+'/legacy/') ? await blobs.getBytes(manifest.object) : null
+  if (!legacy && !/^u[a-f0-9]{32}$/.test(manifest.activeSlot)) throw mismatch()
+  const chunk = (index: number) => blobs.getBytes(prefix+'/'+manifest.activeSlot+'/chunk-'+index+'.bin')
+  const first = legacy || await chunk(0)
+  if (!first || first.length < 8 || first.toString('ascii',0,4) !== 'SPB1') throw mismatch()
+  async function readRange(start: number, length: number) {
+    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length < 1 ||
+        start+length > manifest.byteLength || length > 32*1024*1024) throw mismatch()
+    if (legacy) return legacy.subarray(start,start+length)
+    const pieces: Buffer[] = []
+    for (let position=start; position<start+length;) {
+      const index = Math.floor(position/chunkSize), offset = position%chunkSize
+      const data = index === 0 ? first : await chunk(index)
+      const count = Math.min(chunkSize-offset,start+length-position)
+      if (!data || data.length < offset+count) throw mismatch()
+      pieces.push(data.subarray(offset,offset+count))
+      position += count
+    }
+    return Buffer.concat(pieces)
+  }
+  const headerLength = first.readUInt32LE(4)
+  const header = JSON.parse((await readRange(8,headerLength)).toString())
+  const ep = header.episodes?.[0], state = ep?.simpleProductionV2, board = state?.storyboard
+  const parent = state?.parents?.find((p:any)=>String(p.index)===spec.sceneId)
+  const direction = Array.from(String(parent?.direction ?? parent?.sceneDirection ?? '').replace(/\s+/g,' ').trim()).slice(0,600).join('')
+  const layout = board?.layout
+  if (ep?.id !== spec.projectId || !state?.lockedAt || !parent || parent.directionStale || direction !== spec.direction ||
+      storyboardRevision(ep) !== spec.revision || parent.imageAssetId !== spec.master || state.masterStoryboardAssetId !== spec.board || board?.assetId !== spec.board ||
+      !board.approvedAt || board.approvedAt !== spec.approvedAt || layout?.v !== 2 || layout?.panels?.length !== 12 ||
+      layout.cols * layout.rows !== 12 || !layout.panels.every((b:any)=>Array.isArray(b) && b.length===4 &&
+        b.every((v:any)=>Number.isFinite(v) && v>=0 && v<=1) && b[2]>b[0] && b[3]>b[1]) ||
+      (board.source==='generated' && board.inputDigest !== spec.revision) ||
+      (state.contentFormat==='longform'?'16:9':'9:16') !== spec.aspect) throw mismatch()
+  const asset = header.assets?.find((a:any)=>a.id===spec.master && a.episodeId===ep.id)
+  if (!asset || !Number.isSafeInteger(asset.offset) || asset.offset < 0) throw mismatch()
+  const image = await readRange(8+headerLength+asset.offset,asset.length)
+  const digest = createHash('sha256').update(image).digest('hex')
+  if (!spec.masterRef.startsWith('cardnews/'+ws+'/images/'+digest+'.')) throw mismatch()
+  return image
+}
+
+async function validateVideo(bytes: Buffer, signal?: AbortSignal) {
+  const invalid = () => new JobError('BAD_REQUEST','재생 가능한 MP4 영상이 없습니다.')
+  if (bytes.length<16 || bytes.toString('ascii',4,8)!=='ftyp') throw invalid()
+  const dir = await mkdtemp(join(tmpdir(),'scene-clip-'))
+  try {
+    const path = join(dir,'clip.mp4')
+    await writeFile(path,bytes)
+    const result = await runFfmpeg(['-v','error','-xerror','-protocol_whitelist','file','-f','mov','-i',path,
+      '-map','0:v:0','-an','-progress','pipe:1','-f','null','-'],{signal,timeoutMs:60000})
+    if (result.code !== 0 || result.stderr.trim() || !/^frame=[1-9]\d*$/m.test(result.stdout.toString())) throw invalid()
+  } finally { await rm(dir,{recursive:true,force:true}) }
+}
+
+export async function readClip(blobs: JobBlobStore, path: string) {
+  const bytes = await blobs.getBytes(path)
+  if (!bytes) throw new JobError('NOT_FOUND','영상 파일이 없습니다.')
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  if (await blobs.getJson(path+'.decoded') !== hash) {
+    await validateVideo(bytes)
+    await blobs.putJson(path+'.decoded',hash)
+  }
+  return bytes
+}
+
 type Plan = {spec: ReturnType<typeof clipTerms>['spec']; approval: Approval}
 export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string, input: any) {
   requireValue(id(input.projectId) && id(input.sceneId) && id(input.runId))
@@ -34,13 +137,18 @@ export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string,
     let url: string | undefined
     if (job.status === 'COMPLETE') {
       const run = await store.getLatestSucceeded(job.id,'ASSET')
-      if (run?.outputRef) url = (await blobs.presign?.(run.outputRef))?.url
+      if (run?.outputRef) {
+        await readClip(blobs,run.outputRef)
+        url = (await blobs.presign?.(run.outputRef))?.url
+      }
       if (!url) throw new JobError('NOT_FOUND','영상 결과를 열 수 없습니다.')
     }
     return { recovered: true, status: job.status, jobId: job.id, url }
   }
   if (input.taskType === 'job_scene_clip_status') return {status:'NOT_STARTED'}
   const {spec,quote} = clipTerms(ws,input)
+  requireVideoPermission()
+  await verifyMaster(blobs,ws,spec)
   const approval = await requireApproval(blobs,{ws,input,quote})
   const plan = await putAddressed(blobs,'scene-clips/'+ws+'/plans',{spec,approval})
   const queued = await store.createJob({workspaceId:ws,profile:clipProfile,sourceAssetId:spec.masterRef,idempotencyKey:key,planRef:plan.path,budgetUsd:quote.usd,requestFingerprint:JSON.stringify(spec)})
@@ -62,13 +170,16 @@ export function clipExecutor(request: typeof fetch = fetch, key = process.env.GE
         const video = response.steps?.filter((s:any)=>s.type==='model_output').flatMap((s:any)=>s.content??[]).find((c:any)=>c.type==='video' && c.mime_type==='video/mp4')
         if (!video?.data) throw new StageError('CLIP_PENDING','확정된 MP4가 없습니다.',true)
         const bytes = Buffer.from(video.data,'base64')
-        if (bytes.length<16 || bytes.toString('ascii',4,8)!=='ftyp') throw new StageError('CLIP_INVALID','MP4 응답이 불완전합니다.')
+        await validateVideo(bytes,signal)
         const stored = await blobs.putBytes(prefix+'.mp4',bytes,'video/mp4')
         return {outputRef:stored.path,outputHash:stored.sha256}
       }
       const recover = async () => {
         const bytes = await blobs.getBytes(prefix+'.mp4')
-        if (bytes) return {outputRef:prefix+'.mp4',outputHash:createHash('sha256').update(bytes).digest('hex')}
+        if (bytes) {
+          await validateVideo(bytes,signal)
+          return {outputRef:prefix+'.mp4',outputHash:createHash('sha256').update(bytes).digest('hex')}
+        }
         const op = await blobs.getJson<string>(prefix+'.operation')
         if (!op) return null
         const res = await request(base+'/'+encodeURIComponent(op),{headers,signal})
@@ -76,20 +187,22 @@ export function clipExecutor(request: typeof fetch = fetch, key = process.env.GE
         return save(await res.json())
       }
       const result = await executeApprovedScene(blobs,{workspaceId:job.workspaceId,planId:spec.projectId,sceneId:spec.sceneId,sceneInput:spec,approved:true},async()=>{
-        const image = await blobs.getBytes(spec.masterRef)
+        requireVideoPermission(key)
+        const image = await verifyMaster(blobs,job.workspaceId,spec)
         if (!image) throw new StageError('CLIP_MASTER','승인된 MASTER 이미지를 읽지 못했습니다.')
         signal.throwIfAborted()
         const mime = spec.masterRef.endsWith('.jpg')?'image/jpeg':spec.masterRef.endsWith('.png')?'image/png':'image/webp'
-        await recordSpend(blobs,{ws:job.workspaceId,approval})
         const res = await request(base,{method:'POST',headers,signal,body:JSON.stringify({model,input:[
           {type:'image',mime_type:mime,data:image.toString('base64')},{type:'text',text:'Keep character identity, costume and illustration style of the supplied MASTER. '+spec.direction}
         ],generation_config:{video_config:{task:'image_to_video'}},response_format:{type:'video',resolution:spec.resolution,duration:spec.seconds+'s',aspect_ratio:spec.aspect}})})
         if (!res.ok) throw new StageError('CLIP_PROVIDER','영상 생성 요청 실패 (HTTP '+res.status+').')
+        await recordSpend(blobs,{ws:job.workspaceId,approval})
         const data = await res.json()
         if (typeof data.id==='string' && data.id) await blobs.putJson(prefix+'.operation',data.id)
         return save(data)
       },recover)
       if (result.kind==='WAIT_APPROVAL') throw new StageError('CLIP_APPROVAL','승인이 필요합니다.')
+      await readClip(blobs,result.artifact.outputRef)
       return {outputRef:result.artifact.outputRef,outputHash:result.artifact.outputHash,costUsd:quote.usd,provider:'google',model}
     }}
 }
