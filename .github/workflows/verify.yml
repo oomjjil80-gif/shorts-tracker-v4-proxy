@@ -100,7 +100,10 @@ jobs:
           EPISODE_SYNC_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/sync/\[\.\.\.path\]\.ts|lib/objectStorage\.ts|tools/episode-sync-(contract\.test\.mjs|revision\.test\.ts)|\.github/workflows/verify\.yml)$' || true)"
           EPISODE_SYNC_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^api/sync/\[\.\.\.path\]\.ts$' || true)"
           CLIP_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(sceneClip|http|pipeline|store)\.ts|worker/runJob\.ts|tools/scene-clip\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
-          if [ -z "$CLIP_OTHER" ] && grep -qx 'lib/jobs/sceneClip.ts' <<< "$CHANGED" && grep -qx 'tools/scene-clip.test.ts' <<< "$CHANGED"; then
+          WORKER_IDLE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(workerWake|http|store|db)\.ts|lib/trending/trending\.ts|server/railwayApi\.ts|worker/(index|waitForWork)\.ts|tools/worker-idle\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
+          if [ -z "$WORKER_IDLE_OTHER" ] && grep -qx 'worker/waitForWork.ts' <<< "$CHANGED"; then
+            echo "mode=worker-idle" >> "$GITHUB_OUTPUT"
+          elif [ -z "$CLIP_OTHER" ] && grep -qx 'lib/jobs/sceneClip.ts' <<< "$CHANGED" && grep -qx 'tools/scene-clip.test.ts' <<< "$CHANGED"; then
             echo "mode=scene-clip" >> "$GITHUB_OUTPUT"
           elif [ -z "$EPISODE_SYNC_OTHER" ] && [ -n "$EPISODE_SYNC_PRESENT" ]; then
             echo "mode=episode-sync" >> "$GITHUB_OUTPUT"
@@ -155,6 +158,9 @@ jobs:
             echo "mode=full" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Worker wake, queue recovery and trending (offline)
+        if: steps.scope.outputs.mode == 'worker-idle'
+        run: npx tsx --test tools/worker-idle.test.ts tools/jobs-api.test.ts tools/jobs-store.test.ts tools/worker.test.ts tools/trending.test.ts
       - name: Scene clip and shared approval / worker regressions
         if: steps.scope.outputs.mode == 'scene-clip'
         run: npx tsx --test tools/scene-clip.test.ts tools/paid-approval.test.ts tools/block-engine.test.ts

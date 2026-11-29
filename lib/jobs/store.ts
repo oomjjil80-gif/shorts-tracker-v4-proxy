@@ -173,6 +173,21 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
       return r.rows[0] ? mapJob(r.rows[0]) : null
     },
 
+    // Schedule the next check for a deferred retry or lease expiry without touching idle rows.
+    async nextClaimAt(stages: readonly JobStage[]): Promise<number | null> {
+      const result = await db.query<{ at: Date | string | null }>(
+        `SELECT MIN(CASE
+           WHEN cancel_requested THEN COALESCE(lease_until + interval '1 millisecond', now())
+           WHEN status = 'QUEUED' THEN COALESCE(run_after, now())
+           ELSE GREATEST(COALESCE(run_after, now()), COALESCE(lease_until + interval '1 millisecond', now()))
+         END) AS at
+         FROM production_jobs
+         WHERE status IN ('QUEUED','RUNNING') AND (cancel_requested OR stage = ANY($1::text[]))`,
+        [[...stages]])
+      const next = result.rows[0]?.at
+      return next == null ? null : new Date(next).getTime()
+    },
+
     // Extends the lease. { ok:false } means the lease was lost: the worker must stop and write nothing.
     async heartbeat(input: { jobId: string; workerId: string; leaseMs?: number }): Promise<{ ok: boolean; cancelRequested: boolean }> {
       const now = clock()

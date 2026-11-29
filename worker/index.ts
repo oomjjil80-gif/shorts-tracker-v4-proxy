@@ -12,7 +12,9 @@ import { createBlockGate } from '../lib/jobs/blockRuntime.js'
 import { runStyleExamplesOnce } from './oneoffStyleExamples.js'
 import { installUsageMeter } from '../lib/generative/usageLedger.js'
 import { runStartupRechecks } from './startupRechecks.js'
-import { collectTrending } from '../lib/trending/trending.js'
+import { isDatabaseQuota } from '../lib/jobs/workerWake.js'
+import { createWorkWait, IDLE_RECONCILE_MS, listenForWorkerWake, QUOTA_RETRY_MS } from './waitForWork.js'
+import { COLLECT_EVERY_MS, collectTrending } from '../lib/trending/trending.js'
 import { get as blobGet } from '../lib/objectStorage.js'
 import { createBlobSourceFileResolver } from './sourceFile.js'
 import { analyzeExecutor } from './stages/analyze.js'
@@ -43,7 +45,6 @@ async function jobReferenceProfile(job:any, blobs:any): Promise<ReferenceProfile
   if(!p||p.schema!=='reference-profile/1'||p.profileVersion!==1) throw new Error('job reference profile is invalid or missing')
   return p
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function main() {
   // Profile -> module wiring (lib/jobs/profiles.ts + worker/modules/registry.ts) is checked before anything runs.
@@ -60,8 +61,9 @@ async function main() {
   const store = createJobStore(db)
   // block engine: jobs bound to a Recipe are gated on their approvals; every other job runs exactly as before
   const blocks = createBlockGate(createBlockStore(db), async (jobId, stage) => { const r: any = await store.getLatestSucceeded(jobId, stage); return r ? { inputHash: r.inputHash ?? null, outputRef: r.outputRef ?? null, outputHash: r.outputHash ?? null, result: r.result ?? null } : null })
-  const assetRerunJobIds = await runStartupRechecks(store, process.env, (line) => console.log(`[worker ${workerId}] ${line}`))
-  const decisionJobId = String(process.env.DECISION_RECOMMENDED_JOB_ID || '').trim()
+  const startupOperations = process.env.WORKER_RUN_STARTUP_OPERATIONS !== 'off'
+  const assetRerunJobIds = startupOperations ? await runStartupRechecks(store, process.env, (line) => console.log(`[worker ${workerId}] ${line}`)) : new Set<string>()
+  const decisionJobId = startupOperations ? String(process.env.DECISION_RECOMMENDED_JOB_ID || '').trim() : ''
   if (decisionJobId && assetRerunJobIds.has(decisionJobId)) console.log(`[worker ${workerId}] DECISION_RECOMMENDED_JOB_ID skipped: SUPERSEDED_BY_PLAN_OR_ASSET_RECHECK job=${decisionJobId}`)
   else if (decisionJobId) {
     try {
@@ -74,8 +76,8 @@ async function main() {
 
   const blobs = createVercelJobBlobStore()
   // ONE-OFF (operator, STYLE_EXAMPLES_RUN): the candidate 그림체 example pictures, in the background; never touches jobs
-  void runStyleExamplesOnce({ env: process.env, blobs, workerId, log: (line) => console.log(`[worker ${workerId}] ${line}`) }).catch((e) => console.log(`[worker ${workerId}] [style-examples] stopped: ${String(e?.message || e).replace(/sk-[A-Za-z0-9_-]+/g, '[key]')}`))
-  const verifyFinalJobId = String(process.env.FINAL_VERIFY_JOB_ID || '').trim()
+  if (startupOperations) void runStyleExamplesOnce({ env: process.env, blobs, workerId, log: (line) => console.log(`[worker ${workerId}] ${line}`) }).catch((e) => console.log(`[worker ${workerId}] [style-examples] stopped: ${String(e?.message || e).replace(/sk-[A-Za-z0-9_-]+/g, '[key]')}`))
+  const verifyFinalJobId = startupOperations ? String(process.env.FINAL_VERIFY_JOB_ID || '').trim() : ''
   if (verifyFinalJobId) {
     try {
       const runs = await store.listStageRuns(verifyFinalJobId)
@@ -89,18 +91,18 @@ async function main() {
       console.log(`[worker ${workerId}] FINAL_VERIFY_JOB_ID skipped: ${String(e?.code || e?.message || e)}`)
     }
   }
+  const work = createWorkWait()
+  const token = process.env.WORKER_WAKE_TOKEN
+  const listener = token ? await listenForWorkerWake(token, work.wake) : null
   let stopping = false
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { stopping = true })
-  console.log(`[worker ${workerId}] started`)
-  // 급상승 탐색: hourly real view-count collection (needs YOUTUBE_API_KEY; the DB claim keeps it to one run per hour). Never blocks jobs.
-  let trendCheckedAt = 0
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { stopping = true; work.stop() })
+  console.log(`[worker ${workerId}] started wake=${listener ? 'enabled' : 'polling'}`)
+  const trendKey = process.env.TRENDING_COLLECT !== 'off' ? process.env.YOUTUBE_API_KEY : undefined
+  let nextTrendAt = trendKey ? 0 : Infinity
+  let trendRun: Promise<void> | undefined
   let idlePollMs = pollMs
   while (!stopping) {
-    if (process.env.YOUTUBE_API_KEY && process.env.TRENDING_COLLECT !== 'off' && Date.now() - trendCheckedAt > 60_000) {
-      trendCheckedAt = Date.now()
-      try { const r = await collectTrending(db, { apiKey: process.env.YOUTUBE_API_KEY }); if (r.ran) console.log(`[worker ${workerId}] [trending] KR=${r.inserted.KR} GLOBAL=${r.inserted.GLOBAL}${r.errors.length ? ` errors=${JSON.stringify(r.errors)}` : ''}`) }
-      catch (e: any) { console.error(`[worker ${workerId}] [trending] failed: ${String(e?.message || e).replace(/key=[^&\s]+/g, 'key=[hidden]')}`) }
-    }
+    work.consume()
     try {
       const resolveSourceAsset = async (id:string) => {
         if (id.startsWith('src_gen_')) {
@@ -124,16 +126,42 @@ async function main() {
           }
         }
         console.log(`[worker ${workerId}] job=${out.jobId} stage=${out.stage} -> ${out.outcome}${detail}`)
-      } else {
-        await sleep(idlePollMs)
+      } else if (!stopping) {
+        const now = Date.now()
+        if (trendKey && now >= nextTrendAt && !trendRun) {
+          nextTrendAt = now + COLLECT_EVERY_MS
+          trendRun = collectTrending(db, { apiKey: trendKey, now: new Date(now) }).then((r) => {
+            if (r.ran) console.log(`[worker ${workerId}] [trending] KR=${r.inserted.KR} GLOBAL=${r.inserted.GLOBAL}${r.errors.length ? ` errors=${JSON.stringify(r.errors)}` : ''}`)
+            if (r.nextAt && r.nextAt < nextTrendAt) {
+              nextTrendAt = r.nextAt
+              work.wake()
+            }
+          }).catch((e: any) => {
+            console.error(`[worker ${workerId}] [trending] failed: ${String(e?.message || e).replace(/key=[^&\s]+/g, 'key=[hidden]')}`)
+          }).finally(() => { trendRun = undefined })
+        }
+        const nextClaimAt = listener ? await store.nextClaimAt([...executors.keys()]) : null
+        const interval = listener ? IDLE_RECONCILE_MS : idlePollMs
+        const scanAt = Math.min(now + interval, nextClaimAt ?? Infinity, nextTrendAt)
+        if (!stopping) await work.wait(Math.max(pollMs, scanAt - Date.now()))
         idlePollMs = Math.min(idlePollMaxMs, idlePollMs * 2)
       }
     } catch (e: any) {
-      console.error(`[worker ${workerId}] error`, e?.message || e)
-      await sleep(idlePollMs)
-      idlePollMs = Math.min(idlePollMaxMs, idlePollMs * 2)
+      if (isDatabaseQuota(e)) {
+        console.warn(`[worker ${workerId}] database quota (53000); next scheduled check in 30 minutes`)
+        nextTrendAt = Math.max(nextTrendAt, Date.now() + QUOTA_RETRY_MS)
+        // Drop a stale signal from before the failed claim. A fresh, authenticated post-commit signal can resume sooner.
+        work.consume()
+        if (!stopping) await work.wait(QUOTA_RETRY_MS)
+      } else {
+        console.error(`[worker ${workerId}] error`, e?.message || e)
+        if (!stopping) await work.wait(idlePollMs)
+        idlePollMs = Math.min(idlePollMaxMs, idlePollMs * 2)
+      }
     }
   }
+  listener?.close()
+  await trendRun
   await db.close?.()
   console.log(`[worker ${workerId}] stopped`)
 }
