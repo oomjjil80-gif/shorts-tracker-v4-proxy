@@ -34,18 +34,22 @@ export async function fetchMostPopular(o: { apiKey: string; regionCode: string; 
 }
 
 // hourly claim shared by every worker/restart: only one caller wins per window; a failed run retries after 10 min
-async function claim(db: Queryable, now: Date): Promise<boolean> {
+async function claim(db: Queryable, now: Date): Promise<{ won: boolean; nextAt: number }> {
   await db.query(`INSERT INTO trend_state (key, last_run_at) VALUES ('collect', $1) ON CONFLICT (key) DO NOTHING`, [new Date(now.getTime() - COLLECT_EVERY_MS - 1)])
   const r = await db.query(`UPDATE trend_state SET last_run_at=$1 WHERE key='collect' AND last_run_at <= $2 RETURNING key`, [now, new Date(now.getTime() - COLLECT_EVERY_MS)])
-  return r.rowCount > 0
+  if (r.rowCount > 0) return { won: true, nextAt: now.getTime() + COLLECT_EVERY_MS }
+  const state = await db.query<{ last_run_at: Date }>("SELECT last_run_at FROM trend_state WHERE key='collect'")
+  const last = state.rows[0]?.last_run_at
+  return { won: false, nextAt: (last ? new Date(last).getTime() : now.getTime()) + COLLECT_EVERY_MS }
 }
 
-export type CollectResult = { ran: boolean; reason?: string; inserted: Record<TrendGroup, number>; errors: string[] }
+export type CollectResult = { ran: boolean; reason?: string; inserted: Record<TrendGroup, number>; errors: string[]; nextAt?: number }
 export async function collectTrending(db: SqlDb, o: { apiKey: string; fetchImpl?: typeof fetch; now?: Date; groups?: Record<TrendGroup, string[]> }): Promise<CollectResult> {
   const now = o.now ?? new Date(), groups = o.groups ?? trendGroups()
   const result: CollectResult = { ran: false, inserted: { KR: 0, GLOBAL: 0 }, errors: [] }
   if (!o.apiKey) return { ...result, reason: 'YOUTUBE_API_KEY is not configured' }
-  if (!(await claim(db, now))) return { ...result, reason: 'already collected within the last hour' }
+  const claimResult = await claim(db, now)
+  if (!claimResult.won) return { ...result, reason: 'already collected within the last hour', nextAt: claimResult.nextAt }
   result.ran = true
   const batches: Array<[TrendGroup, TrendVideo[]]> = []
   for (const g of ['KR', 'GLOBAL'] as TrendGroup[]) {
@@ -67,7 +71,7 @@ export async function collectTrending(db: SqlDb, o: { apiKey: string; fetchImpl?
   const failed = batches.length < 2 || result.errors.length > 0
   await db.query(`UPDATE trend_state SET last_status=$1, last_error=$2, last_run_at=$3 WHERE key='collect'`,
     [failed ? (batches.length ? 'partial' : 'failed') : 'ok', result.errors.join('; ').slice(0, 500), batches.length ? now : new Date(now.getTime() - COLLECT_EVERY_MS + RETRY_AFTER_FAIL_MS)])
-  return result
+  return { ...result, nextAt: now.getTime() + (batches.length ? COLLECT_EVERY_MS : RETRY_AFTER_FAIL_MS) }
 }
 
 export type TrendItem = { rank: number; videoId: string; title: string; channel: string; thumbnailUrl: string; url: string; viewCount: number; deltaPerHour: number; intervalMinutes: number; collectedAt: string; previousCollectedAt: string }

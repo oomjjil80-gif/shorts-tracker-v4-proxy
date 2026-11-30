@@ -1,3 +1,4 @@
+import { authorizedWorkerWake, sendWorkerWake, wakeToken, WORKER_WAKE_PATH } from '../lib/jobs/workerWake.js'
 import express, { type Request, type Response, type NextFunction } from 'express'
 import storyHandler, { setCors } from '../api/story.js'
 import syncHandler from '../api/sync/[...path].js'
@@ -8,6 +9,19 @@ import { createMaterials, createMaterialsHttp } from '../lib/materials/intake.js
 import { createVercelJobBlobStore } from '../lib/jobs/blobs.js'
 
 const app = express()
+
+// Vercel commits jobs through its existing adapter. The relay only delivers a wake signal.
+app.all(WORKER_WAKE_PATH, async (req, res) => {
+  if (req.method !== 'GET' && req.method !== 'POST') { res.sendStatus(404); return }
+  const token = process.env.WORKER_WAKE_TOKEN
+  const url = process.env.WORKER_WAKE_PRIVATE_URL
+  if (!token || !url || !authorizedWorkerWake(token, wakeToken(req.headers))) {
+    res.sendStatus(404)
+    return
+  }
+  res.setHeader('Cache-Control', 'no-store')
+  res.sendStatus(await sendWorkerWake(url, token, req.method) ? 204 : 503)
+})
 app.disable('x-powered-by')
 
 app.use('/api/story', express.json({ limit: '32mb' }))

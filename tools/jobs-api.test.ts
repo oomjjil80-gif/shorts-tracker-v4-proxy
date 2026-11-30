@@ -11,12 +11,12 @@ import { compileExecutor } from '../worker/stages/compile.js'
 const golden = JSON.parse(readFileSync(new URL('../lib/tracker-core/job-compile-golden.json', import.meta.url), 'utf8'))
 const KEY = 'k'.repeat(32)
 
-async function setup() {
+async function setup(notify?: (store: ReturnType<typeof createJobStore>) => Promise<void>) {
   const db = await createTestDb()
   const store = createJobStore(db)
   const blobs = createMemoryBlobStore()
   const known = new Set([golden.sourceAsset.sourceAssetId])
-  const handler = createJobsHttp({ getStore: async () => store, blobs, sourceExists: async (id: string) => known.has(id) })
+  const handler = createJobsHttp({ getStore: async () => store, blobs, notifyWorker: notify && (() => notify(store)), sourceExists: async (id: string) => known.has(id) })
   const call = async (method: string, opts: { body?: any; query?: any; key?: string | null } = {}) => {
     let status = 0, json: any = null
     const headers: Record<string, string> = {}
@@ -42,6 +42,19 @@ test('POST create: 201 first, 200 + same job on repeat (idempotent); stores plan
   assert.notEqual(c.json.job.id, a.json.job.id)
   const reused = await call('POST', { body: body({ plan: { ...golden.plan, variantPlan: { ...golden.plan.variantPlan, headline: 'x' } } }) })
   assert.equal(reused.status, 409); assert.equal(reused.json.error.code, 'IDEMPOTENCY_KEY_REUSED')
+})
+
+test('new work is visible in the SQL queue before the worker signal; retries reuse the job', async () => {
+  const seen: string[] = []
+  const { call } = await setup(async (store) => {
+    const sqlJob = await store.getJobByIdempotencyKey((await store.claimJob({ workerId: 'test-worker', stages: ['COMPILE'] }))?.workspaceId ?? '', 'idem-api-0001')
+    if (sqlJob) seen.push(sqlJob.id)
+  })
+  const created = await call('POST', { body: body() })
+  const recovered = await call('POST', { body: body() })
+  assert.equal(created.status, 201)
+  assert.deepEqual(seen, [created.json.job.id])
+  assert.equal(recovered.json.job.id, created.json.job.id)
 })
 
 test('auth + validation: missing key 401, other workspace 404, bad input 400, unknown source 404', async () => {

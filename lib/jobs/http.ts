@@ -1,3 +1,4 @@
+import { notifyProductionWorker, isDatabaseQuota } from './workerWake.js'
 import { clipHttp, readClip } from './sceneClip.js'
 import { styleApprovalRef, imageStyleFeatures, thumbnailTextOf, parseLongformThumbnailStyle } from '../generative/styleApproval.js'
 import { summaryUsd } from '../generative/usageLedger.js'
@@ -49,6 +50,7 @@ const MAX_BUDGET_USD = 50
 
 export type JobsDeps = {
   getStore: () => Promise<JobStore>
+  notifyWorker?: () => Promise<void>
   // block engine (recipes, block progress, approvals); absent = recipe-bound jobs cannot be created and job_blocks reports legacy
   getBlocks?: () => Promise<BlockStore>
   blobs: JobBlobStore
@@ -350,6 +352,7 @@ export function createJobsHttp(deps: JobsDeps) {
         const stored = await putAddressed(deps.blobs, 'generative-scripts', script)
         if (fingerprint !== offlineOdysseyFingerprint(script)) throw new JobError('BAD_REQUEST', 'import hash changed unexpectedly')
         const restored = await store.restoreSleepPlan({jobId:job.id, workspaceId, scriptRef:stored.path, scriptHash:stored.sha256, chapterCount:script.sections.length})
+        await deps.notifyWorker?.()
         return res.status(200).json({ok:true, jobId:restored.id, jobStatus:restored.status, stage:restored.stage,
           restoredChapters:script.sections.length, scriptRef:stored.path,
           externalPaidCalls:0, productionGptReview:false, pausedBeforePaidAssets:true})
@@ -373,6 +376,7 @@ export function createJobsHttp(deps: JobsDeps) {
         if (!job) throw new JobError('NOT_FOUND', 'job not found')
         // a remaster child names its source job (the screen links back to it)
         const brief: any = job.planRef ? await deps.blobs.getJson(job.planRef).catch(() => null) : null
+        if (job.status === 'QUEUED' && (!job.runAfter || job.runAfter.getTime() <= Date.now())) await deps.notifyWorker?.()
         return res.status(200).json({ ok: true, job: { ...view(job, await store.listStageRuns(job.id)), remasterOf: brief?.remaster?.sourceJobId ?? null } })
       }
 
@@ -461,6 +465,7 @@ export function createJobsHttp(deps: JobsDeps) {
           }
           await deps.blobs.putJson(ref,rec,{overwrite:true})
           const next=await store.resumeStyleApproval({jobId:frameJob.id,workspaceId})
+          await deps.notifyWorker?.()
           return res.status(200).json({ok:true,job:view(next,await store.listStageRuns(next.id)),style:{status:rec.status,attempt:rec.attempt}})
         }
       }
@@ -502,6 +507,7 @@ export function createJobsHttp(deps: JobsDeps) {
           rec.representative = { ...rec.representative, status: 'match', accepted: { by: 'user', at: new Date().toISOString() } }
           await deps.blobs.putJson(styleApprovalRef(job.id), rec, { overwrite: true })
           const next = await store.resumeStyleApproval({ jobId: job.id, workspaceId })
+          await deps.notifyWorker?.()
           return res.status(200).json({ ok: true, job: view(next, await store.listStageRuns(next.id)), style: { status: rec.status, representative: 'accepted' } })
         }
         if (job.status !== 'WAITING_USER' || job.waitReason !== 'DECISION' || job.stage !== 'ASSET') throw new JobError('NOT_AWAITING_THUMBNAIL', `job is ${job.status}/${job.stage}/${job.waitReason}`)
@@ -513,6 +519,7 @@ export function createJobsHttp(deps: JobsDeps) {
           rec.thumbnailRequest = { at: new Date().toISOString() }
           await deps.blobs.putJson(styleApprovalRef(job.id), rec, { overwrite: true })
           const next = await store.resumeStyleApproval({ jobId: job.id, workspaceId })
+          await deps.notifyWorker?.()
           return res.status(200).json({ ok: true, job: view(next, await store.listStageRuns(next.id)), style: { status: rec.status, thumbnail: 'redrawing' } })
         }
         const rec: any = await deps.blobs.getJson(styleApprovalRef(job.id)).catch(() => null), cur = rec?.attempts?.at(-1)
@@ -548,6 +555,7 @@ export function createJobsHttp(deps: JobsDeps) {
         } else rec.regenerate = true
         await deps.blobs.putJson(styleApprovalRef(job.id), rec, { overwrite: true })
         const next = await store.resumeStyleApproval({ jobId: job.id, workspaceId })
+        await deps.notifyWorker?.()
         return res.status(200).json({ ok: true, job: view(next, await store.listStageRuns(next.id)), style: { status: rec.status, attempt: cur.n } })
       }
 
@@ -701,6 +709,7 @@ export function createJobsHttp(deps: JobsDeps) {
         }
         if (generativeBriefRef) planRef = generativeBriefRef
         const { job, created } = await store.createJob({ workspaceId, profile, sourceAssetId, idempotencyKey, budgetUsd, planRef, referenceProfileRef, recipe: recipeSnap, requestFingerprint: `${profile}|${sourceAssetId}|${planHash}|${referenceProfileHash}|${generativeHash}`, reuseActiveSamePlan: !!generativeBriefRef && reuseActive })
+        await deps.notifyWorker?.()
         // a derived Short is recorded on its parent (one child per candidate)
         const derivedParent = body.input?.derivedFrom === undefined && generativeBriefRef ? ((await deps.blobs.getJson(generativeBriefRef)) as any)?.derivedFrom : null
         if (derivedParent?.parentLongformJobId) {
@@ -715,12 +724,14 @@ export function createJobsHttp(deps: JobsDeps) {
         const manifestHash = matching(body.manifestHash, /^[0-9a-f]{64}$/, 'manifestHash must be a SHA-256 hex')
         const reason = body.override ? String(body.override.reason || '') : ''
         const job = await store.recordDecision({ jobId, workspaceId, manifestHash, ...(body.override ? { override: { reason } } : {}) })
+        await deps.notifyWorker?.()
         return res.status(200).json({ ok: true, job: view(job, await store.listStageRuns(job.id)) })
       }
 
       if (taskType === 'job_retry_render') {
         // a Longform that failed at RENDER: the SAME job renders again from its stored assets (no new job, no AI call)
         const job = await store.retryLongformRender({ jobId: need(String(body.jobId || ''), 'jobId is required'), workspaceId })
+        await deps.notifyWorker?.()
         return res.status(200).json({ ok: true, job: view(job, await store.listStageRuns(job.id)) })
       }
 
@@ -730,6 +741,7 @@ export function createJobsHttp(deps: JobsDeps) {
         const jobId = need(String(body.jobId || ''), 'jobId is required'), budgetUsd = Number(body.budgetUsd)
         need(Number.isFinite(budgetUsd) && budgetUsd > 0 && budgetUsd <= MAX_BUDGET_USD, `budgetUsd must be 0..${MAX_BUDGET_USD}`)
         const job = await store.resumeJob({ jobId, workspaceId, budgetUsd })
+        await deps.notifyWorker?.()
         return res.status(200).json({ ok: true, job: view(job, await store.listStageRuns(job.id)) })
       }
 
@@ -794,18 +806,25 @@ export function createJobsHttp(deps: JobsDeps) {
         if (taskType === 'job_block_approve') {
           const hash = matching(body.artifactHash, /^[0-9a-f]{64}$/, 'artifactHash must be a SHA-256 hex')
           const r = await blocks.approve(jobId, workspaceId, block, hash)
+          await deps.notifyWorker?.()
           return res.status(200).json({ ok: true, jobId, block, ...r })
         }
         const r = await blocks.edit(jobId, workspaceId, block)
+        await deps.notifyWorker?.()
         return res.status(200).json({ ok: true, jobId, block, ...r })
       }
       if (taskType === 'job_cancel') {
         const jobId = need(String(body.jobId || ''), 'jobId is required')
         const job = await store.requestCancel({ jobId, workspaceId })
+        await deps.notifyWorker?.()
         return res.status(200).json({ ok: true, job: view(job, await store.listStageRuns(job.id)) })
       }
 
     } catch (e: any) {
+      if (isDatabaseQuota(e)) {
+        res.setHeader('Retry-After', '60')
+        return res.status(503).json({ ok: false, error: { code: 'JOBS_DB_QUOTA', message: '작업 데이터베이스 사용 한도를 초과했습니다.' } })
+      }
       const code = e instanceof JobError ? e.code : 'INTERNAL'
       const status = STATUS_BY_CODE[code] ?? (e instanceof JobError ? 400 : 500)
       if (status === 500) console.error('[jobs]', e)
@@ -817,6 +836,7 @@ export function createJobsHttp(deps: JobsDeps) {
 let cachedStore: Promise<JobStore> | null = null
 let cachedBlocks: Promise<BlockStore> | null = null
 export const defaultJobsHttp = createJobsHttp({
+  notifyWorker: notifyProductionWorker,
   getBlocks: () => {
     if (!process.env.DATABASE_URL) return Promise.reject(new JobError('JOBS_DB_NOT_CONFIGURED', 'Production Job database (DATABASE_URL) is not configured'))
     cachedBlocks ??= createPgDbFromEnv().then((db) => createBlockStore(db)); cachedBlocks.catch(() => { cachedBlocks = null }); return cachedBlocks
