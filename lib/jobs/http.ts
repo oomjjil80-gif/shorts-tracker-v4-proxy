@@ -269,7 +269,7 @@ export function createJobsHttp(deps: JobsDeps) {
           throw e
         }
       }
-      const expectedMethod = taskType === 'job_get' || taskType === 'job_sleep_draft' || taskType === 'job_list' || taskType === 'job_style' || taskType === 'job_style_examples' || taskType === 'job_preview' || taskType === 'job_package' || taskType === 'job_derived' || taskType === 'job_blocks' ? 'GET' : 'POST'
+      const expectedMethod = taskType === 'job_get' || taskType === 'job_asset_recovery_quote' || taskType === 'job_sleep_draft' || taskType === 'job_list' || taskType === 'job_style' || taskType === 'job_style_examples' || taskType === 'job_preview' || taskType === 'job_package' || taskType === 'job_derived' || taskType === 'job_blocks' ? 'GET' : 'POST'
       if (!JOB_TASK_TYPES.includes(taskType as JobTaskType)) throw new JobError('BAD_REQUEST', `unknown job taskType: ${taskType || '(none)'}`)
       if (req.method !== expectedMethod) throw new JobError('METHOD_NOT_ALLOWED', `${taskType} requires ${expectedMethod}`)
 
@@ -372,7 +372,6 @@ export function createJobsHttp(deps: JobsDeps) {
       }
 
       if (taskType === 'job_asset_recovery_quote') {
-        if (req.method !== 'GET') throw new JobError('METHOD_NOT_ALLOWED', '견적 조회는 GET만 허용합니다.')
         const id = need(String(req.query?.id || ''), 'id is required')
         const job = await store.getJob(id, workspaceId)
         if (!job) throw new JobError('NOT_FOUND', 'job not found')

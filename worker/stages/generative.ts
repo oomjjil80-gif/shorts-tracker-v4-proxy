@@ -182,7 +182,9 @@ export function createGenerativeAssetExecutor(deps:{apiKey?:string; imageKey?:st
   for(const b of script.beats){
    const ik=imageKeyOf(b,cached.length), ak=sha256(ttsCacheIdentity(voice,b.narration))
    let im:any=null, au:any=null
-   if(guarded) im=await readCachedAsset(blobs,'image',ik)
+   if(guarded) im=golden&&cached.length===0&&identity
+    ? { bytes:identity.bytes,contentType:identity.mime,provider:'gemini',model:'gemini-3.1-flash-image' }
+    : await readCachedAsset(blobs,'image',ik)
    else if(ik)try{const m:any=await blobs.getJson('generative-cache/image/'+ik+'.json');const z=m?.ref?await blobs.getBytes(m.ref):null;if(z)im={...m,bytes:z}}catch{}
    if(guarded) au=await readCachedAsset(blobs,'tts',ak)
    else try{const m:any=await blobs.getJson('generative-cache/tts/'+ak+'.json');const z=m?.ref?await blobs.getBytes(m.ref):null;if(z)au={...m,bytes:z}}catch{}

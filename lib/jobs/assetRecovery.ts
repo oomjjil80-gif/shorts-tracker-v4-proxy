@@ -126,6 +126,7 @@ export async function quoteAssetRecovery(blobs: JobBlobStore, job: Job, runs: St
     for (const kind of ['image', 'tts'] as const) {
       const slot = assetSlot(index, kind)
       const key = kind === 'image' ? wisdomImageCacheKey(beat.imagePrompt, index, golden, identity) : sha256(ttsCacheIdentity(voice, beat.narration))
+      if (kind === 'image' && index === 0 && identity) continue
       if (await readCachedAsset(blobs, kind, key)) continue
       const existing = await flightAsset(blobs, await readFlight(blobs, flightPath(job, slot)))
       if (existing) continue
