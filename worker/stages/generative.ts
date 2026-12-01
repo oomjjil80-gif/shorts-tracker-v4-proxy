@@ -127,7 +127,14 @@ export function createGenerativeAssetExecutor(deps:{apiKey?:string; imageKey?:st
   const prior=await previous('ASSET')
   // the narration voice resolved at job_create (AUTO = the Wisdom Shorts house voice, request and cache key as before)
   const planBriefRef=String((p?.result as any)?.briefRef||'')
-  const planBrief:any=planBriefRef?await blobs.getJson(planBriefRef).catch(()=>null):null
+  const approval = job.profile==='wisdom' ? await blobs.getJson<AssetRecoveryApproval>(recoveryPath(job)) : null
+  const requiresDerivedBrief = job.profile==='wisdom' && (!!approval || job.idempotencyKey?.startsWith('derived-'))
+  const planBrief:any=planBriefRef?await blobs.getJson(planBriefRef).catch(error => {
+   if (requiresDerivedBrief) throw error
+   return null
+  }):null
+  if (requiresDerivedBrief && !isDerivedWisdomBrief(planBrief))
+   throw new StageError('ASSET_QUOTE_CHANGED','저장된 원본 롱폼 연결을 확인할 수 없어 제작을 중단했습니다.')
   const voice=briefVoice(planBrief,'wisdom')
 
   const frameEnabled=job.profile==='yasa_shorts'&&planBrief?.thumbnailFirst===true
@@ -171,7 +178,6 @@ export function createGenerativeAssetExecutor(deps:{apiKey?:string; imageKey?:st
   if(legacyPaidRerun){
    script={...planned,beats:(planned.beats||[]).map((b:any,i:number)=>i===0&&anchoredBeatId?{...b,imagePrompt:anchored.script.beats[0].imagePrompt}:b)}
   }
-  const approval = guarded ? await blobs.getJson<AssetRecoveryApproval>(recoveryPath(job)) : null
   const generate = (index:number, kind:'image'|'tts', call:()=>Promise<import('../../lib/generative/providers.js').GeneratedBinary>) => {
    if (!guarded) return call()
    const slot = assetSlot(index,kind)

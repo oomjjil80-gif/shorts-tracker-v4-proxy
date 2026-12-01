@@ -96,6 +96,15 @@ test('same derived job resumes ASSET after one 402, with one missing image and v
     assert.equal(repeated.json.job.id, job.id)
     assert.equal(wakes, 1)
     assert.equal((await call('GET', { taskType: 'job_get', id: job.id })).json.job.id, job.id)
+    // The Worker must stop before providers if the saved derived brief is unavailable.
+    const briefBody = blobs.files.get('brief')!
+    blobs.files.delete('brief')
+    const missingBrief = await run('missing-brief')
+    assert.ok(missingBrief.ran && missingBrief.outcome === 'failed')
+    assert.deepEqual([imageCalls, voiceCalls], [1, 0])
+    blobs.files.set('brief', briefBody)
+    // Fixture-only restoration lets the same test separately verify the successful recovery path.
+    await db.query("UPDATE production_jobs SET status='QUEUED' WHERE id=$1", [job.id])
     const workers = await Promise.all([run('worker-a'), run('worker-b')])
     assert.equal(workers.filter(x => x.ran).length, 1)
     assert.ok(workers.some(x => x.ran && x.outcome === 'completed'))

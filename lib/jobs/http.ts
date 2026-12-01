@@ -398,8 +398,9 @@ export function createJobsHttp(deps: JobsDeps) {
         const sourceBriefRef = (latest(runs, 'PLAN')?.result as any)?.briefRef
         const assetStop = job.profile === 'wisdom' && job.stage === 'ASSET' && job.status === 'FAILED'
         const sourceBrief = assetStop && sourceBriefRef ? await deps.blobs.getJson<any>(sourceBriefRef).catch(() => null) : null
-        const assetRecovery = assetStop && isDerivedWisdomBrief(sourceBrief)
-          ? { available: !!derivedBillingStop(job, runs) } : null
+        const derived = isDerivedWisdomBrief(sourceBrief)
+        const assetRecovery = assetStop && (derived || job.idempotencyKey.startsWith('derived-'))
+          ? { available: derived && !!derivedBillingStop(job, runs) } : null
         return res.status(200).json({ ok: true, job: { ...view(job, runs), assetRecovery, remasterOf: brief?.remaster?.sourceJobId ?? null } })
       }
 
