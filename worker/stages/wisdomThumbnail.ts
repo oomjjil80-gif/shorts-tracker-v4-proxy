@@ -1,3 +1,4 @@
+import { recoveryPath, runAssetOnce, runPackageTextOnce, type AssetRecoveryApproval } from '../../lib/jobs/assetRecovery.js'
 import { isWisdomShorts } from '../../lib/jobs/profiles.js'
 // Wisdom SHORTS publishing kit, made after PACKAGE (the video is already final and untouched): the click thumbnail and
 // the YouTube upload text, both from the actual script. Non-blocking: each part that fails or does not pass its rules is
@@ -46,7 +47,12 @@ export function withWisdomThumbnail(pkg: StageExecutor, deps: { apiKey?: string;
         const brief: any = pr.briefRef ? await blobs.getJson(String(pr.briefRef)) : null
         const topic = String(brief?.text || script.title || '')
         // the upload text (and the thumbnail copy): up to 3 kit calls, every repair says exactly what to fix
-        const up = await wisdomUploadText({ script, brief, apiKey, kit, copy: thumbnail })
+        const recovery = job.profile === 'wisdom' ? await blobs.getJson<AssetRecoveryApproval>(recoveryPath(job)) : null
+        let kitCall = 0
+        const runKit: typeof kit = recovery
+          ? (...args) => runPackageTextOnce(blobs, job, kitCall++, () => kit(...args))
+          : kit
+        const up = await wisdomUploadText({ script, brief, apiKey, kit: runKit, copy: thumbnail })
         const made = up.made, errs = up.errors
         // a Short derived from a Wisdom Longform points to it naturally (its URL only once one exists; never a placeholder)
         const parent = brief?.derivedFrom
@@ -67,7 +73,10 @@ export function withWisdomThumbnail(pkg: StageExecutor, deps: { apiKey?: string;
             const ik = sha256('wisdom-thumb-image-v2-portrait|' + prompt + (golden ? goldenCacheTag(golden) + goldenLockTag(identity) : ''))
             let im: any = null
             try { const m: any = await blobs.getJson(`generative-cache/image/${ik}.json`); const b = m?.ref ? await blobs.getBytes(m.ref) : null; if (b) im = { ...m, bytes: b } } catch {}
-            if (!im) { im = golden ? await goldenImage(golden, prompt, '9:16', imageKey, deps.imageFetch ?? fetch, identity) : await image(prompt, imageKey); const ref = `generative-assets/images/${sha256(im.bytes)}.jpg`; await blobs.putBytes(ref, im.bytes, im.contentType); await blobs.putJson(`generative-cache/image/${ik}.json`, { ref, sha256: sha256(im.bytes), contentType: im.contentType }) }
+            if (!im) {
+              const generate = () => golden ? goldenImage(golden, prompt, '9:16', imageKey, deps.imageFetch ?? fetch, identity) : image(prompt, imageKey)
+              im = recovery ? await runAssetOnce(blobs, job, 'package-image', true, generate) : await generate()
+              const ref = `generative-assets/images/${sha256(im.bytes)}.jpg`; await blobs.putBytes(ref, im.bytes, im.contentType); await blobs.putJson(`generative-cache/image/${ik}.json`, { ref, sha256: sha256(im.bytes), contentType: im.contentType }) }
             const img = join(work, 'img.jpg'), assPath = join(work, 't.ass'), out = join(work, 'thumb.jpg')
             await writeFile(img, im.bytes)
             const t = thumbnailArgv({ image: img, lines: made.lines, assPath, fontsDir: FONTS_DIR, out, canvas: SHORTS_THUMB })

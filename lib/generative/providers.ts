@@ -2,7 +2,7 @@ import { DEFAULT_VOICE_PROFILE, type VoiceProfile } from './voiceProfile.js'
 import { geminiImage } from './geminiImage.js'
 export type GeneratedBinary={bytes:Buffer;contentType:string;provider:string;model:string}
 type FetchLike=typeof fetch
-async function checked(r:Response,label:string){if(!r.ok){const t=await r.text();throw new Error(`${label} failed ${r.status}: ${t.slice(0,500)}`)}return r}
+async function checked(r:Response,label:string){if(!r.ok){const t=await r.text();throw Object.assign(new Error(`${label} failed ${r.status}: ${t.slice(0,500)}`), { status: r.status })}return r}
 
 // Wisdom Shorts beat picture: portrait 2:3 (as before), drawn by Gemini (geminiImage.ts). A picture blocked for safety
 // (no image returned) is asked once more with the calm-scene line, as before.
