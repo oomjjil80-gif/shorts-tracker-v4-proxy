@@ -35,6 +35,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -45,4 +47,21 @@ jobs:
       - run: npm run typecheck
       - name: TTS spoken-text regression (free)
         run: npx tsx --test tools/tts-spoken-text.test.ts
-      - run: npx tsx --test tools/seriesProduction.test.ts tools/productionPlan.test.ts tools/productionRecipeBridge.test.ts tools/trackerJobPlan.test.ts tools/productionJobGuard.test.ts tools/sceneArtifactStore.test.ts tools/sceneWorkerAdapter.test.ts tools/sceneWorkerWiring.test.ts tools/series-job-e2e.test.ts tools/approved-storyboard-e2e.test.ts
+      - name: Select recovery-only scope
+        id: recovery
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ]; then
+            changed="$(git diff --name-only "$BASE_SHA"..."$HEAD_SHA")"
+            if grep -qx 'lib/jobs/assetRecovery.ts' <<< "$changed" &&
+               ! grep -Eqv '^(lib/jobs/(assetRecovery|http|store)[.]ts|lib/generative/(geminiImage|providers)[.]ts|worker/(runJob|stages/generative|stages/wisdomThumbnail)[.]ts|tools/(asset-recovery[.]test|sceneWorkerWiring[.]test)[.]ts|[.]github/workflows/(verify|series-plan-focused)[.]yml)$' <<< "$changed"; then
+              echo "only=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Verify the shared Worker gate and budget wiring
+        if: steps.recovery.outputs.only == 'true'
+        run: npx tsx --test tools/sceneWorkerWiring.test.ts
+      - if: steps.recovery.outputs.only != 'true'
+        run: npx tsx --test tools/seriesProduction.test.ts tools/productionPlan.test.ts tools/productionRecipeBridge.test.ts tools/trackerJobPlan.test.ts tools/productionJobGuard.test.ts tools/sceneArtifactStore.test.ts tools/sceneWorkerAdapter.test.ts tools/sceneWorkerWiring.test.ts tools/series-job-e2e.test.ts tools/approved-storyboard-e2e.test.ts

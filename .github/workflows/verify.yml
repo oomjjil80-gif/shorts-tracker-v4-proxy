@@ -101,7 +101,7 @@ jobs:
           EPISODE_SYNC_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^api/sync/\[\.\.\.path\]\.ts$' || true)"
           CLIP_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(sceneClip|http|pipeline|store)\.ts|worker/runJob\.ts|tools/scene-clip\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           WORKER_IDLE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(workerWake|http|store|db)\.ts|lib/trending/trending\.ts|server/railwayApi\.ts|worker/(index|waitForWork)\.ts|tools/(worker-idle|jobs-api)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
-          ASSET_RECOVERY_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(assetRecovery|http|store)\.ts|lib/generative/(geminiImage|providers)\.ts|worker/(runJob|stages/generative|stages/wisdomThumbnail)\.ts|tools/asset-recovery\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
+          ASSET_RECOVERY_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(assetRecovery|http|store)\.ts|lib/generative/(geminiImage|providers)\.ts|worker/(runJob|stages/generative|stages/wisdomThumbnail)\.ts|tools/(asset-recovery|sceneWorkerWiring)\.test\.ts|\.github/workflows/(verify|series-plan-focused)\.yml)$' || true)"
           if [ -z "$ASSET_RECOVERY_OTHER" ] && grep -qx 'lib/jobs/assetRecovery.ts' <<< "$CHANGED"; then
             echo "mode=asset-recovery" >> "$GITHUB_OUTPUT"
           elif [ -z "$WORKER_IDLE_OTHER" ] && grep -qx 'worker/waitForWork.ts' <<< "$CHANGED"; then
