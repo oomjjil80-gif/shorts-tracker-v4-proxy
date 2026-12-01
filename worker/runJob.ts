@@ -1,3 +1,4 @@
+import { provider402, recoveryPath, type AssetRecoveryApproval } from '../lib/jobs/assetRecovery.js'
 import { clipExecutor, clipProfile } from '../lib/jobs/sceneClip.js'
 import type { JobStore } from '../lib/jobs/store.js'
 import type { JobBlobStore } from '../lib/jobs/blobs.js'
@@ -57,7 +58,17 @@ export async function runOnce(deps: RunDeps): Promise<RunOutcome> {
     }
   }
 
-  if (job.spentUsd + exec.estimateUsd(job) > job.budgetUsd) {
+  let stageEstimate = exec.estimateUsd(job)
+  if (job.profile === 'wisdom' && job.stage === 'ASSET') {
+    try {
+      const approval = await blobs.getJson<AssetRecoveryApproval>(recoveryPath(job))
+      if (approval) stageEstimate = approval.usd
+    } catch (e) {
+      await store.releaseLease({ jobId: job.id, workerId }).catch(() => {})
+      throw e
+    }
+  }
+  if (job.spentUsd + stageEstimate > job.budgetUsd) {
     const parked = await store.setWaiting({ jobId: job.id, workerId, reason: 'BUDGET' })
     return { ran: true, jobId: job.id, stage: job.stage, outcome: 'budget_wait', job: parked }
   }
@@ -101,8 +112,9 @@ export async function runOnce(deps: RunDeps): Promise<RunOutcome> {
     } catch (e: any) {
       if (leaseLost || e instanceof LeaseLostError) { spend(); return { ran: true, jobId: job.id, stage: job.stage, outcome: 'lease_lost' } }
       const quotaExhausted = /(?:credit_balance_exhausted|insufficient_quota|no credits remaining)/i.test(String(e?.message || e))
-      const retryable = !quotaExhausted && (e instanceof StageError ? e.retryable : e?.code === 'SCENE_GENERATION_UNCERTAIN' ? false : true)
-      const failed = await store.failStage({ jobId: job.id, workerId, attempt, retryable, usage: spend(), error: { code: e?.code || 'STAGE_FAILED', message: String(e?.message || e), details: e?.details ?? null } })
+      const billingStopped = provider402(e)
+      const retryable = !billingStopped && !['ASSET_OUTCOME_UNKNOWN', 'ASSET_QUOTE_CHANGED'].includes(e?.code) && !quotaExhausted && (e instanceof StageError ? e.retryable : e?.code === 'SCENE_GENERATION_UNCERTAIN' ? false : true)
+      const failed = await store.failStage({ jobId: job.id, workerId, attempt, retryable, usage: spend(), error: { code: billingStopped ? 'http_402' : e?.code || 'STAGE_FAILED', message: billingStopped ? '제공업체 결제 거절 (HTTP 402): ' + String(e?.message || e) : String(e?.message || e), details: e?.details ?? null } })
       return { ran: true, jobId: job.id, stage: job.stage, outcome: failed.status === 'CANCELLED' ? 'cancelled' : failed.status === 'FAILED' ? 'failed' : 'retry', job: failed }
     }
   } catch (e: any) {

@@ -46,7 +46,7 @@ export async function geminiImage(r: GeminiImageRequest, apiKey: string, f: type
   if (!res.ok) {
     const msg = String(data?.error?.message || raw || 'Gemini image request failed').slice(0, 500)
     const status = String(data?.error?.status || '')
-    const stop = res.status === 401 || res.status === 403 || (res.status === 429 && /quota|billing|RESOURCE_EXHAUSTED/i.test(`${status} ${msg}`))
+    const stop = res.status === 402 || res.status === 401 || res.status === 403 || (res.status === 429 && /quota|billing|RESOURCE_EXHAUSTED/i.test(`${status} ${msg}`))
     throw Object.assign(new Error(`gemini image failed ${res.status}: ${msg}`), { status: res.status, code: status || `http_${res.status}`, stop })
   }
   const img = geminiOutputImage(data)

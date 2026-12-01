@@ -1,3 +1,4 @@
+import { provider402 } from './assetRecovery.js'
 import { isWisdomShorts } from './profiles.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Queryable, SqlDb } from './db.js'
@@ -505,11 +506,25 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
     },
 
     // User/API side: continue a job parked for BUDGET or PROVIDER_DOWN (optionally with a larger budget).
-    async resumeJob(input: { jobId: string; workspaceId: string; budgetUsd?: number }): Promise<Job> {
+    async resumeJob(input: { jobId: string; workspaceId: string; budgetUsd?: number; recovery?: { failureId: number; usd: number; persistApproval: (job: Job) => Promise<void> } }): Promise<Job> {
       const now = clock()
       return db.transaction(async (tx) => {
         const job = await lockedJob(tx, input.jobId)
         if (job.workspaceId !== input.workspaceId) throw new JobError('NOT_FOUND', 'job not found')
+        if (input.recovery) {
+          if (job.profile !== 'wisdom' || job.stage !== 'ASSET' || job.status !== 'FAILED' || job.cancelRequested)
+            throw new JobError('NOT_RESUMABLE', '이 작업은 이미 재개되었거나 복구 대상이 아닙니다.')
+          const failed = await tx.query(`SELECT id, error_json FROM job_stage_runs
+            WHERE job_id=$1 AND stage='ASSET' AND kind='run' AND status='FAILED' ORDER BY id DESC LIMIT 1`, [job.id])
+          if (Number(failed.rows[0]?.id) !== input.recovery.failureId || !provider402(failed.rows[0]?.error_json))
+            throw new JobError('NOT_RESUMABLE', '최근 실패가 변경되었습니다. 견적을 다시 확인해 주세요.')
+          if (job.spentUsd + input.recovery.usd > job.budgetUsd)
+            throw new JobError('BUDGET_TOO_LOW', '기존 Job의 남은 승인 예산을 초과합니다.')
+          await input.recovery.persistApproval(job)
+          const queued = await tx.query(`UPDATE production_jobs SET status='QUEUED', wait_reason=NULL, run_after=NULL,
+            ${cleared}, updated_at=$2::timestamptz WHERE id=$1 RETURNING *`, [job.id, iso(now)])
+          return mapJob(queued.rows[0])
+        }
         if (job.status !== 'WAITING_USER' || (job.waitReason !== 'BUDGET' && job.waitReason !== 'PROVIDER_DOWN')) throw new JobError('NOT_RESUMABLE', `job is ${job.status}/${job.waitReason}`)
         const budget = input.budgetUsd ?? job.budgetUsd
         if (job.waitReason === 'BUDGET' && !(budget > job.spentUsd)) throw new JobError('BUDGET_TOO_LOW', 'budget must exceed spent amount')

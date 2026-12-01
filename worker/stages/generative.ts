@@ -10,10 +10,11 @@ import { runOk, probe } from '../../lib/media/ffmpeg.js'
 import { geminiWisdomImage, geminiShortsImageWithReference, openAiTts } from '../../lib/generative/providers.js'
 import { openAiWisdomPlan, applyVisualBible, styledVisualBible } from '../../lib/generative/planner.js'
 import { briefVoice, creativeGolden, creativeStyleOverride } from '../../lib/generative/creativeProfile.js'
-import { goldenCacheTag, goldenImage, goldenLockFor, goldenLockTag, readGoldenLock, type GoldenIdentity } from '../../lib/generative/goldenStyle.js'
+import { goldenImage, goldenLockFor, readGoldenLock, type GoldenIdentity } from '../../lib/generative/goldenStyle.js'
 import { ttsCacheIdentity } from '../../lib/generative/voiceProfile.js'
 import { evaluateWisdomSemanticQc } from '../../lib/generative/semanticQc.js'
 import { SHORTS_SCREEN_DNA, screenDnaSegmentArgv, screenDnaSegmentFilter, type AssetGeometryReceipt } from '../../lib/media/screenDna.js'
+import { assetSlot, anchorAssetScript, isDerivedWisdomBrief, readCachedAsset, recoveryPath, runAssetOnce, wisdomImageCacheKey, type AssetRecoveryApproval } from '../../lib/jobs/assetRecovery.js'
 import { cacheEntryIsCanonical } from '../../lib/generative/cache.js'
 import { profileFeatures, needFeatures, type FeatureResolver } from '../modules/features.js'
 import { yadamImageRequest, YADAM_STYLE_VERSION } from '../../lib/generative/yadamStyle.js'
@@ -154,29 +155,37 @@ export function createGenerativeAssetExecutor(deps:{apiKey?:string; imageKey?:st
 
   // Golden Style (stored at job_create with its locked version): every beat picture = the locked reference + text;
   // otherwise exactly as before (the Wisdom Shorts LOCK: same prompt, same model call, same cache key)
-  const golden=frameEnabled?null:creativeGolden(planBrief?.creative), gTag=golden?goldenCacheTag(golden):''
+  const golden=frameEnabled?null:creativeGolden(planBrief?.creative)
   // FIRST-IMAGE CHARACTER LOCK: beat 1 is drawn with the Golden reference alone and becomes the job's lock (stored before
   // any later beat); every later beat = the Golden reference (style) + beat 1 (the people). A resume reads the same lock.
   let identity:GoldenIdentity|null=golden?await readGoldenLock(blobs as any,job.id,golden):null
-  const drawBeat=async(p:string,k:string,i:number)=>frameEnabled&&i>0?(frame.style==='miniature'?geminiShortsImageWithReference('첫 이미지와 같은 3D 미니어처 디오라마 스타일과 인물을 유지하세요. 글자 없음. '+p,approvedBytes!,imageKey,deps.imageFetch??fetch):geminiImage({...await yadamImageRequest({scene:'첫 이미지와 같은 인물과 그림체를 유지하세요. '+p,approved:approvedBytes!}),aspectRatio:'9:16'},imageKey,deps.imageFetch??fetch)):golden?goldenImage(golden,p,'2:3',k,deps.imageFetch??fetch,i===0?null:identity):image(p,k)
+  const guarded = job.profile==='wisdom' && isDerivedWisdomBrief(planBrief)
+  const drawBeat=async(p:string,k:string,i:number)=>frameEnabled&&i>0?(frame.style==='miniature'?geminiShortsImageWithReference('첫 이미지와 같은 3D 미니어처 디오라마 스타일과 인물을 유지하세요. 글자 없음. '+p,approvedBytes!,imageKey,deps.imageFetch??fetch):geminiImage({...await yadamImageRequest({scene:'첫 이미지와 같은 인물과 그림체를 유지하세요. '+p,approved:approvedBytes!}),aspectRatio:'9:16'},imageKey,deps.imageFetch??fetch)):golden?goldenImage(golden,p,'2:3',k,deps.imageFetch??fetch,i===0?null:identity):guarded&&!deps.image?geminiImage({prompt:p,aspectRatio:'2:3',imageSize:'1K'},k,deps.imageFetch??fetch):image(p,k)
   // beat 1's key: the Golden version; every later beat's key also carries the lock (no lock yet = nothing cached for it)
-  const imageKeyOf=(b:any,i:number)=>frameEnabled?sha256('yasa-approved-v3|'+(frame.style==='miniature'?'miniature':YADAM_STYLE_VERSION)+'|'+frame.sha256+'|'+i+'|'+b.imagePrompt):!golden||i===0?sha256('image-v1|'+b.imagePrompt+gTag):identity?sha256('image-v1|'+b.imagePrompt+gTag+goldenLockTag(identity)):null
+  const imageKeyOf=(b:any,i:number)=>frameEnabled?sha256('yasa-approved-v3|'+(frame.style==='miniature'?'miniature':YADAM_STYLE_VERSION)+'|'+frame.sha256+'|'+i+'|'+b.imagePrompt):wisdomImageCacheKey(b.imagePrompt,i,golden,identity)
   // New PLANs already contain identity locks. For legacy already-paid ASSET reruns, preserve the
   // old paid prompts except the one deterministic named-thinker anchor so an upgrade never silently re-buys media.
-  const opening=[planned.title,planned.hook,...(planned.beats||[]).slice(0,2).map((b:any)=>b?.narration)].join(' ')
-  const anchored=anchorNamedThinkerVisual(planned,opening)
+  const anchored=anchorAssetScript(planned)
   let script:any=anchored.script, anchoredBeatId=anchored.anchoredBeatId
   const legacyPaidRerun=!!(prior?.result as any)?.assetSpecRef && !(planned.beats||[]).some((b:any)=>/Identity LOCK:|Recurring protagonist LOCK:/.test(String(b?.imagePrompt||'')))
   if(legacyPaidRerun){
    script={...planned,beats:(planned.beats||[]).map((b:any,i:number)=>i===0&&anchoredBeatId?{...b,imagePrompt:anchored.script.beats[0].imagePrompt}:b)}
+  }
+  const approval = guarded ? await blobs.getJson<AssetRecoveryApproval>(recoveryPath(job)) : null
+  const generate = (index:number, kind:'image'|'tts', call:()=>Promise<import('../../lib/generative/providers.js').GeneratedBinary>) => {
+   if (!guarded) return call()
+   const slot = assetSlot(index,kind)
+   return runAssetOnce(blobs,job,slot,!approval || approval.slots.includes(slot),call)
   }
   const items:any[]=[]; let bytes=0, generated=0, reused=0
   const cached:Array<{im:any,au:any}>=[]
   for(const b of script.beats){
    const ik=imageKeyOf(b,cached.length), ak=sha256(ttsCacheIdentity(voice,b.narration))
    let im:any=null, au:any=null
-   if(ik)try{const m:any=await blobs.getJson('generative-cache/image/'+ik+'.json');const z=m?.ref?await blobs.getBytes(m.ref):null;if(z)im={...m,bytes:z}}catch{}
-   try{const m:any=await blobs.getJson('generative-cache/tts/'+ak+'.json');const z=m?.ref?await blobs.getBytes(m.ref):null;if(z)au={...m,bytes:z}}catch{}
+   if(guarded) im=await readCachedAsset(blobs,'image',ik)
+   else if(ik)try{const m:any=await blobs.getJson('generative-cache/image/'+ik+'.json');const z=m?.ref?await blobs.getBytes(m.ref):null;if(z)im={...m,bytes:z}}catch{}
+   if(guarded) au=await readCachedAsset(blobs,'tts',ak)
+   else try{const m:any=await blobs.getJson('generative-cache/tts/'+ak+'.json');const z=m?.ref?await blobs.getBytes(m.ref):null;if(z)au={...m,bytes:z}}catch{}
    cached.push({im,au})
   }
   // Rerun of an already-paid ASSET (ASSET_RECHECK_JOB_ID): the only paid call allowed is the named-thinker anchor image.
@@ -196,12 +205,13 @@ export function createGenerativeAssetExecutor(deps:{apiKey?:string; imageKey?:st
    let {im,au}=cached[i]
    if(golden&&i>0&&!identity)throw new StageError('GOLDEN_LOCK_MISSING','the first picture (character lock) must exist before any later picture',false)
    const ik=imageKeyOf(b,i)!, ak=sha256(ttsCacheIdentity(voice,b.narration))
+   if(guarded&&!im&&!cached[i].im) im=await readCachedAsset(blobs,'image',ik)
    const imageCacheHit=!!im, ttsCacheHit=!!au
    if(frameEnabled&&i===0){im={bytes:approvedBytes!,contentType:frame.contentType||'image/jpeg',provider:'gemini',model:'approved-first-frame'};reused++}
-   else if(im)reused++;else{im=await drawBeat(b.imagePrompt,imageKey,i);generated++}
+   else if(im)reused++;else{im=await generate(i,'image',()=>drawBeat(b.imagePrompt,imageKey,i));generated++}
    // beat 1 decided: it is the character lock of this job from now on (create-once; a resume reads it back)
    if(golden&&i===0&&!identity)identity=(await goldenLockFor(blobs as any,job.id,golden,async()=>im,'first-beat')).identity
-   if(au)reused++;else{au=await tts(b.narration,apiKey,voice);generated++}
+   if(au)reused++;else{au=await generate(i,'tts',()=>tts(b.narration,apiKey,voice));generated++}
    const ih=sha256(im.bytes), ah=sha256(au.bytes)
    const ip=`generative-assets/images/${ih}.jpg`, ap=`generative-assets/audio/${ah}.mp3`
    // Cache hits already point at durable Blob bytes. Do not issue another PUT/HEAD cycle for the same asset or cache JSON.

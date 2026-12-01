@@ -1,3 +1,4 @@
+import { derivedBillingStop, isDerivedWisdomBrief, quoteAssetRecovery, recoveryPath, type AssetRecoveryApproval } from './assetRecovery.js'
 import { notifyProductionWorker, isDatabaseQuota } from './workerWake.js'
 import { clipHttp, readClip } from './sceneClip.js'
 import { styleApprovalRef, imageStyleFeatures, thumbnailTextOf, parseLongformThumbnailStyle } from '../generative/styleApproval.js'
@@ -69,7 +70,7 @@ function workspaceOf(req: Request): string {
   return createHash('sha256').update(key).digest('hex')
 }
 
-export const JOB_TASK_TYPES = ['job_create', 'job_get', 'job_preview', 'job_package', 'job_decision', 'job_cancel', 'job_derived', 'job_retry_render', 'job_remaster', 'job_remaster_yasa', 'job_list', 'job_style', 'job_style_decision', 'job_style_examples', 'job_resume', 'job_upload_text', 'job_sleep_draft', 'job_sleep_import', 'job_recover_asset_billing', 'job_blocks', 'job_block_approve', 'job_block_edit'] as const
+export const JOB_TASK_TYPES = ['job_create', 'job_get', 'job_preview', 'job_package', 'job_decision', 'job_cancel', 'job_derived', 'job_retry_render', 'job_remaster', 'job_remaster_yasa', 'job_list', 'job_style', 'job_style_decision', 'job_style_examples', 'job_resume', 'job_asset_recovery_quote', 'job_upload_text', 'job_sleep_draft', 'job_sleep_import', 'job_recover_asset_billing', 'job_blocks', 'job_block_approve', 'job_block_edit'] as const
 export type JobTaskType = (typeof JOB_TASK_TYPES)[number]
 // Longform voice preview: a short cached sample of the chosen voice (POST; no database)
 // 미리듣기 승인 요청 형식(v2): 승인 기능이 없는 옛 서버는 job_ 접두의 알 수 없는 작업을 공급자 호출 전에 400으로 거절한다.
@@ -88,7 +89,7 @@ export const isJobTaskType = (t: unknown): boolean => typeof t === 'string' && (
 const STATUS_BY_CODE: Record<string, number> = {
   METHOD_NOT_ALLOWED: 405, UNAUTHORIZED: 401, NOT_FOUND: 404, BAD_REQUEST: 400, IDEMPOTENCY_KEY_REUSED: 409, NOT_AWAITING_DECISION: 409, JOB_CLOSED: 409,
   JOB_BUSY: 409, STALE_APPROVAL: 409, JOB_ALREADY_STARTED: 409, NOT_AWAITING_APPROVAL: 409, NOT_EDITABLE: 409, PLAN_REV_CONFLICT: 409, UNKNOWN_MANIFEST: 422, QC_NOT_PASSED: 422, SOURCE_ASSET_NOT_FOUND: 404, JOBS_DB_NOT_CONFIGURED: 503, PROMISE_SIGNING_NOT_CONFIGURED: 503,
-  VOICE_PREVIEW_UNAVAILABLE: 403, PREVIEW_IN_PROGRESS: 409, PREVIEW_STATE_UNKNOWN: 409, PROVIDER_BILLING: 503, PROVIDER_STOP: 503, PROVIDER_DOWN: 503, PREVIEW_FAILED: 502, TTS_FAILED: 502, TTS_IN_PROGRESS: 409, TTS_STATE_UNKNOWN: 409, TTS_APPROVAL_EXCEEDED: 402, NOT_RENDER_RETRYABLE: 409, NOT_AWAITING_THUMBNAIL: 409, NO_THUMBNAIL: 409, PREREQUISITE_MISSING: 409, THUMBNAIL_BUSY: 409, THUMBNAIL_LOCKED: 409, NOT_RESUMABLE: 409, BUDGET_TOO_LOW: 409, NOT_UPLOAD_RECOVERABLE: 409, NOT_SLEEP_RECOVERABLE: 409, RECOVERY_ALREADY_IMPORTED: 409, NOT_ASSET_BILLING_RECOVERABLE: 409, UPLOAD_TEXT_REFUSED: 502
+  VOICE_PREVIEW_UNAVAILABLE: 403, PREVIEW_IN_PROGRESS: 409, PREVIEW_STATE_UNKNOWN: 409, PROVIDER_BILLING: 503, PROVIDER_STOP: 503, PROVIDER_DOWN: 503, PREVIEW_FAILED: 502, TTS_FAILED: 502, TTS_IN_PROGRESS: 409, TTS_STATE_UNKNOWN: 409, TTS_APPROVAL_EXCEEDED: 402, NOT_RENDER_RETRYABLE: 409, NOT_AWAITING_THUMBNAIL: 409, NO_THUMBNAIL: 409, PREREQUISITE_MISSING: 409, THUMBNAIL_BUSY: 409, THUMBNAIL_LOCKED: 409, NOT_RESUMABLE: 409, ASSET_OUTCOME_UNKNOWN: 409, BUDGET_TOO_LOW: 409, NOT_UPLOAD_RECOVERABLE: 409, NOT_SLEEP_RECOVERABLE: 409, RECOVERY_ALREADY_IMPORTED: 409, NOT_ASSET_BILLING_RECOVERABLE: 409, UPLOAD_TEXT_REFUSED: 502
 }
 
 const latest = (runs: StageRun[], stage: string) => [...runs].reverse().find((r) => r.stage === stage && r.status === 'SUCCEEDED')
@@ -370,6 +371,18 @@ export function createJobsHttp(deps: JobsDeps) {
         return res.status(200).json({ ok:true, jobId:job.id, jobStatus:job.status, ...draft })
       }
 
+      if (taskType === 'job_asset_recovery_quote') {
+        if (req.method !== 'GET') throw new JobError('METHOD_NOT_ALLOWED', '견적 조회는 GET만 허용합니다.')
+        const id = need(String(req.query?.id || ''), 'id is required')
+        const job = await store.getJob(id, workspaceId)
+        if (!job) throw new JobError('NOT_FOUND', 'job not found')
+        const runs = await store.listStageRuns(job.id)
+        const { quoteId, usd, assetUsd, packagingUsd, images, audio } = await quoteAssetRecovery(deps.blobs, job, runs)
+        if (Math.max(job.spentUsd, jobCost(runs).totalUsd) + usd > job.budgetUsd)
+          throw new JobError('BUDGET_TOO_LOW', '기존 Job의 남은 예산을 초과합니다.')
+        return res.status(200).json({ ok: true, quote: { jobId: id, quoteId, usd, assetUsd, packagingUsd, images, audio } })
+      }
+
       if (taskType === 'job_get') {
         const id = need(String(req.query?.id || ''), 'id is required')
         const job = await store.getJob(id, workspaceId)
@@ -377,7 +390,13 @@ export function createJobsHttp(deps: JobsDeps) {
         // a remaster child names its source job (the screen links back to it)
         const brief: any = job.planRef ? await deps.blobs.getJson(job.planRef).catch(() => null) : null
         if (job.status === 'QUEUED' && (!job.runAfter || job.runAfter.getTime() <= Date.now())) await deps.notifyWorker?.()
-        return res.status(200).json({ ok: true, job: { ...view(job, await store.listStageRuns(job.id)), remasterOf: brief?.remaster?.sourceJobId ?? null } })
+        const runs = await store.listStageRuns(job.id)
+        const sourceBriefRef = (latest(runs, 'PLAN')?.result as any)?.briefRef
+        const assetStop = job.profile === 'wisdom' && job.stage === 'ASSET' && job.status === 'FAILED'
+        const sourceBrief = assetStop && sourceBriefRef ? await deps.blobs.getJson<any>(sourceBriefRef).catch(() => null) : null
+        const assetRecovery = assetStop && isDerivedWisdomBrief(sourceBrief)
+          ? { available: !!derivedBillingStop(job, runs) } : null
+        return res.status(200).json({ ok: true, job: { ...view(job, runs), assetRecovery, remasterOf: brief?.remaster?.sourceJobId ?? null } })
       }
 
       // THUMBNAIL FIRST: the thumbnail waiting for approval (or the approved one) and the representative check, for the phone
@@ -739,6 +758,28 @@ export function createJobsHttp(deps: JobsDeps) {
       // pictures / narration already made are in the cache, so nothing is paid twice
       if (taskType === 'job_resume') {
         const jobId = need(String(body.jobId || ''), 'jobId is required'), budgetUsd = Number(body.budgetUsd)
+        if (body.assetRecovery !== undefined) {
+          need(body.assetRecovery?.costApproved === true, '비용 확인 후 승인해 주세요.')
+          const quoteId = matching(body.assetRecovery.quoteId, /^[a-f0-9]{64}$/, '유효한 재개 견적이 필요합니다.')
+          const existing = await store.getJob(jobId, workspaceId)
+          if (!existing) throw new JobError('NOT_FOUND', 'job not found')
+          const runs = await store.listStageRuns(existing.id)
+          if (existing.status !== 'FAILED') {
+            const approved = await deps.blobs.getJson<AssetRecoveryApproval>(recoveryPath(existing))
+            if (approved?.quoteId !== quoteId) throw new JobError('NOT_RESUMABLE', '재개할 수 있는 실패 작업이 없습니다.')
+            return res.status(200).json({ ok: true, job: view(existing, runs) })
+          }
+          const quote = await quoteAssetRecovery(deps.blobs, existing, runs)
+          if (quote.quoteId !== quoteId) throw new JobError('STALE_APPROVAL', '남은 작업이 바뀌었습니다. 다시 견적을 확인해 주세요.')
+          if (Math.max(existing.spentUsd, jobCost(runs).totalUsd) + quote.usd > existing.budgetUsd)
+            throw new JobError('BUDGET_TOO_LOW', '기존 Job의 남은 예산을 초과합니다.')
+          const job = await store.resumeJob({ jobId, workspaceId, recovery: {
+            failureId: quote.failureId, usd: quote.usd,
+            persistApproval: async (locked) => { await deps.blobs.putJson(recoveryPath(locked), quote, { overwrite: true }) }
+          } })
+          await deps.notifyWorker?.()
+          return res.status(200).json({ ok: true, job: view(job, runs) })
+        }
         need(Number.isFinite(budgetUsd) && budgetUsd > 0 && budgetUsd <= MAX_BUDGET_USD, `budgetUsd must be 0..${MAX_BUDGET_USD}`)
         const job = await store.resumeJob({ jobId, workspaceId, budgetUsd })
         await deps.notifyWorker?.()
