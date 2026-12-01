@@ -51,7 +51,7 @@ test('same derived job resumes ASSET after one 402, with one missing image and v
     const { script: anchored } = anchorAssetScript(script)
     for (const [kind, artifact, cacheKey] of [
       ['image', image, wisdomImageCacheKey(anchored.beats[0].imagePrompt, 0, null, null)],
-      ['tts', voice, sha256(ttsCacheIdentity(briefVoice(brief, 'wisdom'), anchored.beats[0].narration))]
+      ['tts', voice, sha256(ttsCacheIdentity(briefVoice(null, 'wisdom'), anchored.beats[0].narration))]
     ] as const) {
       const hash = sha256(artifact.bytes), ref = kind === 'image' ? `generative-assets/images/${hash}.jpg` : `generative-assets/audio/${hash}.mp3`
       await blobs.putBytes(ref, artifact.bytes, artifact.contentType)
