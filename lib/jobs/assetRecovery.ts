@@ -117,6 +117,13 @@ export async function quoteAssetRecovery(blobs: JobBlobStore, job: Job, runs: St
   const identity = golden ? await readGoldenLock(blobs, job.id, golden) : null
   const voice = briefVoice(brief, 'wisdom')
   const slots: string[] = []
+  // Legacy workers only persisted a beat after both providers returned. On a speech
+  // refusal the current picture may have been paid for without leaving a receipt.
+  // No run can have advanced beyond the first narration still absent from storage.
+  const legacySpeechPossible = runs.some(r => r.stage === 'ASSET' && r.status === 'FAILED' &&
+    !/^(?:제공업체 결제 거절 \(HTTP 402\): )?gemini image failed 402\b/i.test(String((r.error as { message?: string } | null)?.message || '')))
+  let firstMissingVoice = Infinity
+  const unconfirmedImages: number[] = []
   let images = 0, audio = 0, assetUsd = 0
   const imagePrice = (size: string, inputTokens: number) => {
     const call = { api: 'gemini', model: GEMINI_IMAGE_MODEL, imageSize: size, inputTokens, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0, images: 1, ttsChars: 0 }
@@ -128,8 +135,11 @@ export async function quoteAssetRecovery(blobs: JobBlobStore, job: Job, runs: St
       const key = kind === 'image' ? wisdomImageCacheKey(beat.imagePrompt, index, golden, identity) : sha256(ttsCacheIdentity(voice, beat.narration))
       if (kind === 'image' && index === 0 && identity) continue
       if (await readCachedAsset(blobs, kind, key)) continue
-      const existing = await flightAsset(blobs, await readFlight(blobs, flightPath(job, slot)))
+      const flight = await readFlight(blobs, flightPath(job, slot))
+      const existing = await flightAsset(blobs, flight)
       if (existing) continue
+      if (kind === 'tts') firstMissingVoice = Math.min(firstMissingVoice, index)
+      if (kind === 'image' && flight.state === 'free' && flight.gen === 0) unconfirmedImages.push(index)
       slots.push(slot)
       if (kind === 'image') { images++; assetUsd += imagePrice('1K', golden ? 3500 : 1000) }
       else {
@@ -139,6 +149,8 @@ export async function quoteAssetRecovery(blobs: JobBlobStore, job: Job, runs: St
       }
     }
   }
+  if (legacySpeechPossible && unconfirmedImages.some(i => i <= firstMissingVoice))
+    throw new JobError('ASSET_OUTCOME_UNKNOWN', '음성 중단 직전 이미지의 생성 결과를 확인할 수 없어 재결제를 막았습니다.')
   // Remaining publishing kit: one thumbnail + up to three text attempts. This is an estimate, not a provider price lock.
   const textCall = { api: 'responses', model: process.env.OPENAI_PLAN_MODEL || 'gpt-6-luna', inputTokens: 2500, cachedTokens: 0, outputTokens: 2000, reasoningTokens: 0, images: 0, ttsChars: 0 }
   const packagingUsd = round(imagePrice('2K', 3500) + 3 * (estimateUsd(textCall) ?? reserveUsdOf(textCall)))

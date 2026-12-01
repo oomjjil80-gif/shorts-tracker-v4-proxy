@@ -219,17 +219,18 @@ export function createGenerativeAssetExecutor(deps:{apiKey?:string; imageKey?:st
    else if(im)reused++;else{im=await generate(i,'image',()=>drawBeat(b.imagePrompt,imageKey,i));generated++}
    // beat 1 decided: it is the character lock of this job from now on (create-once; a resume reads it back)
    if(golden&&i===0&&!identity)identity=(await goldenLockFor(blobs as any,job.id,golden,async()=>im,'first-beat')).identity
-   if(au)reused++;else{au=await generate(i,'tts',()=>tts(b.narration,apiKey,voice));generated++}
-   const ih=sha256(im.bytes), ah=sha256(au.bytes)
-   const ip=`generative-assets/images/${ih}.jpg`, ap=`generative-assets/audio/${ah}.mp3`
+   const ih=sha256(im.bytes)
+   const ip=`generative-assets/images/${ih}.jpg`
    // Cache hits already point at durable Blob bytes. Do not issue another PUT/HEAD cycle for the same asset or cache JSON.
    // If old metadata is inconsistent with the bytes we just read, repair it once into the canonical content-addressed path.
    const imageCacheValid=imageCacheHit&&cacheEntryIsCanonical(im,ip,ih)
-   const ttsCacheValid=ttsCacheHit&&cacheEntryIsCanonical(au,ap,ah)
    if(!imageCacheValid){
     await blobs.putBytes(ip,im.bytes,im.contentType)
     await blobs.putJson('generative-cache/image/'+ik+'.json',{ref:ip,sha256:ih,contentType:im.contentType,provider:im.provider,model:im.model})
    }
+   if(au)reused++;else{au=await generate(i,'tts',()=>tts(b.narration,apiKey,voice));generated++}
+   const ah=sha256(au.bytes), ap=`generative-assets/audio/${ah}.mp3`
+   const ttsCacheValid=ttsCacheHit&&cacheEntryIsCanonical(au,ap,ah)
    if(!ttsCacheValid){
     await blobs.putBytes(ap,au.bytes,au.contentType)
     await blobs.putJson('generative-cache/tts/'+ak+'.json',{ref:ap,sha256:ah,contentType:au.contentType,provider:au.provider,model:au.model})

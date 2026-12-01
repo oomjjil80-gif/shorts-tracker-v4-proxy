@@ -24,7 +24,7 @@ const script = { schema: 'wisdom-script/1', title: '행복을 오늘로 당기�
   { id: 'beat-b', imagePrompt: 'A sunny path', narration: '다음으로 미루지 마세요.', durationSec: 0.5 }
 ] }
 
-test('same derived job resumes ASSET after one 402, with one missing image and voice', async () => {
+for (const failedProvider of ['image', 'tts'] as const) test(`same derived job resumes ASSET after ${failedProvider} 402 without regenerating saved media`, async () => {
   const db = await createTestDb(), dir = await mkdtemp(join(tmpdir(), 'asset-recovery-test-'))
   const store = createJobStore(db), blobs = createMemoryBlobStore()
   try {
@@ -61,16 +61,20 @@ test('same derived job resumes ASSET after one 402, with one missing image and v
     const exec = createGenerativeAssetExecutor({ apiKey: 'offline', imageKey: 'offline',
       image: async () => {
         imageCalls++
-        if (!credits) throw Object.assign(new Error('gemini image failed 402: Your prepayment credits are depleted.'), { status: 402 })
+        if (!credits && failedProvider === 'image') throw Object.assign(new Error('gemini image failed 402: Your prepayment credits are depleted.'), { status: 402 })
         return image
       },
-      tts: async () => { voiceCalls++; return voice }
+      tts: async () => {
+        voiceCalls++
+        if (!credits && failedProvider === 'tts') throw Object.assign(new Error('speech generation failed 402: no credits'), { status: 402 })
+        return voice
+      }
     })
     const run = (workerId: string) => runOnce({ store, blobs, workerId, executors: [exec], resolveSourceAsset: async () => { throw Error('no source needed') } })
     const stopped = await run('first')
     assert.ok(stopped.ran && stopped.outcome === 'failed')
     assert.deepEqual(await run('no-auto-retry'), { ran: false })
-    assert.deepEqual([imageCalls, voiceCalls], [1, 0])
+    assert.deepEqual([imageCalls, voiceCalls], [1, failedProvider === 'tts' ? 1 : 0])
     const handler = createJobsHttp({ getStore: async () => store, blobs, notifyWorker: async () => { wakes++ } })
     async function call(method: string, input: any, workspaceKey = key) {
       let status = 0, json: any
@@ -81,7 +85,7 @@ test('same derived job resumes ASSET after one 402, with one missing image and v
     const quoted = await call('GET', { taskType: 'job_asset_recovery_quote', id: job.id })
     assert.equal(quoted.status, 200)
     const quote = quoted.json.quote
-    assert.deepEqual([quote.jobId, quote.images, quote.audio], [job.id, 1, 1])
+    assert.deepEqual([quote.jobId, quote.images, quote.audio], [job.id, failedProvider === 'tts' ? 0 : 1, 1])
     const submit = (costApproved: boolean, quoteId = quote.quoteId) => ({ taskType: 'job_resume', jobId: job.id, assetRecovery: { costApproved, quoteId, approvalId: quote.approval.approvalId, approvedUsd: quote.usd } })
     assert.equal((await call('POST', submit(false))).status, 400)
     assert.equal((await call('POST', { ...submit(true), assetRecovery: { ...submit(true).assetRecovery, approvalId: 'not-issued' } })).status, 402)
@@ -101,14 +105,14 @@ test('same derived job resumes ASSET after one 402, with one missing image and v
     blobs.files.delete('brief')
     const missingBrief = await run('missing-brief')
     assert.ok(missingBrief.ran && missingBrief.outcome === 'failed')
-    assert.deepEqual([imageCalls, voiceCalls], [1, 0])
+    assert.deepEqual([imageCalls, voiceCalls], [1, failedProvider === 'tts' ? 1 : 0])
     blobs.files.set('brief', briefBody)
     // Fixture-only restoration lets the same test separately verify the successful recovery path.
     await db.query("UPDATE production_jobs SET status='QUEUED' WHERE id=$1", [job.id])
     const workers = await Promise.all([run('worker-a'), run('worker-b')])
     assert.equal(workers.filter(x => x.ran).length, 1)
     assert.ok(workers.some(x => x.ran && x.outcome === 'completed'))
-    assert.deepEqual([imageCalls, voiceCalls], [2, 1])
+    assert.deepEqual([imageCalls, voiceCalls], failedProvider === 'tts' ? [1, 2] : [2, 1])
     const saved = await store.getJob(job.id, workspaceId)
     assert.equal(saved?.id, job.id)
     assert.equal(saved?.stage, 'ANALYZE')
@@ -142,4 +146,22 @@ test('a previous unclassified failure blocks quoting a legacy 402 job', async ()
   const job = { profile: 'wisdom', stage: 'ASSET', status: 'FAILED' } as any
   const failed = (code: string) => ({ stage: 'ASSET', status: 'FAILED', kind: 'run', error: { code } } as any)
   await assert.rejects(quoteAssetRecovery(createMemoryBlobStore(), job, [failed('STAGE_FAILED'), failed('http_402')]), { code: 'NOT_RESUMABLE' })
+})
+
+test('legacy speech 402 requires the image of the interrupted beat before quoting later beats', async () => {
+  const blobs = createMemoryBlobStore()
+  const job = { id: 'original', workspaceId: 'ws', planRev: 1, profile: 'wisdom', stage: 'ASSET', status: 'FAILED' } as any
+  const runs = [
+    { stage: 'PLAN', status: 'SUCCEEDED', result: { scriptRef: 'script', briefRef: 'brief' } },
+    { stage: 'ASSET', kind: 'run', id: 2, status: 'FAILED', error: { code: 'STAGE_FAILED', message: 'speech generation failed 402: no credits' } }
+  ] as any
+  await blobs.putJson('script', script)
+  await blobs.putJson('brief', brief)
+  await assert.rejects(quoteAssetRecovery(blobs, job, runs), { code: 'ASSET_OUTCOME_UNKNOWN' })
+  const bytes = Buffer.from('original image'), hash = sha256(bytes)
+  const ref = 'generative-assets/images/' + hash + '.jpg'
+  const prompt = anchorAssetScript(script).script.beats[0].imagePrompt
+  await blobs.putBytes(ref, bytes, 'image/jpeg')
+  await blobs.putJson('generative-cache/image/' + wisdomImageCacheKey(prompt, 0, null, null) + '.json', { ref, sha256: hash })
+  assert.deepEqual((await quoteAssetRecovery(blobs, job, runs)).slots, ['0-tts', '1-image', '1-tts'])
 })
