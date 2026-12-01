@@ -380,7 +380,12 @@ export function createJobsHttp(deps: JobsDeps) {
         const { quoteId, usd, assetUsd, packagingUsd, images, audio } = await quoteAssetRecovery(deps.blobs, job, runs)
         if (Math.max(job.spentUsd, jobCost(runs).totalUsd) + usd > job.budgetUsd)
           throw new JobError('BUDGET_TOO_LOW', '기존 Job의 남은 예산을 초과합니다.')
-        return res.status(200).json({ ok: true, quote: { jobId: id, quoteId, usd, assetUsd, packagingUsd, images, audio } })
+        try { await requireApproval(deps.blobs, { ws: workspaceId, input: { jobId: id, quoteId }, quote: { task: 'job_asset_recovery', usd } }) }
+        catch (e) {
+          if (e instanceof ApprovalError && e.code === 'COST_APPROVAL_REQUIRED')
+            return res.status(200).json({ ok: true, quote: { jobId: id, quoteId, usd, assetUsd, packagingUsd, images, audio, approval: e.extra.approval } })
+          throw e
+        }
       }
 
       if (taskType === 'job_get') {
@@ -761,22 +766,37 @@ export function createJobsHttp(deps: JobsDeps) {
         if (body.assetRecovery !== undefined) {
           need(body.assetRecovery?.costApproved === true, '비용 확인 후 승인해 주세요.')
           const quoteId = matching(body.assetRecovery.quoteId, /^[a-f0-9]{64}$/, '유효한 재개 견적이 필요합니다.')
+          const { approvalId, approvedUsd } = body.assetRecovery
+          need(typeof approvalId === 'string' && typeof approvedUsd === 'number' && Number.isFinite(approvedUsd) && approvedUsd > 0,
+            '서버에서 발급한 비용 승인 번호와 금액이 필요합니다.')
           const existing = await store.getJob(jobId, workspaceId)
           if (!existing) throw new JobError('NOT_FOUND', 'job not found')
           const runs = await store.listStageRuns(existing.id)
           if (existing.status !== 'FAILED') {
             const approved = await deps.blobs.getJson<AssetRecoveryApproval>(recoveryPath(existing))
-            if (approved?.quoteId !== quoteId) throw new JobError('NOT_RESUMABLE', '재개할 수 있는 실패 작업이 없습니다.')
+            if (approved?.quoteId !== quoteId || approved.approvalId !== approvalId) throw new JobError('NOT_RESUMABLE', '재개할 수 있는 실패 작업이 없습니다.')
             return res.status(200).json({ ok: true, job: view(existing, runs) })
           }
           const quote = await quoteAssetRecovery(deps.blobs, existing, runs)
           if (quote.quoteId !== quoteId) throw new JobError('STALE_APPROVAL', '남은 작업이 바뀌었습니다. 다시 견적을 확인해 주세요.')
           if (Math.max(existing.spentUsd, jobCost(runs).totalUsd) + quote.usd > existing.budgetUsd)
             throw new JobError('BUDGET_TOO_LOW', '기존 Job의 남은 예산을 초과합니다.')
-          const job = await store.resumeJob({ jobId, workspaceId, recovery: {
-            failureId: quote.failureId, usd: quote.usd,
-            persistApproval: async (locked) => { await deps.blobs.putJson(recoveryPath(locked), quote, { overwrite: true }) }
-          } })
+          let job: Job
+          try {
+            job = await store.resumeJob({ jobId, workspaceId, recovery: {
+              failureId: quote.failureId, usd: quote.usd,
+              persistApproval: async (locked) => {
+                const approval = await requireApproval(deps.blobs, {
+                  ws: workspaceId, input: { jobId, quoteId, costApproved: true, approvalId, approvedUsd },
+                  quote: { task: 'job_asset_recovery', usd: quote.usd }
+                })
+                await deps.blobs.putJson(recoveryPath(locked), { ...quote, approvalId: approval.approvalId }, { overwrite: true })
+              }
+            } })
+          } catch (error) {
+            if (error instanceof ApprovalError) return res.status(error.code === 'APPROVAL_USED' ? 409 : 402).json({ ok: false, error: { code: error.code, message: error.message } })
+            throw error
+          }
           await deps.notifyWorker?.()
           return res.status(200).json({ ok: true, job: view(job, runs) })
         }

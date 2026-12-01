@@ -25,7 +25,7 @@ export function derivedBillingStop(job: Job, runs: StageRun[]) {
 export const recoveryPath = (job: Job) => `asset-recovery/${job.workspaceId}/${job.id}/${job.planRev}.json`
 const flightPath = (job: Job, slot: string) => `asset-flight/${job.workspaceId}/${job.id}/${job.planRev}/${slot}`
 export const assetSlot = (index: number, kind: 'image' | 'tts') => `${index}-${kind}`
-export type AssetRecoveryApproval = { quoteId: string; failureId: number; usd: number; assetUsd: number; packagingUsd: number; images: number; audio: number; slots: string[] }
+export type AssetRecoveryApproval = { quoteId: string; approvalId?: string; failureId: number; usd: number; assetUsd: number; packagingUsd: number; images: number; audio: number; slots: string[] }
 
 export async function loadAssetPlan(blobs: JobBlobStore, plan: StageRun | null) {
   const result = plan?.result as { scriptRef?: string; briefRef?: string } | null
@@ -50,8 +50,11 @@ export function wisdomImageCacheKey(prompt: string, index: number, golden: Retur
 type Stored = Omit<GeneratedBinary, 'bytes'> & { ref: string; sha256: string }
 export async function readCachedAsset(blobs: JobBlobStore, kind: 'image' | 'tts', key: string | null): Promise<GeneratedBinary & Stored | null> {
   const meta = key ? await blobs.getJson<Stored>(`generative-cache/${kind}/${key}.json`) : null
-  const bytes = meta?.ref ? await blobs.getBytes(meta.ref) : null
-  return bytes?.length && meta && (!meta.sha256 || sha256(bytes) === meta.sha256) ? { ...meta, bytes } : null
+  if (!meta) return null
+  const bytes = meta.ref ? await blobs.getBytes(meta.ref) : null
+  if (!bytes?.length || (meta.sha256 && sha256(bytes) !== meta.sha256))
+    throw new JobError('ASSET_OUTCOME_UNKNOWN', '이전에 생성한 에셋의 저장 상태를 확인할 수 없어 재생성하지 않았습니다.')
+  return { ...meta, bytes }
 }
 
 async function flightAsset(blobs: JobBlobStore, state: Awaited<ReturnType<typeof readFlight>>) {

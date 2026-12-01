@@ -82,8 +82,9 @@ test('same derived job resumes ASSET after one 402, with one missing image and v
     assert.equal(quoted.status, 200)
     const quote = quoted.json.quote
     assert.deepEqual([quote.jobId, quote.images, quote.audio], [job.id, 1, 1])
-    const submit = (costApproved: boolean, quoteId = quote.quoteId) => ({ taskType: 'job_resume', jobId: job.id, assetRecovery: { costApproved, quoteId } })
+    const submit = (costApproved: boolean, quoteId = quote.quoteId) => ({ taskType: 'job_resume', jobId: job.id, assetRecovery: { costApproved, quoteId, approvalId: quote.approval.approvalId, approvedUsd: quote.usd } })
     assert.equal((await call('POST', submit(false))).status, 400)
+    assert.equal((await call('POST', { ...submit(true), assetRecovery: { ...submit(true).assetRecovery, approvalId: 'not-issued' } })).status, 402)
     assert.equal((await call('POST', submit(true, '0'.repeat(64)))).status, 409)
     assert.equal((await call('GET', { taskType: 'job_asset_recovery_quote', id: job.id }, 'z'.repeat(32))).status, 404)
     credits = true
