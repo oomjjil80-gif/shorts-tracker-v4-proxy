@@ -216,8 +216,14 @@ export function clipExecutor(request: typeof fetch = fetch, key = process.env.GE
         if (!image) throw new StageError('CLIP_MASTER','승인된 MASTER 이미지를 읽지 못했습니다.')
         signal.throwIfAborted()
         const mime = spec.masterRef.endsWith('.jpg')?'image/jpeg':spec.masterRef.endsWith('.png')?'image/png':'image/webp'
+        const prompt = [
+          'Use the supplied MASTER image as the first frame and keep it as the same continuous shot for the full clip.',
+          'Keep the original character identity, appearance and costume, background and setting, colors, and illustration style throughout.',
+          'Do not cut, transition, switch to a different scene, replace the background, or add new characters. Use only subject, camera, or environmental motion within the original scene.',
+          'Follow this approved scene direction only where it is compatible with those continuity constraints: '+spec.direction,
+        ].join(' ')
         const res = await request(base,{method:'POST',headers,signal,body:JSON.stringify({model,input:[
-          {type:'image',mime_type:mime,data:image.toString('base64')},{type:'text',text:'Keep character identity, costume and illustration style of the supplied MASTER. '+spec.direction}
+          {type:'image',mime_type:mime,data:image.toString('base64')},{type:'text',text:prompt}
         ],generation_config:{video_config:{task:'image_to_video'}},response_format:{type:'video',resolution:spec.resolution,duration:spec.seconds+'s',aspect_ratio:spec.aspect}})})
         if (!res.ok) throw new StageError('CLIP_PROVIDER','영상 생성 요청 실패 (HTTP '+res.status+').')
         await recordSpend(blobs,{ws:job.workspaceId,approval})
