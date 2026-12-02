@@ -237,3 +237,44 @@ test('tts_clips recovery verifies prior audio and quotes only the missing clip',
     assert.equal(s.calls.length,2)
   }
 })
+
+test('tts_clips explicitly approved recovery reuses saved audio and never repeats an uncertain recovery', async () => {
+  for (const recoverySucceeds of [true, false]) {
+    const blobs = createMemoryBlobStore()
+    const s = standIn(n => n === 2 || (n === 3 && !recoverySucceeds) ? { status: 504, body: 'response lost' } : null)
+    const trackerTts = createTrackerTts({ blobs, tts: s.tts, apiKey: () => 'k', log: () => {} })
+    const handler = createJobsHttp({ getStore: async () => { throw new Error('no database') }, blobs, trackerTts })
+    const base = { taskType: 'tts_clips', family: 'economy', format: 'shorts', creative: { requested: AUTO } }
+    const initial = await approvedClips(handler, { ...base, items: [CLIPS[0]] })
+    assert.equal(initial.status, 200)
+    const original = { ...base, items: [CLIPS[1]] }
+    assert.equal((await approvedClips(handler, original)).status, 409)
+    const unknownPath = [...blobs.files.keys()].find(path => path.endsWith('.result.json') && JSON.parse(blobs.files.get(path) ?? '{}').status === 'unknown')
+    assert.ok(unknownPath)
+    const unknown = await blobs.getJson(unknownPath)
+    assert.equal((await http(handler, original)).status, 409)
+
+    const request = { ...base, items: [CLIPS[0], CLIPS[1]], recoverUnknown: true }
+    const [quote, duplicateQuote] = await Promise.all([http(handler, request), http(handler, request)])
+    for (const response of [quote, duplicateQuote]) {
+      assert.equal(response.status, 402)
+      assert.equal(response.json.estimate.calls, 1)
+      assert.equal(response.json.estimate.task, 'tts_clips_recovery')
+      assert.match(response.json.estimate.note, /별도로 청구/)
+    }
+    const approval = (q: typeof quote) => ({ approvedUsd: q.json.estimate.usd, approvalId: q.json.approval.approvalId })
+    assert.equal((await http(handler, { ...request, ...approval(quote) })).status, 402)
+    assert.equal(s.calls.length, 2)
+    const retries = await Promise.all([quote, duplicateQuote].map(q => http(handler, { ...request, ...approval(q), costApproved: true })))
+    if (recoverySucceeds) {
+      const recovered = retries.find(r => r.status === 200)
+      assert.equal(recovered?.json.clips[0].chunks[0].ref, initial.json.clips[0].chunks[0].ref)
+      assert.equal((await http(handler, original)).status, 200)
+    } else {
+      assert.ok(retries.every(r => r.status === 409))
+      assert.equal((await http(handler, request)).status, 409)
+    }
+    assert.deepEqual(s.calls.map(c => c.text), [CLIPS[0].text, CLIPS[1].text, CLIPS[1].text])
+    assert.deepEqual(await blobs.getJson(unknownPath), unknown)
+  }
+})

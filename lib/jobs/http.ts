@@ -58,7 +58,7 @@ export type JobsDeps = {
   sourceExists?: (sourceAssetId: string) => Promise<boolean>
   analyzeReference?: typeof analyzeRegisteredReference
   voicePreview?: (input: any, ctx?: { beforeProvider?: () => Promise<void> }) => Promise<{ playbackUrl: string; validUntil: number; cache: 'HIT' | 'MISS' }>
-  trackerTts?: { plan?: (input: any) => Promise<{ calls: number; quote: { task: string; usd: number; calls?: number; note?: string }; recovered?: TrackerTtsExecution['recovered'] }>; clips: (input: any, opts?: TrackerTtsExecution) => Promise<any>; assemble: (input: any) => Promise<any>; audio?: (ref: string) => Promise<Buffer> }
+  trackerTts?: { plan?: (input: any) => Promise<{ calls: number; quote: { task: string; usd: number; calls?: number; note?: string }; recovered?: TrackerTtsExecution['recovered']; retry?: TrackerTtsExecution['retry'] }>; clips: (input: any, opts?: TrackerTtsExecution) => Promise<any>; assemble: (input: any) => Promise<any>; audio?: (ref: string) => Promise<Buffer> }
   // job_upload_text: the publish kit (one text call) and its key (tests inject both)
   uploadKit?: typeof openAiWisdomPublishKit
   openAiKey?: () => string
@@ -225,7 +225,7 @@ export function createJobsHttp(deps: JobsDeps) {
           const body = Array.isArray(input.items) && input.clips === undefined ? { ...input, clips: input.items } : input
           const planned = trackerTts.plan ? await trackerTts.plan(body) : null
           const approval = planned && planned.calls > 0 ? await requireApproval(deps.blobs, { ws: workspaceId, input, quote: planned.quote }) : null
-          try { return res.status(200).json({ ok: true, ...(await trackerTts.clips(body, planned ? { maxCalls: planned.calls, flightId: approval?.approvalId, recovered: planned.recovered } : {})) }) }
+          try { return res.status(200).json({ ok: true, ...(await trackerTts.clips(body, planned ? { maxCalls: planned.calls, flightId: approval?.approvalId, recovered: planned.recovered, retry: planned.retry } : {})) }) }
           finally { if (approval) await recordSpend(deps.blobs, { ws: workspaceId, approval }) } // even a failed call may have been billed
         } catch (e: any) {
           if (e instanceof ApprovalError) return res.status(e.code === 'APPROVAL_USED' ? 409 : 402).json({ ok: false, error: { code: e.code, message: e.message }, ...e.extra })

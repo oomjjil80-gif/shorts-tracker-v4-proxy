@@ -32,7 +32,7 @@ export function trackerVoice(input: any): { content: CreativeContent; voice: Voi
 }
 const stopCode = (e: any) => (e?.stop ? (/quota|credit_balance/.test(String(e?.code)) ? 'PROVIDER_BILLING' : 'PROVIDER_STOP') : 'TTS_FAILED')
 
-export type TrackerTtsExecution = { maxCalls?: number; flightId?: string; recovered?: ReadonlyMap<string, SavedTtsClip> }
+export type TrackerTtsExecution = { maxCalls?: number; flightId?: string; recovered?: ReadonlyMap<string, SavedTtsClip>; retry?: ReadonlySet<string> }
 
 export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey?: () => string; log?: (line: string) => void }) {
   const log = deps.log ?? ((l: string) => console.log(l))
@@ -41,6 +41,8 @@ export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey
   function parse(input: any) {
     const { voice } = trackerVoice(input)
     if (input?.forceRegenerate !== undefined && typeof input.forceRegenerate !== 'boolean') throw new TrackerTtsError('BAD_REQUEST', 'forceRegenerate must be boolean')
+    if (input?.recoverUnknown !== undefined && typeof input.recoverUnknown !== 'boolean') throw new TrackerTtsError('BAD_REQUEST', 'recoverUnknown must be boolean')
+    if (input?.forceRegenerate && input?.recoverUnknown) throw new TrackerTtsError('BAD_REQUEST', 'forced regeneration and recovery cannot be combined')
     const list = Array.isArray(input?.clips) ? input.clips : []
     if (!list.length || list.length > MAX_CLIPS) throw new TrackerTtsError('BAD_REQUEST', `clips must be 1..${MAX_CLIPS}`)
     const units = list.map((c: any, i: number) => {
@@ -57,12 +59,16 @@ export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey
     const texts = [...new Set<string>(units.flatMap((u: any) => u.chunks as string[]))]
     const misses: string[] = []
     const recovered = new Map<string, SavedTtsClip>()
+    const retry = new Set<string>()
     for (const text of texts) {
       if (force) { misses.push(text); continue }
       const existing = await inspectSavedTts(deps.blobs, voice, text)
       if (existing.state === 'ready') recovered.set(text, existing.clip)
       else if (existing.state === 'missing') misses.push(text)
-      else {
+      else if (input.recoverUnknown === true && existing.state === 'unknown' && 'canRecover' in existing) {
+        retry.add(text)
+        misses.push(text)
+      } else {
         const pending = existing.state === 'pending'
         const code = pending ? 'TTS_IN_PROGRESS' : 'TTS_STATE_UNKNOWN'
         const reason = pending ? 'active_claim' : existing.reason
@@ -72,7 +78,10 @@ export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey
     }
     const chars = misses.reduce((n, t) => n + [...t].length, 0)
     const usd = misses.length ? Math.max(0.001, Math.ceil((chars / TTS_CHARS_PER_SECOND / 60) * TTS_USD_PER_MINUTE * 1.5 * 10_000) / 10_000) : 0
-    return { force, calls: misses.length, chars, usd, recovered, quote: { task: 'tts_clips', usd, calls: misses.length, note: `음성 ${misses.length}구간 새로 만들기 예상 비용(확정 단가 아님)` } }
+    const note = retry.size
+      ? '이전 음성 요청의 실제 과금 여부를 확인할 수 없습니다. 새로 만들면 같은 구간이 별도로 청구될 수 있습니다.'
+      : `음성 ${misses.length}구간 새로 만들기 예상 비용(확정 단가 아님)`
+    return { force, calls: misses.length, chars, usd, recovered, retry, quote: { task: input.recoverUnknown === true ? 'tts_clips_recovery' : 'tts_clips', usd, calls: misses.length, note } }
   }
   // opts.maxCalls = the paid calls the approval covers: never more provider calls than that. opts.flightId = the approval ID of a forced regeneration.
   async function clips(input: any, opts: TrackerTtsExecution = {}) {
@@ -83,19 +92,30 @@ export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey
     try {
       const jobs = units.flatMap((u: any, ui: number) => u.chunks.map((text: string, ci: number) => ({ ui, ci, text })))
       const done: any[] = new Array(jobs.length)
-      let next = 0
+      let next = 0, failed = false
       const worker = async () => {
-        for (let i = next++; i < jobs.length; i = next++) {
-          const j = jobs[i]
-          const saved = !force && opts.recovered?.get(j.text)
-          const c = saved ? { ...saved, cache: 'HIT' as const } : await cachedTts({ blobs: deps.blobs, voice, text: j.text, tts: deps.tts, apiKey: key(), forceRegenerate: force, budget, flightId: opts.flightId })
-          if (c.cache === 'HIT') hits++; else calls++
-          const { seconds } = await clipToWav(c.bytes, work, `c${i}`)
-          if (!(seconds > 0)) throw new TrackerTtsError('TTS_FAILED', `clip ${j.ui + 1} has no audio`)
-          done[i] = { ref: c.ref, seconds, cache: c.cache }
+        try {
+          while (!failed && next < jobs.length) {
+            const i = next++
+            const j = jobs[i]
+            const saved = !force && opts.recovered?.get(j.text)
+            const c = saved ? { ...saved, cache: 'HIT' as const } : await cachedTts({ blobs: deps.blobs, voice, text: j.text, tts: deps.tts, apiKey: key(), forceRegenerate: force, recoverUnknown: opts.retry?.has(j.text), budget, flightId: opts.flightId })
+            if (c.cache === 'HIT') hits++; else calls++
+            const { seconds } = await clipToWav(c.bytes, work, `c${i}`)
+            if (!(seconds > 0)) throw new TrackerTtsError('TTS_FAILED', `clip ${j.ui + 1} has no audio`)
+            done[i] = { ref: c.ref, seconds, cache: c.cache }
+          }
+        } catch (error) {
+          failed = true
+          throw error
         }
       }
-      try { await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker)) }
+      try {
+        // Let current writes finish before removing the shared temporary directory.
+        const outcomes = await Promise.allSettled(Array.from({ length: Math.min(4, jobs.length) }, worker))
+        const rejected = outcomes.find(o => o.status === 'rejected')
+        if (rejected) throw rejected.reason
+      }
       catch (e: any) { if (e instanceof TrackerTtsError) throw e; if (e instanceof TtsPendingError || e instanceof TtsUnknownError || e instanceof TtsBudgetError) { log(`[tracker-tts] ${JSON.stringify({ step: 'clips', voice: voice.id, code: e.code })}`); throw new TrackerTtsError(e.code, e.message) } log(`[tracker-tts] ${JSON.stringify({ step: 'clips', voice: voice.id, ttsCalls: calls + 1, code: e?.code ?? 'TTS_FAILED' })}`); throw new TrackerTtsError(stopCode(e), e?.stop ? '음성 서비스를 지금 사용할 수 없습니다.' : '음성을 만들지 못했습니다. 다시 시도해 주세요.') }
       const out = units.map((u: any, ui: number) => {
         const chunks = jobs.map((j: any, i: number) => (j.ui === ui ? done[i] : null)).filter(Boolean)
