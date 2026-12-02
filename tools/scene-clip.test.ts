@@ -16,10 +16,10 @@ process.env.GEMINI_API_KEY='mock'
 const verified=createHash('sha256').update('gemini-omni-1.2-flash:mock').digest('hex')
 process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT=verified
 
-async function fixture() {
+async function fixture(lockedAt: number | null = 1) {
   const blobs=createMemoryBlobStore()
   const slot='u'+'1'.repeat(32)
-  const ep={id:'ep1',simpleProductionV2:{lockedAt:1,parents:[{index:1,imageAssetId:'asset',direction:input.direction}],
+  const ep={id:'ep1',simpleProductionV2:{lockedAt,parents:[{index:1,imageAssetId:'asset',direction:input.direction}],
     masterStoryboardAssetId:'board1',storyboard:{assetId:'board1',approvedAt:1,source:'upload',layout:{v:2,cols:3,rows:4,panels:Array(12).fill([0,0,1,1])}}}}
   const header=Buffer.from(JSON.stringify({episodes:[ep],assets:[{id:'asset',episodeId:'ep1',offset:0,length:5}]}))
   const prefix=Buffer.from('SPB1    ');prefix.writeUInt32LE(header.length,4)
@@ -84,7 +84,7 @@ test('lost submit response never submits again',async()=>{
 test('unknown key, mismatched saved inputs and changed revision stop before spending',async()=>{
   const {blobs,store,job}=await setup()
   const fresh={...store,getJobByIdempotencyKey:async()=>null}
-  for (const patch of [{master:'other'},{direction:'other'},{revision:'other'},{cloudRevision:'old'},{approvedAt:2},
+  for (const patch of [{master:'other'},{direction:'other'},{revision:'other'},{approvedAt:2},
     {masterRef:masterRef.replace(/[a-f0-9]{64}/,'b'.repeat(64))}]) {
     await assert.rejects(clipHttp(fresh,blobs,ws,{...input,...patch}),/MASTER/)
   }
@@ -194,4 +194,20 @@ test('an earlier approved job can recover R2 but never submit a new Gemini reque
   const key='scene-clips/w/job1.mp4'
   await blobs.putBytes(key,fakeMp4,'video/mp4')
   assert.equal((await exec.run(ctx)).outputRef,key)
+})
+
+test('the quote waits for a confirmed locked cloud snapshot without relaxing MASTER or direction checks', async()=>{
+  const old=await fixture(null)
+  for(const request of [input,{...input,cloudRevision:null},{...input,cloudRevision:'old'}]) {
+    await assert.rejects(clipHttp(old.store,old.blobs,ws,request),{code:'CLIP_CLOUD_SNAPSHOT_REQUIRED'})
+  }
+  assert.equal(await old.store.getJobByIdempotencyKey(),undefined)
+  assert.equal([...old.blobs.files.keys()].some(key=>key.startsWith('paid-approvals/')),false)
+
+  const {blobs,store}=await fixture()
+  await assert.rejects(clipHttp(store,blobs,ws,input),{code:'COST_APPROVAL_REQUIRED'})
+  for(const request of [{...input,master:'other'},{...input,direction:'other'}]) {
+    await assert.rejects(clipHttp(store,blobs,ws,request),{code:'BAD_REQUEST'})
+  }
+  assert.equal(await store.getJobByIdempotencyKey(),undefined)
 })
