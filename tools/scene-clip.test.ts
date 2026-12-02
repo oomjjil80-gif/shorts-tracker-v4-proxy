@@ -4,6 +4,9 @@ import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {createMemoryBlobStore} from '../lib/jobs/blobs.js'
 import {clipExecutor,clipHttp,clipTerms} from '../lib/jobs/sceneClip.js'
+import {createJobStore} from '../lib/jobs/store.js'
+import {runOnce} from '../worker/runJob.js'
+import {createTestDb} from './testDb.js'
 import {firstStage,nextStage} from '../lib/jobs/pipeline.js'
 
 const ws='w', masterRef='cardnews/w/images/'+createHash('sha256').update('image').digest('hex')+'.png'
@@ -13,7 +16,7 @@ process.env.GEMINI_API_KEY='mock'
 const verified=createHash('sha256').update('gemini-omni-1.2-flash:mock').digest('hex')
 process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT=verified
 
-async function setup() {
+async function fixture() {
   const blobs=createMemoryBlobStore()
   const slot='u'+'1'.repeat(32)
   const ep={id:'ep1',simpleProductionV2:{lockedAt:1,parents:[{index:1,imageAssetId:'asset',direction:input.direction}],
@@ -26,9 +29,14 @@ async function setup() {
   let job:any
   const store:any={getJobByIdempotencyKey:async()=>job,createJob:async(arg:any)=>({job:job={...arg,id:'job1',status:'QUEUED',stage:'ASSET'}})}
   await blobs.putBytes(masterRef,Buffer.from('image'),'image/png')
+  return {blobs,store}
+}
+
+async function setup() {
+  const {blobs,store}=await fixture()
   let approval:any
   await assert.rejects(clipHttp(store,blobs,ws,input),(e:any)=>{approval=e.extra;return e.code==='COST_APPROVAL_REQUIRED'})
-  assert.equal(job,undefined)
+  assert.equal(await store.getJobByIdempotencyKey(),undefined)
   await clipHttp(store,blobs,ws,{...input,costApproved:true,approvedUsd:approval.estimate.usd,approvalId:approval.approval.approvalId})
   const queued=await store.getJobByIdempotencyKey()
   assert.ok(queued)
@@ -124,4 +132,66 @@ test('free status estimates 720p/5s during DB quota exhaustion without approval 
     await assert.rejects(clipHttp(unavailable,blobs,ws,{...input,costApproved:true}),{code:'53000'})
     assert.equal(blobs.files.size,0)
   } finally {process.env.GEMINI_VIDEO_VERIFIED_FINGERPRINT=verified}
+})
+
+test('scene clip commits before waking, returns before the Worker runs, and deduplicates a lost response', async()=>{
+  const {blobs}=await fixture()
+  const db=await createTestDb()
+  const store=createJobStore(db)
+  const status={...input,taskType:'job_scene_clip_status'}
+  const originalFetch=globalThis.fetch
+  let wakes=0, calls=0
+  let releaseWake!:()=>void
+  const wakePending=new Promise<void>(resolve=>{releaseWake=resolve})
+  const notifyWorker=async()=>{wakes++;await wakePending}
+  globalThis.fetch=async(_url,opts)=>{
+    assert.equal(opts?.method,'POST')
+    calls++
+    return Response.json({id:'op-new',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:fakeMp4.toString('base64')}]}]})
+  }
+  try {
+    let terms:any
+    await assert.rejects(clipHttp(store,blobs,ws,input,notifyWorker),(e:any)=>{terms=e.extra;return e.code==='COST_APPROVAL_REQUIRED'})
+    assert.equal((await clipHttp(store,blobs,ws,status,notifyWorker)).status,'NOT_STARTED')
+    assert.equal(wakes,0)
+
+    const approve={...input,costApproved:true,approvedUsd:terms.estimate.usd,approvalId:terms.approval.approvalId}
+    const queued=await clipHttp(store,blobs,ws,approve,notifyWorker)
+    assert.equal(queued.status,'QUEUED')
+    assert.ok('jobId' in queued)
+    assert.equal(wakes,1)
+    assert.equal(calls,0)
+    assert.equal((await clipHttp(store,blobs,ws,status,notifyWorker) as any).jobId,queued.jobId)
+    assert.equal((await clipHttp(store,blobs,ws,approve,notifyWorker) as any).jobId,queued.jobId)
+    assert.equal(wakes,1)
+
+    const placeholder=clipExecutor(async()=>assert.fail('wrong executor'),'mock')
+    const work={store,blobs,executors:[placeholder],
+      resolveSourceAsset:async()=>assert.fail('scene clip should read the approved MASTER')}
+    const attempts=await Promise.all(['a','b'].map(workerId=>runOnce({...work,workerId})))
+    assert.equal(attempts.filter(out=>out.ran && out.outcome==='completed').length,1)
+    assert.equal(calls,1)
+    blobs.presign=async()=>({url:'https://example.invalid/clip.mp4',validUntil:Date.now()+1000})
+    const done=await clipHttp(store,blobs,ws,status,notifyWorker)
+    assert.equal(done.status,'COMPLETE')
+    assert.equal((done as any).url,'https://example.invalid/clip.mp4')
+    assert.equal(wakes,1)
+  } finally {
+    releaseWake()
+    globalThis.fetch=originalFetch
+    await db.close?.()
+  }
+})
+
+test('an earlier approved job can recover R2 but never submit a new Gemini request',async()=>{
+  const {blobs,job}=await setup()
+  const plan=await blobs.getJson<any>(job.planRef)
+  delete plan.submissionVersion
+  await blobs.putJson(job.planRef,plan,{overwrite:true})
+  const exec=clipExecutor(async()=>assert.fail('legacy approval must not call Gemini'),'mock')
+  const ctx:any={job,blobs,signal:new AbortController().signal}
+  await assert.rejects(exec.run(ctx),{code:'CLIP_LEGACY_APPROVAL'})
+  const key='scene-clips/w/job1.mp4'
+  await blobs.putBytes(key,fakeMp4,'video/mp4')
+  assert.equal((await exec.run(ctx)).outputRef,key)
 })

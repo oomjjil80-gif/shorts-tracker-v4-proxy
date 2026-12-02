@@ -146,8 +146,8 @@ export async function readClip(blobs: JobBlobStore, path: string) {
   return bytes
 }
 
-type Plan = {spec: ReturnType<typeof clipTerms>['spec']; approval: Approval}
-export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string, input: any) {
+type Plan = {spec: ReturnType<typeof clipTerms>['spec']; approval: Approval; submissionVersion?: 1}
+export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string, input: any, notifyWorker?: () => Promise<void>) {
   requireValue(id(input.projectId) && id(input.sceneId) && id(input.runId))
   const key = 'clip:'+input.projectId+':'+input.sceneId+':'+input.runId
   const statusOnly = input.taskType === 'job_scene_clip_status'
@@ -174,8 +174,11 @@ export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string,
   requireVideoPermission()
   await verifyMaster(blobs,ws,spec)
   const approval = await requireApproval(blobs,{ws,input,quote})
-  const plan = await putAddressed(blobs,'scene-clips/'+ws+'/plans',{spec,approval})
+  const plan = await putAddressed(blobs,'scene-clips/'+ws+'/plans',{spec,approval,submissionVersion:1} satisfies Plan)
   const queued = await store.createJob({workspaceId:ws,profile:clipProfile,sourceAssetId:spec.masterRef,idempotencyKey:key,planRef:plan.path,budgetUsd:quote.usd,requestFingerprint:JSON.stringify(spec)})
+  if (queued.created && notifyWorker) {
+    void Promise.resolve().then(notifyWorker).catch(() => console.warn('[jobs] scene clip wake failed; job remains queued'))
+  }
   return {status:queued.job.status,jobId:queued.job.id}
 }
 export { ApprovalError }
@@ -211,6 +214,8 @@ export function clipExecutor(request: typeof fetch = fetch, key = process.env.GE
         return save(await res.json())
       }
       const result = await executeApprovedScene(blobs,{workspaceId:job.workspaceId,planId:spec.projectId,sceneId:spec.sceneId,sceneInput:spec,approved:true},async()=>{
+        // Legacy approvals with an unknown outcome may recover stored output, but cannot submit again.
+        if (plan.submissionVersion !== 1) throw new StageError('CLIP_LEGACY_APPROVAL','이전 승인 건은 생성 결과를 확인할 수 없어 새 호출 없이 중단했습니다.')
         requireVideoPermission(key)
         const image = await verifyMaster(blobs,job.workspaceId,spec)
         if (!image) throw new StageError('CLIP_MASTER','승인된 MASTER 이미지를 읽지 못했습니다.')

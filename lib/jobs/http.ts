@@ -203,7 +203,7 @@ export function createJobsHttp(deps: JobsDeps) {
       }
       if (taskType === 'job_scene_clip' || taskType === 'job_scene_clip_status') {
         if (req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED','POST required')
-        try { return res.status(200).json({ok:true,...await clipHttp(await deps.getStore(),deps.blobs,workspaceId,input)}) }
+        try { return res.status(200).json({ok:true,...await clipHttp(await deps.getStore(),deps.blobs,workspaceId,input,deps.notifyWorker)}) }
         catch (e) {
           if (e instanceof ApprovalError) return res.status(e.code === 'APPROVAL_USED' ? 409 : 402).json({ok:false,error:{code:e.code,message:e.message},...e.extra})
           if ((e as {code?: string})?.code === '53000') return res.status(503).json({ok:false,error:{
