@@ -49,7 +49,7 @@ export class TtsPendingError extends Error { code = 'TTS_IN_PROGRESS'; construct
 export class TtsUnknownError extends Error { code = 'TTS_STATE_UNKNOWN'; constructor(m: string) { super(m); this.name = 'TtsUnknownError' } }
 // More paid calls than the approval covered.
 export class TtsBudgetError extends Error { code = 'TTS_APPROVAL_EXCEEDED'; constructor(m: string) { super(m); this.name = 'TtsBudgetError' } }
-type CachedTtsOptions = { blobs: JobBlobStore; voice: VoiceProfile; text: string; tts: TtsFn; apiKey: string; forceRegenerate?: boolean; budget?: TtsCallBudget; flightId?: string; wait?: { waitMs?: number; pollMs?: number; staleMs?: number }; inflight?: Map<string, Promise<CachedTtsResult>> /* a separate process-local map: lets tests model an independent instance */ }
+type CachedTtsOptions = { blobs: JobBlobStore; voice: VoiceProfile; text: string; tts: TtsFn; apiKey: string; forceRegenerate?: boolean; recoverUnknown?: boolean; budget?: TtsCallBudget; flightId?: string; wait?: { waitMs?: number; pollMs?: number; staleMs?: number }; inflight?: Map<string, Promise<CachedTtsResult>> /* a separate process-local map: lets tests model an independent instance */ }
 
 // The cached clip (mp3 + canonical metadata), or null. Free: never calls the provider.
 export async function ttsCacheLookup(blobs: JobBlobStore, voice: VoiceProfile, text: string): Promise<{ bytes: Buffer; ref: string; sha256: string } | null> {
@@ -65,7 +65,7 @@ export async function ttsCacheLookup(blobs: JobBlobStore, voice: VoiceProfile, t
 // Layer 2, any instance / after a restart: cachedTtsOnce claims the generation in the shared store with an atomic create-once.
 const ttsInFlight = new Map<string, Promise<CachedTtsResult>>()
 export function cachedTts(o: CachedTtsOptions): Promise<CachedTtsResult> {
-  const flight = `${sha256(ttsCacheIdentity(o.voice, o.text))}|${o.forceRegenerate ? `force:${o.flightId ?? randomUUID()}` : 'normal'}`
+  const flight = `${sha256(ttsCacheIdentity(o.voice, o.text))}|${o.forceRegenerate ? `force:${o.flightId ?? randomUUID()}` : o.recoverUnknown ? 'recovery' : 'normal'}`
   const local = o.inflight ?? ttsInFlight
   const running = local.get(flight)
   if (running) return running.then((r) => ({ ...r, cache: 'HIT' as const }))
@@ -91,20 +91,29 @@ async function readFlightAudio(blobs: JobBlobStore, result: FlightResult): Promi
   return bytes?.length && sha256(bytes) === digest ? { bytes, ref, sha256: digest } : null
 }
 
-// Read-only preflight. Only absent claims and provider rejections can be quoted.
+// Read-only lookup of the original attempt and any separately approved recovery.
 export async function inspectSavedTts(blobs: JobBlobStore, voice: VoiceProfile, text: string) {
   const cached = await ttsCacheLookup(blobs, voice, text)
   if (cached) return { state: 'ready' as const, clip: cached }
   const key = sha256(ttsCacheIdentity(voice, text))
+  const original = await inspectTtsFlight(blobs, `tts-flight/${key}`)
+  if (original.state !== 'unknown' || original.reason !== 'uncertain_provider_result') return original
+  const recovery = await inspectTtsFlight(blobs, `tts-flight/${key}.recovery`)
+  if (recovery.state === 'missing') return { ...original, canRecover: true as const }
+  if (recovery.state === 'unknown') return { state: 'unknown' as const, reason: 'uncertain_recovery_result' }
+  return recovery
+}
+
+async function inspectTtsFlight(blobs: JobBlobStore, prefix: string) {
   for (let gen = 0; gen < MAX_TTS_GENERATIONS; gen++) {
-    const base = `tts-flight/${key}.g${gen}`
+    const base = `${prefix}.g${gen}`
     const owner = await blobs.getJson<{startedAt: number}>(base + '.json')
     const result = await blobs.getJson<FlightResult>(base + '.result.json')
     if (result?.status === 'failed_safe') continue
     if (result) {
       const clip = await readFlightAudio(blobs, result)
       if (clip) return { state: 'ready' as const, clip }
-      return { state: 'unknown' as const, reason: result.status === 'paid_unsaved' ? 'paid_unsaved' : result.status === 'done' ? 'stored_audio_unreadable' : 'uncertain_provider_result' }
+      return { state: 'unknown' as const, reason: result.status === 'paid_unsaved' ? 'paid_unsaved' : result.status === 'done' ? 'stored_audio_unreadable' : result.status === 'unknown' ? 'uncertain_provider_result' : 'invalid_flight_result' }
     }
     if (!owner) return { state: 'missing' as const }
     const active = Number.isFinite(owner.startedAt) && Date.now() - owner.startedAt <= TTS_STALE_MS
@@ -116,12 +125,19 @@ async function cachedTtsOnce(o: CachedTtsOptions): Promise<CachedTtsResult> {
   const key = sha256(ttsCacheIdentity(o.voice, o.text)), force = o.forceRegenerate === true
   const cachePath = `generative-cache/tts/${key}.json`
   if (!force) { const hit = await ttsCacheLookup(o.blobs, o.voice, o.text); if (hit) return { ...hit, cache: 'HIT' } }
+  if (o.recoverUnknown) {
+    const existing = await inspectSavedTts(o.blobs, o.voice, o.text)
+    if (existing.state === 'ready') return { ...existing.clip, cache: 'HIT' }
+    if (existing.state === 'pending') throw new TtsPendingError('기존 음성 복구 요청이 진행 중입니다.')
+    if (existing.state !== 'unknown' || !('canRecover' in existing) || !o.budget || !o.blobs.claim || force)
+      throw new TtsUnknownError('기존 음성 요청 상태가 바뀌어 새 호출을 중단했습니다.')
+  }
   if (!o.apiKey) throw new ProviderError('OPENAI_API_KEY is not configured', 'no_api_key', true)
   const claim = o.blobs.claim?.bind(o.blobs)
   const reserve = () => { if (o.budget) { if (o.budget.remaining <= 0) throw new TtsBudgetError('승인된 음성 생성 횟수를 넘어 호출하지 않았습니다.'); o.budget.remaining -= 1 } }
   if (!claim) { reserve(); return generateAndStore(o, key, cachePath, null) } // store without atomic claim: single process only
   const wait = { waitMs: 30_000, pollMs: 300, staleMs: TTS_STALE_MS, ...o.wait }
-  const base = force ? `tts-flight/${key}.f-${o.flightId ?? randomUUID()}` : `tts-flight/${key}`
+  const base = force ? `tts-flight/${key}.f-${o.flightId ?? randomUUID()}` : `tts-flight/${key}${o.recoverUnknown ? '.recovery' : ''}`
   for (let gen = 0; gen < MAX_TTS_GENERATIONS; gen++) {
     const claimPath = `${base}.g${gen}.json`, resultPath = `${base}.g${gen}.result.json`
     let owner: any = await o.blobs.getJson(claimPath)
