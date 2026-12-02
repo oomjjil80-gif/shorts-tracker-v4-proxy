@@ -49,6 +49,11 @@ test('explicit approval, one paid submission and immutable R2 recovery',async()=
     const body=JSON.parse(String(opts?.body))
     assert.deepEqual(body.response_format,{type:'video',resolution:'720p',duration:'5s',aspect_ratio:'9:16'})
     assert.equal(body.input[0].data,Buffer.from('image').toString('base64'))
+    const prompt = body.input[1].text
+    assert.match(prompt,/first frame.*same continuous shot for the full clip/)
+    assert.match(prompt,/original character identity.*background and setting.*illustration style throughout/)
+    assert.match(prompt,/Do not cut, transition, switch to a different scene/)
+    assert.ok(prompt.endsWith(input.direction))
     return Response.json({id:'op1',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:fakeMp4.toString('base64')}]}]})
   },'mock')
   const ctx:any={job,blobs,signal:new AbortController().signal}
