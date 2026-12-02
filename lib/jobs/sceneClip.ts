@@ -79,7 +79,9 @@ async function verifyMaster(blobs: JobBlobStore, ws: string, spec: ReturnType<ty
   const prefix = 'tracker-sync/'+ws+'/episodes/'+spec.projectId
   const manifest = await blobs.getJson<any>(prefix+'.json')
   const mismatch = () => new JobError('BAD_REQUEST','승인된 에피소드 클라우드 저장본과 MASTER 또는 연출이 일치하지 않습니다.')
-  if (!manifest || manifest.episodeId !== spec.projectId || !spec.cloudRevision || manifest.revision !== spec.cloudRevision) throw mismatch()
+  const snapshotRequired = () => new JobError('CLIP_CLOUD_SNAPSHOT_REQUIRED','STORY LOCK이 반영된 에피소드 클라우드 저장본이 필요합니다.')
+  if (!manifest || !spec.cloudRevision || manifest.revision !== spec.cloudRevision) throw snapshotRequired()
+  if (manifest.episodeId !== spec.projectId) throw mismatch()
   const chunkSize = 2 * 1024 * 1024
   const legacy = manifest.object && manifest.object.startsWith(prefix+'/legacy/') ? await blobs.getBytes(manifest.object) : null
   if (!legacy && !/^u[a-f0-9]{32}$/.test(manifest.activeSlot)) throw mismatch()
@@ -107,7 +109,9 @@ async function verifyMaster(blobs: JobBlobStore, ws: string, spec: ReturnType<ty
   const parent = state?.parents?.find((p:any)=>String(p.index)===spec.sceneId)
   const direction = Array.from(String(parent?.direction ?? parent?.sceneDirection ?? '').replace(/\s+/g,' ').trim()).slice(0,600).join('')
   const layout = board?.layout
-  if (ep?.id !== spec.projectId || !state?.lockedAt || !parent || parent.directionStale || direction !== spec.direction ||
+  if (ep?.id !== spec.projectId) throw mismatch()
+  if (!state?.lockedAt) throw snapshotRequired()
+  if (!parent || parent.directionStale || direction !== spec.direction ||
       storyboardRevision(ep) !== spec.revision || parent.imageAssetId !== spec.master || state.masterStoryboardAssetId !== spec.board || board?.assetId !== spec.board ||
       !board.approvedAt || board.approvedAt !== spec.approvedAt || layout?.v !== 2 || layout?.panels?.length !== 12 ||
       layout.cols * layout.rows !== 12 || !layout.panels.every((b:any)=>Array.isArray(b) && b.length===4 &&
