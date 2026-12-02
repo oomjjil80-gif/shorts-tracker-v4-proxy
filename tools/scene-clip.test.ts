@@ -179,7 +179,7 @@ test('scene clip commits before waking, returns before the Worker runs, and dedu
   } finally {
     releaseWake()
     globalThis.fetch=originalFetch
-    await db.close()
+    await db.close?.()
   }
 })
 
