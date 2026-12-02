@@ -76,6 +76,42 @@ export function cachedTts(o: CachedTtsOptions): Promise<CachedTtsResult> {
   return p
 }
 const MAX_TTS_GENERATIONS = 8
+const TTS_STALE_MS = 5 * 60_000
+
+type FlightResult = { status?: string; ref?: string; sha256?: string; reason?: string; http?: number }
+export type SavedTtsClip = Omit<CachedTtsResult, 'cache'>
+
+async function readFlightAudio(blobs: JobBlobStore, result: FlightResult): Promise<SavedTtsClip | null> {
+  if (result.status !== 'done' && result.status !== 'paid_unsaved') return null
+  const digest = result.sha256
+  if (!digest || !/^[a-f0-9]{64}$/.test(digest)) return null
+  const ref = `generative-assets/audio/${digest}.mp3`
+  if (result.status === 'done' && result.ref !== ref) return null
+  const bytes = await blobs.getBytes(ref)
+  return bytes?.length && sha256(bytes) === digest ? { bytes, ref, sha256: digest } : null
+}
+
+// Read-only preflight. Only absent claims and provider rejections can be quoted.
+export async function inspectSavedTts(blobs: JobBlobStore, voice: VoiceProfile, text: string) {
+  const cached = await ttsCacheLookup(blobs, voice, text)
+  if (cached) return { state: 'ready' as const, clip: cached }
+  const key = sha256(ttsCacheIdentity(voice, text))
+  for (let gen = 0; gen < MAX_TTS_GENERATIONS; gen++) {
+    const base = `tts-flight/${key}.g${gen}`
+    const owner = await blobs.getJson<{startedAt: number}>(base + '.json')
+    const result = await blobs.getJson<FlightResult>(base + '.result.json')
+    if (result?.status === 'failed_safe') continue
+    if (result) {
+      const clip = await readFlightAudio(blobs, result)
+      if (clip) return { state: 'ready' as const, clip }
+      return { state: 'unknown' as const, reason: result.status === 'paid_unsaved' ? 'paid_unsaved' : result.status === 'done' ? 'stored_audio_unreadable' : 'uncertain_provider_result' }
+    }
+    if (!owner) return { state: 'missing' as const }
+    const active = Number.isFinite(owner.startedAt) && Date.now() - owner.startedAt <= TTS_STALE_MS
+    return active ? { state: 'pending' as const } : { state: 'unknown' as const, reason: 'stale_claim' }
+  }
+  return { state: 'unknown' as const, reason: 'attempt_limit' }
+}
 async function cachedTtsOnce(o: CachedTtsOptions): Promise<CachedTtsResult> {
   const key = sha256(ttsCacheIdentity(o.voice, o.text)), force = o.forceRegenerate === true
   const cachePath = `generative-cache/tts/${key}.json`
@@ -84,7 +120,7 @@ async function cachedTtsOnce(o: CachedTtsOptions): Promise<CachedTtsResult> {
   const claim = o.blobs.claim?.bind(o.blobs)
   const reserve = () => { if (o.budget) { if (o.budget.remaining <= 0) throw new TtsBudgetError('승인된 음성 생성 횟수를 넘어 호출하지 않았습니다.'); o.budget.remaining -= 1 } }
   if (!claim) { reserve(); return generateAndStore(o, key, cachePath, null) } // store without atomic claim: single process only
-  const wait = { waitMs: 30_000, pollMs: 300, staleMs: 5 * 60_000, ...o.wait }
+  const wait = { waitMs: 30_000, pollMs: 300, staleMs: TTS_STALE_MS, ...o.wait }
   const base = force ? `tts-flight/${key}.f-${o.flightId ?? randomUUID()}` : `tts-flight/${key}`
   for (let gen = 0; gen < MAX_TTS_GENERATIONS; gen++) {
     const claimPath = `${base}.g${gen}.json`, resultPath = `${base}.g${gen}.result.json`
@@ -99,9 +135,9 @@ async function cachedTtsOnce(o: CachedTtsOptions): Promise<CachedTtsResult> {
     for (;;) {
       if (!force) { const hit = await ttsCacheLookup(o.blobs, o.voice, o.text); if (hit) return { ...hit, cache: 'HIT' } }
       const r: any = await o.blobs.getJson(resultPath).catch(() => null)
-      if (r?.status === 'done') {
-        const bytes = await o.blobs.getBytes(r.ref)
-        if (bytes && sha256(bytes) === r.sha256) return { bytes, ref: r.ref, sha256: r.sha256, cache: 'HIT' }
+      if (r?.status === 'done' || r?.status === 'paid_unsaved') {
+        const clip = await readFlightAudio(o.blobs, r)
+        if (clip) return { ...clip, cache: 'HIT' }
         throw new TtsUnknownError('이미 생성된 음성 파일을 읽지 못했습니다. 비용이 중복되지 않도록 자동으로 다시 호출하지 않습니다.')
       }
       if (r?.status === 'failed_safe') break // the provider answered with an error: nothing was generated, a new attempt is safe

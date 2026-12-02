@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sha256, sha256File, type JobBlobStore } from '../jobs/blobs.js'
-import { cachedTts, ttsCacheLookup, TtsPendingError, TtsUnknownError, TtsBudgetError, clipToWav, assembleNarration, narrationChunks, NARRATION_LOUDNORM, type TtsFn } from './narration.js'
+import { cachedTts, inspectSavedTts, type SavedTtsClip, TtsPendingError, TtsUnknownError, TtsBudgetError, clipToWav, assembleNarration, narrationChunks, NARRATION_LOUDNORM, type TtsFn } from './narration.js'
 import { creativeContentFor, creativeVoiceFor, resolveCreativeProfile, type CreativeContent, type ResolvedCreativeProfile } from './creativeProfile.js'
 import { LONGFORM_VOICE_PROFILES, LONGFORM_VOICE_TONES, LONGFORM_VOICE_SPEEDS, type VoiceProfile } from './voiceProfile.js'
 
@@ -31,6 +31,8 @@ export function trackerVoice(input: any): { content: CreativeContent; voice: Voi
   } catch (e: any) { throw new TrackerTtsError('BAD_REQUEST', String(e?.message || e)) }
 }
 const stopCode = (e: any) => (e?.stop ? (/quota|credit_balance/.test(String(e?.code)) ? 'PROVIDER_BILLING' : 'PROVIDER_STOP') : 'TTS_FAILED')
+
+export type TrackerTtsExecution = { maxCalls?: number; flightId?: string; recovered?: ReadonlyMap<string, SavedTtsClip> }
 
 export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey?: () => string; log?: (line: string) => void }) {
   const log = deps.log ?? ((l: string) => console.log(l))
@@ -54,13 +56,26 @@ export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey
     const { voice, units, force } = parse(input)
     const texts = [...new Set<string>(units.flatMap((u: any) => u.chunks as string[]))]
     const misses: string[] = []
-    for (const t of texts) if (force || !(await ttsCacheLookup(deps.blobs, voice, t))) misses.push(t)
+    const recovered = new Map<string, SavedTtsClip>()
+    for (const text of texts) {
+      if (force) { misses.push(text); continue }
+      const existing = await inspectSavedTts(deps.blobs, voice, text)
+      if (existing.state === 'ready') recovered.set(text, existing.clip)
+      else if (existing.state === 'missing') misses.push(text)
+      else {
+        const pending = existing.state === 'pending'
+        const code = pending ? 'TTS_IN_PROGRESS' : 'TTS_STATE_UNKNOWN'
+        const reason = pending ? 'active_claim' : existing.reason
+        log(`[tracker-tts] ${JSON.stringify({ step: 'lookup', voice: voice.id, code, reason })}`)
+        throw new TrackerTtsError(code, pending ? '기존 음성 요청이 아직 진행 중입니다.' : '기존 요청의 저장 음성을 확인할 수 없어 이 구간의 새 호출을 보류했습니다.')
+      }
+    }
     const chars = misses.reduce((n, t) => n + [...t].length, 0)
     const usd = misses.length ? Math.max(0.001, Math.ceil((chars / TTS_CHARS_PER_SECOND / 60) * TTS_USD_PER_MINUTE * 1.5 * 10_000) / 10_000) : 0
-    return { force, calls: misses.length, chars, usd, quote: { task: 'tts_clips', usd, calls: misses.length, note: `음성 ${misses.length}구간 새로 만들기 예상 비용(확정 단가 아님)` } }
+    return { force, calls: misses.length, chars, usd, recovered, quote: { task: 'tts_clips', usd, calls: misses.length, note: `음성 ${misses.length}구간 새로 만들기 예상 비용(확정 단가 아님)` } }
   }
   // opts.maxCalls = the paid calls the approval covers: never more provider calls than that. opts.flightId = the approval ID of a forced regeneration.
-  async function clips(input: any, opts: { maxCalls?: number; flightId?: string } = {}) {
+  async function clips(input: any, opts: TrackerTtsExecution = {}) {
     const { voice, units, force } = parse(input)
     const budget = opts.maxCalls === undefined ? undefined : { remaining: opts.maxCalls }
     const work = await mkdtemp(join(tmpdir(), 'tracker-tts-'))
@@ -72,7 +87,8 @@ export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey
       const worker = async () => {
         for (let i = next++; i < jobs.length; i = next++) {
           const j = jobs[i]
-          const c = await cachedTts({ blobs: deps.blobs, voice, text: j.text, tts: deps.tts, apiKey: key(), forceRegenerate: force, budget, flightId: opts.flightId })
+          const saved = !force && opts.recovered?.get(j.text)
+          const c = saved ? { ...saved, cache: 'HIT' as const } : await cachedTts({ blobs: deps.blobs, voice, text: j.text, tts: deps.tts, apiKey: key(), forceRegenerate: force, budget, flightId: opts.flightId })
           if (c.cache === 'HIT') hits++; else calls++
           const { seconds } = await clipToWav(c.bytes, work, `c${i}`)
           if (!(seconds > 0)) throw new TrackerTtsError('TTS_FAILED', `clip ${j.ui + 1} has no audio`)

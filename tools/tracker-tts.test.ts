@@ -170,7 +170,7 @@ test('tts_clips HTTP: 504 후에는 승인 1회로 공급자 호출 1회뿐이�
   const body = { taskType: 'tts_clips', family: 'economy', format: 'shorts', creative: { requested: AUTO }, clips: [CLIPS[0]] }
   const first = await approvedClips(handler, body)
   assert.equal(first.status, 409); assert.equal(first.json.error.code, 'TTS_STATE_UNKNOWN'); assert.equal(s.calls.length, 1, '504, 1 approval -> exactly 1 provider call')
-  const again = await approvedClips(handler, body) // 새 승인을 받아도 처리 여부가 불명확한 문구는 자동으로 다시 호출하지 않는다
+  const again = await http(handler, body) // 불명확한 문구는 견적 전에 차단한다
   assert.equal(again.json.error.code, 'TTS_STATE_UNKNOWN'); assert.equal(s.calls.length, 1)
 })
 
@@ -199,4 +199,41 @@ test('v2 요청을 승인 단계 이전의 파싱(clips만 읽음)으로 받으�
   // what a server without the approval step does with a v2 body: it reads input.clips only
   await assert.rejects(() => t.clips({ family: 'economy', format: 'shorts', creative: { requested: AUTO }, items: [CLIPS[0]] }), (e: any) => e.code === 'BAD_REQUEST' && /clips must be/.test(e.message))
   assert.equal(s.calls.length, 0)
+})
+
+test('tts_clips recovery verifies prior audio and quotes only the missing clip', async () => {
+  for (const status of ['done','paid_unsaved']) {
+    const blobs = createMemoryBlobStore(), s = standIn()
+    const trackerTts = createTrackerTts({ blobs, tts: s.tts, apiKey: () => 'k', log: () => {} })
+    const handler = createJobsHttp({ getStore: async () => { throw new Error('no database') }, blobs, trackerTts })
+    const body = { taskType: 'tts_clips', family: 'economy', format: 'shorts', creative: { requested: AUTO }, items: [CLIPS[0]] }
+    const initial = await approvedClips(handler, body)
+    assert.equal(initial.status,200)
+    const resultPath = [...blobs.files.keys()].find(key => key.startsWith('tts-flight/') && key.endsWith('.result.json'))
+    assert.ok(resultPath)
+    const record = await blobs.getJson<{ref:string;sha256:string}>(resultPath)
+    assert.ok(record)
+    if (status === 'paid_unsaved') await blobs.putJson(resultPath,{ status, sha256:record.sha256 },{overwrite:true})
+    for (const key of blobs.files.keys()) if (key.startsWith('generative-cache/tts/')) blobs.files.delete(key)
+
+    const recovered = await http(handler, body)
+    assert.equal(recovered.status,200)
+    assert.equal(recovered.json.clips[0].chunks[0].ref,record.ref)
+    assert.equal(recovered.json.ttsCalls,0)
+    assert.equal(s.calls.length,1)
+
+    const mixed = {...body, items:[CLIPS[0],CLIPS[1]]}
+    const quote = await http(handler,mixed)
+    assert.equal(quote.status,402)
+    assert.equal(quote.json.estimate.calls,1)
+    const resumed = await http(handler,{...mixed,costApproved:true,approvedUsd:quote.json.estimate.usd,approvalId:quote.json.approval.approvalId})
+    assert.equal(resumed.status,200)
+    assert.deepEqual([resumed.json.cacheHits,resumed.json.ttsCalls,s.calls.length],[1,1,2])
+
+    blobs.binaries.delete(record.ref)
+    const blocked = await http(handler,body)
+    assert.equal(blocked.status,409)
+    assert.equal(blocked.json.error.code,'TTS_STATE_UNKNOWN')
+    assert.equal(s.calls.length,2)
+  }
 })

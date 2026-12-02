@@ -35,7 +35,7 @@ import { normalizeGenerativeBrief, generativeBriefHash } from '../generative/con
 import { normalizeLongformBrief, longformBriefHash, longformRemasterBrief } from '../generative/longform.js'
 import { derivedSourceText, type DerivedShortsDoc } from '../generative/derivedShorts.js'
 import { createVoicePreview, PreviewError } from '../generative/voicePreview.js'
-import { createTrackerTts, TrackerTtsError } from '../generative/trackerTts.js'
+import { createTrackerTts, TrackerTtsError, type TrackerTtsExecution } from '../generative/trackerTts.js'
 import { creativeContentFor, resolveCreativeProfile, imageStyleFor, visualStyleWrap } from '../generative/creativeProfile.js'
 import { openAiTts } from '../generative/providers.js'
 import { issueTitlePromise, finalPromiseCheck, verifyPromise, promiseBrief } from '../story/titlePromise.js'
@@ -58,7 +58,7 @@ export type JobsDeps = {
   sourceExists?: (sourceAssetId: string) => Promise<boolean>
   analyzeReference?: typeof analyzeRegisteredReference
   voicePreview?: (input: any, ctx?: { beforeProvider?: () => Promise<void> }) => Promise<{ playbackUrl: string; validUntil: number; cache: 'HIT' | 'MISS' }>
-  trackerTts?: { plan?: (input: any) => Promise<{ calls: number; quote: { task: string; usd: number; calls?: number; note?: string } }>; clips: (input: any, opts?: { maxCalls?: number; flightId?: string }) => Promise<any>; assemble: (input: any) => Promise<any>; audio?: (ref: string) => Promise<Buffer> }
+  trackerTts?: { plan?: (input: any) => Promise<{ calls: number; quote: { task: string; usd: number; calls?: number; note?: string }; recovered?: TrackerTtsExecution['recovered'] }>; clips: (input: any, opts?: TrackerTtsExecution) => Promise<any>; assemble: (input: any) => Promise<any>; audio?: (ref: string) => Promise<Buffer> }
   // job_upload_text: the publish kit (one text call) and its key (tests inject both)
   uploadKit?: typeof openAiWisdomPublishKit
   openAiKey?: () => string
@@ -225,7 +225,7 @@ export function createJobsHttp(deps: JobsDeps) {
           const body = Array.isArray(input.items) && input.clips === undefined ? { ...input, clips: input.items } : input
           const planned = trackerTts.plan ? await trackerTts.plan(body) : null
           const approval = planned && planned.calls > 0 ? await requireApproval(deps.blobs, { ws: workspaceId, input, quote: planned.quote }) : null
-          try { return res.status(200).json({ ok: true, ...(await trackerTts.clips(body, planned ? { maxCalls: planned.calls, flightId: approval?.approvalId } : {})) }) }
+          try { return res.status(200).json({ ok: true, ...(await trackerTts.clips(body, planned ? { maxCalls: planned.calls, flightId: approval?.approvalId, recovered: planned.recovered } : {})) }) }
           finally { if (approval) await recordSpend(deps.blobs, { ws: workspaceId, approval }) } // even a failed call may have been billed
         } catch (e: any) {
           if (e instanceof ApprovalError) return res.status(e.code === 'APPROVAL_USED' ? 409 : 402).json({ ok: false, error: { code: e.code, message: e.message }, ...e.extra })
