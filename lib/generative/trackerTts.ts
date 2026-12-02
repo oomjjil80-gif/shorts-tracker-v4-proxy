@@ -92,19 +92,30 @@ export function createTrackerTts(deps: { blobs: JobBlobStore; tts: TtsFn; apiKey
     try {
       const jobs = units.flatMap((u: any, ui: number) => u.chunks.map((text: string, ci: number) => ({ ui, ci, text })))
       const done: any[] = new Array(jobs.length)
-      let next = 0
+      let next = 0, failed = false
       const worker = async () => {
-        for (let i = next++; i < jobs.length; i = next++) {
-          const j = jobs[i]
-          const saved = !force && opts.recovered?.get(j.text)
-          const c = saved ? { ...saved, cache: 'HIT' as const } : await cachedTts({ blobs: deps.blobs, voice, text: j.text, tts: deps.tts, apiKey: key(), forceRegenerate: force, recoverUnknown: opts.retry?.has(j.text), budget, flightId: opts.flightId })
-          if (c.cache === 'HIT') hits++; else calls++
-          const { seconds } = await clipToWav(c.bytes, work, `c${i}`)
-          if (!(seconds > 0)) throw new TrackerTtsError('TTS_FAILED', `clip ${j.ui + 1} has no audio`)
-          done[i] = { ref: c.ref, seconds, cache: c.cache }
+        try {
+          while (!failed && next < jobs.length) {
+            const i = next++
+            const j = jobs[i]
+            const saved = !force && opts.recovered?.get(j.text)
+            const c = saved ? { ...saved, cache: 'HIT' as const } : await cachedTts({ blobs: deps.blobs, voice, text: j.text, tts: deps.tts, apiKey: key(), forceRegenerate: force, recoverUnknown: opts.retry?.has(j.text), budget, flightId: opts.flightId })
+            if (c.cache === 'HIT') hits++; else calls++
+            const { seconds } = await clipToWav(c.bytes, work, `c${i}`)
+            if (!(seconds > 0)) throw new TrackerTtsError('TTS_FAILED', `clip ${j.ui + 1} has no audio`)
+            done[i] = { ref: c.ref, seconds, cache: c.cache }
+          }
+        } catch (error) {
+          failed = true
+          throw error
         }
       }
-      try { await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker)) }
+      try {
+        // Let current writes finish before removing the shared temporary directory.
+        const outcomes = await Promise.allSettled(Array.from({ length: Math.min(4, jobs.length) }, worker))
+        const rejected = outcomes.find(o => o.status === 'rejected')
+        if (rejected) throw rejected.reason
+      }
       catch (e: any) { if (e instanceof TrackerTtsError) throw e; if (e instanceof TtsPendingError || e instanceof TtsUnknownError || e instanceof TtsBudgetError) { log(`[tracker-tts] ${JSON.stringify({ step: 'clips', voice: voice.id, code: e.code })}`); throw new TrackerTtsError(e.code, e.message) } log(`[tracker-tts] ${JSON.stringify({ step: 'clips', voice: voice.id, ttsCalls: calls + 1, code: e?.code ?? 'TTS_FAILED' })}`); throw new TrackerTtsError(stopCode(e), e?.stop ? '음성 서비스를 지금 사용할 수 없습니다.' : '음성을 만들지 못했습니다. 다시 시도해 주세요.') }
       const out = units.map((u: any, ui: number) => {
         const chunks = jobs.map((j: any, i: number) => (j.ui === ui ? done[i] : null)).filter(Boolean)
