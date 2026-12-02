@@ -100,12 +100,15 @@ jobs:
           EPISODE_SYNC_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/sync/\[\.\.\.path\]\.ts|lib/objectStorage\.ts|tools/episode-sync-(contract\.test\.mjs|revision\.test\.ts)|\.github/workflows/verify\.yml)$' || true)"
           EPISODE_SYNC_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^api/sync/\[\.\.\.path\]\.ts$' || true)"
           CLIP_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(sceneClip|http|pipeline|store)\.ts|worker/runJob\.ts|tools/scene-clip\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
+          TRACKER_TTS_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/generative/(narration|trackerTts)\.ts|lib/jobs/http\.ts|tools/tracker-tts\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           WORKER_IDLE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(workerWake|http|store|db)\.ts|lib/trending/trending\.ts|server/railwayApi\.ts|worker/(index|waitForWork)\.ts|tools/(worker-idle|jobs-api)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           ASSET_RECOVERY_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(assetRecovery|http|store)\.ts|lib/generative/(geminiImage|providers)\.ts|worker/(runJob|stages/generative|stages/wisdomThumbnail)\.ts|tools/(asset-recovery|sceneWorkerWiring)\.test\.ts|\.github/workflows/(verify|series-plan-focused)\.yml)$' || true)"
           if [ -z "$ASSET_RECOVERY_OTHER" ] && grep -qx 'lib/jobs/assetRecovery.ts' <<< "$CHANGED"; then
             echo "mode=asset-recovery" >> "$GITHUB_OUTPUT"
           elif [ -z "$WORKER_IDLE_OTHER" ] && grep -qx 'worker/waitForWork.ts' <<< "$CHANGED"; then
             echo "mode=worker-idle" >> "$GITHUB_OUTPUT"
+          elif [ -z "$TRACKER_TTS_OTHER" ] && grep -qx 'tools/tracker-tts.test.ts' <<< "$CHANGED"; then
+            echo "mode=tracker-tts-recovery" >> "$GITHUB_OUTPUT"
           elif [ -z "$CLIP_OTHER" ] && grep -qx 'lib/jobs/sceneClip.ts' <<< "$CHANGED" && grep -qx 'tools/scene-clip.test.ts' <<< "$CHANGED"; then
             echo "mode=scene-clip" >> "$GITHUB_OUTPUT"
           elif [ -z "$EPISODE_SYNC_OTHER" ] && [ -n "$EPISODE_SYNC_PRESENT" ]; then
@@ -174,6 +177,10 @@ jobs:
       - name: Verify shared feature order (focused, free)
         if: steps.scope.outputs.mode == 'module-order'
         run: timeout 4m npx tsx --test tools/profile-module-order.test.ts tools/pipeline-features.test.ts tools/profile-modules.test.ts
+
+      - name: Verify Tracker narration cache recovery and approvals (offline)
+        if: steps.scope.outputs.mode == 'tracker-tts-recovery'
+        run: npx tsx --test --test-name-pattern='tts_clips' tools/tracker-tts.test.ts
 
       - name: Verify TTS cadence diagnostic offline
         if: steps.scope.outputs.mode == 'tts-cadence'
