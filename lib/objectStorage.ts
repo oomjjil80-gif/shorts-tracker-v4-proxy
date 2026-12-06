@@ -86,7 +86,6 @@ async function signedFetch(
   if (opts.file) headers['content-length'] = String(opts.file.size)
   if (opts.ifNoneMatch) headers['if-none-match'] = '*'
   if (opts.ifMatch) headers['if-match'] = opts.ifMatch
-  if (opts.identityEncoding) headers['accept-encoding'] = 'identity'
   const signedHeaderNames = Object.keys(headers).sort()
   const canonicalHeaders = signedHeaderNames.map((k) => `${k}:${headers[k].trim()}\n`).join('')
   const signedHeaders = signedHeaderNames.join(';')
@@ -98,6 +97,7 @@ async function signedFetch(
   const url = `${base.origin}${canonicalUri}${canonicalQuery ? '?' + canonicalQuery : ''}`
   const requestHeaders: Record<string, string> = { ...headers, Authorization: authorization }
   delete requestHeaders.host
+  if (opts.identityEncoding) requestHeaders['accept-encoding'] = 'identity'
   if (opts.file) return fetch(url, { method, headers: requestHeaders, body: Readable.toWeb(createReadStream(opts.file.path)) as any, duplex: 'half' } as any)
   return fetch(url, {
     method,
