@@ -243,7 +243,18 @@ export async function putIfAbsent(path: string, body: string, contentType = 'app
 export async function putIfMatch(path: string, body: string | Buffer, expectedEtag: string | null, opts: PutOpts = {}): Promise<{ ok: true; etag: string | null } | { ok: false; status?: number; code?: string }> {
   const contentType = opts.contentType || 'application/json'
   if (r2Configured()) {
-    const res = await signedFetch('PUT', path, expectedEtag === null ? { body, contentType, ifNoneMatch: true } : { body, contentType, ifMatch: expectedEtag })
+    // Preserve the exact entity tag while supporting R2 endpoints that compare
+    // the S3 ETag value without its HTTP quotes. Only vary the wire encoding of
+    // a single strong S3 tag, never use a wildcard or an unconditional write.
+    const s3Tag = expectedEtag?.trim().match(/^"([a-f0-9]{32}(?:-\d+)?)"$|^([a-f0-9]{32}(?:-\d+)?)$/i)
+    const tag = s3Tag?.[1] ?? s3Tag?.[2]
+    let res = await signedFetch('PUT', path, expectedEtag === null
+      ? { body, contentType, ifNoneMatch: true }
+      : { body, contentType, ifMatch: tag ? `"${tag}"` : expectedEtag })
+    if (res.status === 412 && tag) {
+      await res.body?.cancel()
+      res = await signedFetch('PUT', path, { body, contentType, ifMatch: tag })
+    }
     if (res.status === 412 || res.status === 409) {
       // 거절한 저장소의 상태와 오류 코드를 돌려준다(진단용: 조건 불일치(412)인지 동시 쓰기 충돌(409)인지 구분). 본문 전체는 싣지 않는다.
       const code = (await res.text().catch(() => '')).match(/<Code>([^<]{1,60})<\/Code>/)?.[1]

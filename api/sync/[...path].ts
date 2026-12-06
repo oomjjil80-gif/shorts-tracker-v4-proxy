@@ -353,12 +353,14 @@ export default async function handler(req: Request, res: Response) {
         if (!link) return conflict(res, key, scopeId, 'COMMIT_LINK_UNREADABLE', { uploadId: record.uploadId, baseIsFirstSave: base === '' })
         // link를 가진 저장(내 것이든 다른 요청의 것이든)의 manifest를 완성한다. manifest는 읽은 ETag로 조건부 쓰기(CAS)한다. 읽은 뒤 다른 저장이 바꿨다면 실패하고 최신 manifest는 보존된다.
         let manifest: any = null
-        const cas: { attempts: number; rejected: number; lastStatus: number | null; lastCode: string | null; etagSeen: boolean } = { attempts: 0, rejected: 0, lastStatus: null, lastCode: null, etagSeen: false }
+        const cas = { attempts: 0, rejected: 0, lastStatus: null as number | null, lastCode: null as string | null, etagSeen: false, etagForm: 'missing' }
         for (let attempt = 0; attempt < 3; attempt++) {
           const { json: live, etag } = await readJsonWithEtag(episodeManifestPath(key, scopeId))
           manifest = live
           if ((live?.revision || '') !== base) break // 이 기준에서 이미 전진했다
           cas.attempts++; cas.etagSeen = !!etag
+          // Record the storage response's format only, never the tag value.
+          cas.etagForm = etag?.startsWith('W/"') ? 'weak' : etag?.startsWith('"') ? 'quoted' : etag ? 'bare' : 'missing'
           const written = await writeEpisodeManifest(key, scopeId, link, live, etag, cas)
           if (written) { manifest = written; break }
         }
