@@ -7,6 +7,7 @@ import healthHandler from '../api/health.js'
 import { storageBackend } from '../lib/objectStorage.js'
 import { createMaterials, createMaterialsHttp } from '../lib/materials/intake.js'
 import { createVercelJobBlobStore } from '../lib/jobs/blobs.js'
+import { localSourceImport } from '../lib/localSourceImport.js'
 
 const app = express()
 
@@ -43,6 +44,14 @@ app.get('/api/continuity-health', (_req, res) => {
   })
 })
 app.all('/api/story', route(storyHandler))
+app.use('/api/source-file', (req, res, next) => {
+  setCors(req, res)
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sync-Key, X-Source-Import-Token')
+  if (req.method === 'OPTIONS') { res.sendStatus(204); return }
+  next()
+})
+app.get('/api/source-file/:episodeId', route(localSourceImport))
+app.post('/api/source-file/:episodeId', route(localSourceImport))
 // 소재 보관함 auto intake (scheduled GPT -> R2 materials/v1/production/) and the browser's read
 const materialsHttp = createMaterialsHttp({ materials: createMaterials({ blobs: createVercelJobBlobStore() }), cors: setCors })
 app.all('/api/materials/intake', route(materialsHttp.intake))
