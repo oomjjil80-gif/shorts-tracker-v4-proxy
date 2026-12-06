@@ -1,4 +1,4 @@
-import { get, list, put } from './objectStorage.js'
+import { get, list, put, putIfAbsent } from './objectStorage.js'
 import { randomUUID } from 'node:crypto'
 
 export type SourceAssetInput = {
@@ -27,10 +27,17 @@ export function createSourceAssetId(now = Date.now()) {
   // records first without a shared mutable index or a lost-update race.
   return `src_${String(9999999999999 - now).padStart(13, '0')}_${randomUUID().replaceAll('-', '')}`
 }
-export async function registerSourceAsset(source: SourceAssetInput, deps: Dependencies = defaults): Promise<SourceAsset> {
+export async function registerSourceAsset(source: SourceAssetInput, deps: Dependencies = defaults, reservedId?: string): Promise<SourceAsset> {
   const now = Date.now()
-  const asset: SourceAsset = { ...source, sourceAssetId: createSourceAssetId(now), createdAt: new Date(now).toISOString(), schemaVersion: 1 }
+  const asset: SourceAsset = { ...source, sourceAssetId: reservedId ?? createSourceAssetId(now), createdAt: new Date(now).toISOString(), schemaVersion: 1 }
   try {
+    if (reservedId) {
+      const path = registryPath(reservedId, deps.env)
+      if (await putIfAbsent(path, JSON.stringify(asset))) return asset
+      const existing = await getSourceAsset(reservedId, deps)
+      if (existing.sha256 !== source.sha256 || existing.blobPath !== source.blobPath) throw new Error('Source reservation already in use')
+      return existing
+    }
     await deps.put(registryPath(asset.sourceAssetId, deps.env), JSON.stringify(asset), {
       access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType: 'application/json'
     })
