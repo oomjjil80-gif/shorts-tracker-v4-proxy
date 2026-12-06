@@ -16,7 +16,7 @@ async function setup(notify?: (store: ReturnType<typeof createJobStore>) => Prom
   const store = createJobStore(db)
   const blobs = createMemoryBlobStore()
   const known = new Set([golden.sourceAsset.sourceAssetId])
-  const handler = createJobsHttp({ getStore: async () => store, blobs, notifyWorker: notify && (() => notify(store)), sourceExists: async (id: string) => known.has(id) })
+  const handler = createJobsHttp({ getStore: async () => store, blobs, notifyWorker: notify && (() => notify(store)), sourceExists: async (id: string) => known.has(id), sourceDetails: async (id: string) => known.has(id) ? { originalUrl: 'https://example.com/original', title: 'Fixture video' } : null })
   const call = async (method: string, opts: { body?: any; query?: any; key?: string | null } = {}) => {
     let status = 0, json: any = null
     const headers: Record<string, string> = {}
@@ -107,3 +107,24 @@ test('adapter: missing/unknown taskType 400, wrong method 405, job_get needs GET
 })
 
 test('Reference production path: server analyses three distinct assets and stores the canonical profile/brief',async()=>{const db=await createTestDb(),store=createJobStore(db),blobs=createMemoryBlobStore();const ids=['a','b','c'].map(ch=>'ref_'+ch.repeat(64));const axes:any[]=[['story.opening','story',['PLAN','QC']],['retention.peak','retention',['PLAN','QC']],['editing.cadence','editing',['PLAN','RENDER','QC']],['visual.style','visualStyle',['RENDER','QC']],['composition.frame','composition',['RENDER','QC']],['caption.layout','caption',['RENDER','QC']],['sound.structure','sound',['PLAN','RENDER','QC']],['narration.structure','narration',['PLAN','RENDER','QC']]];const seen:string[]=[];const analyzeReference:any=async(id:string)=>{seen.push(id);const sha=id.slice(4);return{analysis:{schema:'reference-analysis/1',analyzerVersion:'reference-analyzer/2',referenceAssetId:id,referenceSha256:sha,features:axes.map(([fid,axis,appliesTo])=>({id:fid,axis,value:fid==='story.opening'?{status:'measured',openingSeconds:2,duration:10}:fid==='retention.peak'?{status:'measured',firstPeak:{start:4,end:5},duration:10}:fid==='editing.cadence'?{status:'measured',meanSceneSeconds:2.5}:{status:'measured'},evidence:[{kind:'time',start:0,end:1}],appliesTo}))},analysisHash:sha,cached:false}};const handler=createJobsHttp({getStore:async()=>store,blobs,sourceExists:async id=>id===golden.sourceAsset.sourceAssetId,analyzeReference});let status=0,json:any;const req:any={method:'POST',headers:{'x-sync-key':KEY},query:{},body:body({idempotencyKey:'idem-ref-prod-1',referenceAssetIds:[ids[2],ids[0],ids[1]]})};const res:any={setHeader(){},status(c:number){status=c;return this},json(v:any){json=v;return this},end(){return this}};await handler(req,res);assert.equal(status,201);assert.deepEqual(seen,[ids[2],ids[0],ids[1]]);assert.equal(json.job.status,'QUEUED');const profileKey=[...blobs.files.keys()].find(k=>k.startsWith('reference-profiles/'));const briefKey=[...blobs.files.keys()].find(k=>k.startsWith('production-briefs/'));assert.ok(profileKey);assert.ok(briefKey);const profile=JSON.parse(blobs.files.get(profileKey!)!.toString());const brief=JSON.parse(blobs.files.get(briefKey!)!.toString());assert.deepEqual(profile.referenceAssetIds,[...ids].sort());assert.equal(profile.constraints.length,18);assert.equal(profile.constraints.filter((x:any)=>x.id.startsWith('aggregate:')).length,3);assert.deepEqual(brief.referenceProfile,profile);assert.equal(brief.sourceAssetId,golden.sourceAsset.sourceAssetId)})
+
+test('source publication is workspace-scoped, requires evidence, supports clearing it, and assigns the existing channel key', async () => {
+  const { call } = await setup()
+  const sourceAssetId = golden.sourceAsset.sourceAssetId
+  const query = { taskType: 'job_source_publication', sourceAssetId }
+  const read = (key?: string | null) => call('GET', { query, key })
+  const save = (rights: unknown) => call('POST', { body: { ...query, rights } })
+  assert.equal((await read(null)).status, 401)
+  assert.equal((await read()).json.publishable, false)
+  const rights = { status: 'permission', creator: 'Creator', scope: 'YouTube edits and monetization', evidence: 'release-1', permitsPublication: true }
+  assert.equal((await save({ ...rights, evidence: '' })).status, 400)
+  assert.equal((await save(rights)).json.publishable, true)
+  assert.deepEqual((await read()).json.rights, rights)
+  assert.equal((await read('z'.repeat(32))).json.publishable, false)
+  const created = await call('POST', { body: body() })
+  assert.equal(created.json.job.channelKey, 'senior_longform')
+  const job = await call('GET', { query: { taskType: 'job_get', id: created.json.job.id } })
+  assert.equal(job.json.job.sourceRightsReady, true)
+  assert.equal((await save({ ...rights, status: 'unknown' })).json.publishable, false)
+  assert.equal((await read()).json.publishable, false)
+})

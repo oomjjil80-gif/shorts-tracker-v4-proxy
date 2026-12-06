@@ -15,6 +15,7 @@ import { autoQcExecutor } from '../worker/stages/autoQc.js'
 import { decisionExecutor, finalExecutor, packageExecutor } from '../worker/stages/finish.js'
 import { probe, fullDecode } from '../lib/media/ffmpeg.js'
 import { makeSyntheticSource } from './fixtures/makeVideo.js'
+import { sourceRightsPath } from '../lib/jobs/sourcePublication.js'
 import { createJobsHttp } from '../lib/jobs/http.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'p1-pipe-'))
@@ -174,7 +175,8 @@ test('with a semantic story model: grounded trend presentation + technical/conte
     ], publishabilityWarnings: []
   }
   const fetchImpl = (async () => ({ ok: true, status: 200, json: async () => ({ model: 'gpt-test', output_text: JSON.stringify(story) }) })) as unknown as typeof fetch
-  const { store, drive } = await setup([analyzeExecutor, createPlanExecutor({ openAi: { apiKey: 'k', model: 'm', fetchImpl } }), compileExecutor, renderExecutor, autoQcExecutor, decisionExecutor, finalExecutor, packageExecutor])
+  const { store, drive, blobs } = await setup([analyzeExecutor, createPlanExecutor({ openAi: { apiKey: 'k', model: 'm', fetchImpl } }), compileExecutor, renderExecutor, autoQcExecutor, decisionExecutor, finalExecutor, packageExecutor])
+  await blobs.putJson(sourceRightsPath('ws', asset.sourceAssetId), { creator: 'Fixture creator', status: 'permission', scope: 'YouTube edits and monetization', evidence: 'fixture-release', permitsPublication: true })
   const { job } = await store.createJob({ workspaceId: 'ws', profile: 'source_shorts', sourceAssetId: asset.sourceAssetId, idempotencyKey: 'idem-p1-sem1', budgetUsd: 5 })
   const trail = await drive(job.id)
   assert.deepEqual(trail, ['ANALYZE:completed', 'PLAN:completed', 'COMPILE:completed', 'RENDER:completed', 'AUTO_QC:completed', 'DECISION:waiting'])
