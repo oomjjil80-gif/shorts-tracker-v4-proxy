@@ -85,10 +85,16 @@ const uploadPath = (key: string, id: string, uploadId: string) => `${syncBase(ke
 const commitRecordPath = (key: string, id: string, revision: string) => `${syncBase(key)}/episodes/${id}/commits/${revision}.json`
 // manifest와 그 ETag를 한 번의 읽기로 가져온다(이 ETag가 이후 조건부 쓰기의 기준이다).
 async function readJsonWithEtag(path: string): Promise<{ json: any; etag: string | null }> {
-  const result: any = await readPrivate(path)
+  // Compressed responses can carry weak ETags, which fail If-Match strong comparison.
+  const result: any = await readPrivate(path, true)
   if (!result) return { json: null, etag: null }
-  const etag = result.blob?.etag || result.etag || null
-  return { json: JSON.parse(await new Response(result.stream).text()), etag }
+  const bytes = Buffer.from(await new Response(result.stream).arrayBuffer())
+  const responseEtag: string | null = result.blob?.etag || result.etag || null
+  const weakTag = responseEtag?.match(/^W\/("[a-f0-9]{32}")$/)
+  // If the gateway still weakens the ETag, use a strong tag only after checking
+  // that its digest is exactly the digest of the single-part manifest bytes.
+  const etag = weakTag && `"${createHash('md5').update(bytes).digest('hex')}"` === weakTag[1] ? weakTag[1] : responseEtag
+  return { json: JSON.parse(bytes.toString('utf8')), etag }
 }
 function manifestFromLink(id: string, link: any, previous: any) {
   return {
@@ -131,8 +137,8 @@ function conflict(res: Response, key: string, id: string | null, reason: string,
 // 요청 값은 '있는지(present) · 일치하는지(matches) · 발급된 것인지(issued)'로만 보고하고, 값 자체는 서버가 저장한 것(manifest·업로드 기록·link)만 싣는다.
 const EPISODE_CONFLICT = { error: { code: 'EPISODE_BASE_CONFLICT', message: '다른 기기에서 이 에피소드의 클라우드본이 먼저 변경되었거나 이 사본의 기준 버전을 알 수 없습니다. 덮어쓰지 않았습니다. 클라우드 최신본을 먼저 불러온 뒤 다시 저장해주세요.' } }
 
-async function readPrivate(path: string) {
-  const result: any = await get(path, { access: 'private', useCache: false })
+async function readPrivate(path: string, identityEncoding?: boolean) {
+  const result: any = await get(path, { access: 'private', useCache: false, identityEncoding })
   if (!result || result.statusCode !== 200 || !result.stream) return null
   return result
 }
