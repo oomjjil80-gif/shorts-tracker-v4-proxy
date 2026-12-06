@@ -1,3 +1,4 @@
+import { isSourceShort, loadSourceRights, rightsAllowPublication, SOURCE_CHANNEL_KEY } from '../../lib/jobs/sourcePublication.js'
 import { putAddressed, sha256 } from '../../lib/jobs/blobs.js'
 import { StageError, type StageExecutor } from '../types.js'
 
@@ -42,7 +43,10 @@ export const packageExecutor: StageExecutor = {
     const fin = await previous('FINAL')
     if (!fin?.outputRef) throw new StageError('FINAL_MISSING', 'PACKAGE requires FINAL')
     const decision = await previous('DECISION')
+    const sourceShort = isSourceShort(job)
+    const publishable = v.publishable === true && (!sourceShort || rightsAllowPublication(await loadSourceRights(blobs, job.workspaceId, job.sourceAssetId)))
     const pkg = {
+      ...(sourceShort ? { channelKey: SOURCE_CHANNEL_KEY } : {}),
       schema: 'shorts-package/1',
       finalRenderRef: fin.outputRef, renderHash: v.renderHash, manifestHash: v.manifestHash, sourceAssetId: job.sourceAssetId,
       durationSec: v.duration, variant: { id: v.variantId, label: v.label },
@@ -50,11 +54,11 @@ export const packageExecutor: StageExecutor = {
       contentQc: v.contentGate ? { decision: v.contentGate.decision, reasons: v.contentGate.reasons, checks: v.contentGate.checks.map((c: any) => ({ id: c.id, required: c.required, status: c.status })) } : { decision: 'BLOCK', reasons: ['UNKNOWN: content gate not recorded'], checks: [] },
       referenceQc: v.referenceGate ? { decision: v.referenceGate.decision, checks: v.referenceGate.checks.map((c: any) => ({ featureId: c.featureId, axis: c.axis, status: c.status, evidence: c.evidence })) } : null,
       // true only if every mandatory gate (technical, content, and Reference when present) passed; an approved-but-not-publishable video stays flagged
-      publishable: v.publishable === true,
+      publishable,
       override: (decision?.result as any)?.override ?? null,
       metadata: { title: null, description: null, tags: [], pinnedComment: null }
     }
     const stored = await putAddressed(blobs, 'packages', pkg)
-    return { outputRef: stored.path, outputHash: sha256(stored.path), result: { packageRef: stored.path, finalRenderRef: fin.outputRef, renderHash: v.renderHash, manifestHash: v.manifestHash, durationSec: v.duration, publishable: v.publishable === true } }
+    return { outputRef: stored.path, outputHash: sha256(stored.path), result: { packageRef: stored.path, finalRenderRef: fin.outputRef, renderHash: v.renderHash, manifestHash: v.manifestHash, durationSec: v.duration, publishable } }
   }
 }

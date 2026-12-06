@@ -5,6 +5,7 @@ import { styleApprovalRef, imageStyleFeatures, thumbnailTextOf, parseLongformThu
 import { summaryUsd } from '../generative/usageLedger.js'
 import { wisdomUploadText } from '../generative/wisdomUploadText.js'
 import type { openAiWisdomPublishKit } from '../generative/wisdomThumbnail.js'
+import { isSourceShort, loadSourceRights, rightsAllowPublication, SOURCE_CHANNEL_KEY, sourceRights, sourceRightsPath, sourceUploadText } from './sourcePublication.js'
 const uploadTextRef = (jobId: string) => `upload-text/${jobId}.json`
 import { approvedThumbnailVersion, composeThumbnailVersion, currentThumbnail, readThumbnailOverride, saveThumbnailVersion } from '../generative/thumbnailOverride.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -56,6 +57,7 @@ export type JobsDeps = {
   getBlocks?: () => Promise<BlockStore>
   blobs: JobBlobStore
   sourceExists?: (sourceAssetId: string) => Promise<boolean>
+  sourceDetails?: (sourceAssetId: string) => Promise<{ title?: string; originalUrl?: string } | null>
   analyzeReference?: typeof analyzeRegisteredReference
   voicePreview?: (input: any, ctx?: { beforeProvider?: () => Promise<void> }) => Promise<{ playbackUrl: string; validUntil: number; cache: 'HIT' | 'MISS' }>
   trackerTts?: { plan?: (input: any) => Promise<{ calls: number; quote: { task: string; usd: number; calls?: number; note?: string }; recovered?: TrackerTtsExecution['recovered']; retry?: TrackerTtsExecution['retry'] }>; clips: (input: any, opts?: TrackerTtsExecution) => Promise<any>; assemble: (input: any) => Promise<any>; audio?: (ref: string) => Promise<Buffer> }
@@ -107,7 +109,7 @@ async function derivedOf(store: JobStore, blobs: JobBlobStore, parentId: string,
 const referenceReasons = (gate: any): string[] => (gate?.checks || []).filter((c: any) => c.status !== 'PASS').map((c: any) => `${c.status}: ${c.featureId}`)
 
 // What the phone needs: one progress line, the variants, and (later) the final file. No logs, no JSON.
-function view(job: Job, runs: StageRun[]) {
+function view(job: Job, runs: StageRun[], publicationAllowed = !isSourceShort(job)) {
   const compile = latest(runs, 'COMPILE')
   const qc = latest(runs, 'AUTO_QC')
   const render = latest(runs, 'RENDER')
@@ -127,7 +129,7 @@ function view(job: Job, runs: StageRun[]) {
     referenceQc: rq.length ? (rq.find((x) => x.variantId === v.variantId)?.referenceGate?.decision ?? null) : null,
     referenceQcReasons: rq.length ? referenceReasons(rq.find((x) => x.variantId === v.variantId)?.referenceGate) : [],
     referenceQcChecks: rq.length ? (rq.find((x) => x.variantId === v.variantId)?.referenceGate?.checks ?? []) : [],
-    publishable: rq.length ? rq.find((x) => x.variantId === v.variantId)?.publishable === true : false,
+    publishable: publicationAllowed && rq.find((x) => x.variantId === v.variantId)?.publishable === true,
     recommended: v.variantId === recommended, approved: !!job.approvedManifestHash && v.manifestHash === job.approvedManifestHash
   }))
   const lastFail = [...runs].reverse().find((r) => r.status === 'FAILED')
@@ -135,12 +137,12 @@ function view(job: Job, runs: StageRun[]) {
     stage, state: job.status === 'COMPLETE' || all.indexOf(job.stage) > i ? 'done' : stage === job.stage ? (job.status === 'FAILED' || job.status === 'CANCELLED' ? 'stopped' : job.status === 'WAITING_USER' ? 'waiting' : 'active') : 'pending'
   }))
   return {
-    id: job.id, profile: job.profile, sourceAssetId: job.sourceAssetId, status: job.status, stage: job.stage, waitReason: job.waitReason,
+    id: job.id, profile: job.profile, ...(isSourceShort(job) ? { channelKey: SOURCE_CHANNEL_KEY, sourceRightsReady: publicationAllowed } : {}), sourceAssetId: job.sourceAssetId, status: job.status, stage: job.stage, waitReason: job.waitReason,
     budgetUsd: job.budgetUsd, spentUsd: job.spentUsd, planRev: job.planRev, approvedManifestHash: job.approvedManifestHash,
     cancelRequested: job.cancelRequested, createdAt: job.createdAt, updatedAt: job.updatedAt,
     stages, variants, planner: plan ? { provider: (plan.result as any)?.provider ?? null, semantic: (plan.result as any)?.semantic?.status ?? null, fallback: (plan.result as any)?.fallback ?? null } : null,
     manifest: compile ? { hash: compile.outputHash, ref: compile.outputRef, gate: (compile.result as any)?.gate ?? null } : null,
-    final: pkg ? { packageRef: (pkg.result as any)?.packageRef ?? null, renderHash: (pkg.result as any)?.renderHash ?? null, durationSec: (pkg.result as any)?.durationSec ?? null, publishable: (pkg.result as any)?.publishable === true } : null,
+    final: pkg ? { packageRef: (pkg.result as any)?.packageRef ?? null, renderHash: (pkg.result as any)?.renderHash ?? null, durationSec: (pkg.result as any)?.durationSec ?? null, publishable: publicationAllowed && ((pkg.result as any)?.publishable === true || (isSourceShort(job) && rq.some(v => v.manifestHash === job.approvedManifestHash && v.publishable === true))) } : null,
     error: job.status === 'FAILED' ? (lastFail?.error as any)?.message ?? 'failed' : null,
     // paid calls of this job so far (every attempt, failed ones too): estimated USD + call counts per stage / model
     cost: jobCost(runs),
@@ -269,6 +271,19 @@ export function createJobsHttp(deps: JobsDeps) {
           throw e
         }
       }
+      if (taskType === 'job_source_publication') {
+        if (req.method !== 'GET' && req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED', 'GET or POST required')
+        const sourceId = matching(req.method === 'GET' ? req.query?.sourceAssetId : input.sourceAssetId, /^src_[A-Za-z0-9_]{8,120}$/, 'sourceAssetId is invalid')
+        const source = await deps.sourceDetails?.(sourceId)
+        if (!source) throw new JobError('SOURCE_ASSET_NOT_FOUND', 'source asset not found')
+        const rights = req.method === 'POST' ? sourceRights(input.rights) : await loadSourceRights(deps.blobs, workspaceId, sourceId)
+        if (req.method === 'POST') {
+          if (rights.status !== 'unknown') need(rightsAllowPublication(rights), '원작자, 허용 범위, 증빙 및 발행 허용 확인을 입력해 주세요.')
+          await deps.blobs.putJson(sourceRightsPath(workspaceId, sourceId), rights, { overwrite: true })
+        }
+        return res.status(200).json({ ok: true, rights, publishable: rightsAllowPublication(rights), originalUrl: source.originalUrl ?? null })
+      }
+
       const expectedMethod = taskType === 'job_get' || taskType === 'job_asset_recovery_quote' || taskType === 'job_sleep_draft' || taskType === 'job_list' || taskType === 'job_style' || taskType === 'job_style_examples' || taskType === 'job_preview' || taskType === 'job_package' || taskType === 'job_derived' || taskType === 'job_blocks' ? 'GET' : 'POST'
       if (!JOB_TASK_TYPES.includes(taskType as JobTaskType)) throw new JobError('BAD_REQUEST', `unknown job taskType: ${taskType || '(none)'}`)
       if (req.method !== expectedMethod) throw new JobError('METHOD_NOT_ALLOWED', `${taskType} requires ${expectedMethod}`)
@@ -285,13 +300,14 @@ export function createJobsHttp(deps: JobsDeps) {
         const qc = latest(runs, 'AUTO_QC'), render = latest(runs, 'RENDER')
         const rows: any[] = (qc?.result as any)?.variants || (render?.result as any)?.variants || []
         const recommended = (qc?.result as any)?.recommendedVariantId ?? null
+        const publicationAllowed = !isSourceShort(job) || rightsAllowPublication(await loadSourceRights(deps.blobs, workspaceId, job.sourceAssetId))
         const previews = []
         for (const v of rows) {
           if (typeof v.renderRef !== 'string' || !v.renderRef.startsWith('renders/')) continue
           const signed = await deps.blobs.presign?.(v.renderRef)
           const sheet = typeof v.posterRef === 'string' && v.posterRef.startsWith('renders/') ? await deps.blobs.presign?.(v.posterRef) : null
           if (!signed) continue
-          previews.push({ variantId: v.variantId, label: v.label, durationSec: v.duration ?? null, qc: v.gate?.decision ?? null, qcReasons: v.gate?.reasons ?? [], contentQc: v.contentGate?.decision ?? null, contentQcReasons: v.contentGate?.reasons ?? [], referenceQc: v.referenceGate?.decision ?? null, referenceQcReasons: referenceReasons(v.referenceGate), referenceQcChecks: v.referenceGate?.checks ?? [], publishable: v.publishable === true, recommended: v.variantId === recommended, approved: !!job.approvedManifestHash && v.manifestHash === job.approvedManifestHash, url: signed.url, validUntil: signed.validUntil, posterUrl: sheet?.url ?? null })
+          previews.push({ variantId: v.variantId, label: v.label, durationSec: v.duration ?? null, qc: v.gate?.decision ?? null, qcReasons: v.gate?.reasons ?? [], contentQc: v.contentGate?.decision ?? null, contentQcReasons: v.contentGate?.reasons ?? [], referenceQc: v.referenceGate?.decision ?? null, referenceQcReasons: referenceReasons(v.referenceGate), referenceQcChecks: v.referenceGate?.checks ?? [], publishable: publicationAllowed && v.publishable === true, recommended: v.variantId === recommended, approved: !!job.approvedManifestHash && v.manifestHash === job.approvedManifestHash, url: signed.url, validUntil: signed.validUntil, posterUrl: sheet?.url ?? null })
         }
         return res.status(200).json({ ok: true, jobId: job.id, status: job.status, stage: job.stage, previews })
       }
@@ -313,6 +329,14 @@ export function createJobsHttp(deps: JobsDeps) {
         const plan = latest(runs, 'PLAN')
         if (!pkg?.outputRef) throw new JobError('NOT_FOUND', 'package not found')
         const packageJson:any = await deps.blobs.getJson(pkg.outputRef)
+        if (isSourceShort(job)) {
+          const rights = await loadSourceRights(deps.blobs, workspaceId, job.sourceAssetId)
+          const qc = (latest(runs, 'AUTO_QC')?.result as any)?.variants
+          const picked = qc?.find((v: any) => v.manifestHash === job.approvedManifestHash)
+          const publishable = rightsAllowPublication(rights) && (picked?.publishable === true || packageJson?.publishable === true)
+          const upload = packageJson?.metadata?.title ? packageJson.metadata : await sourceUploadText(deps.blobs, job, runs, await deps.sourceDetails?.(job.sourceAssetId) ?? null, rights.creator)
+          return res.status(200).json({ ok: true, jobId: job.id, package: { ...packageJson, publishable, channelKey: SOURCE_CHANNEL_KEY, metadata: upload }, upload })
+        }
         const scriptRef = (plan?.result as any)?.scriptRef
         const script:any = scriptRef ? await deps.blobs.getJson(scriptRef) : null
         if (profileOf(job.profile)?.packageView === 'longform') {
@@ -401,7 +425,7 @@ export function createJobsHttp(deps: JobsDeps) {
         const derived = isDerivedWisdomBrief(sourceBrief)
         const assetRecovery = assetStop && (derived || job.idempotencyKey.startsWith('derived-'))
           ? { available: derived && !!derivedBillingStop(job, runs) } : null
-        return res.status(200).json({ ok: true, job: { ...view(job, runs), assetRecovery, remasterOf: brief?.remaster?.sourceJobId ?? null } })
+        return res.status(200).json({ ok: true, job: { ...view(job, runs, !isSourceShort(job) || rightsAllowPublication(await loadSourceRights(deps.blobs, workspaceId, job.sourceAssetId))), assetRecovery, remasterOf: brief?.remaster?.sourceJobId ?? null } })
       }
 
       // THUMBNAIL FIRST: the thumbnail waiting for approval (or the approved one) and the representative check, for the phone
@@ -456,7 +480,7 @@ export function createJobsHttp(deps: JobsDeps) {
         const jobs = await store.listJobs(workspaceId, Number(req.query?.limit) || 50)
         const out = await Promise.all(jobs.map(async (j) => {
           const brief: any = getProfile(j.profile).input !== 'source_asset' ? (j.planRef ? await deps.blobs.getJson(j.planRef).catch(() => null) : null) : null
-          return { id: j.id, profile: j.profile, status: j.status, stage: j.stage, sourceAssetId: j.sourceAssetId, createdAt: j.createdAt, updatedAt: j.updatedAt, title: typeof brief?.text === 'string' ? brief.text.slice(0, 80) : null, remasterOf: brief?.remaster?.sourceJobId ?? null }
+          return { id: j.id, profile: j.profile, ...(isSourceShort(j) ? { channelKey: SOURCE_CHANNEL_KEY } : {}), status: j.status, stage: j.stage, sourceAssetId: j.sourceAssetId, createdAt: j.createdAt, updatedAt: j.updatedAt, title: typeof brief?.text === 'string' ? brief.text.slice(0, 80) : null, remasterOf: brief?.remaster?.sourceJobId ?? null }
         }))
         return res.status(200).json({ ok: true, jobs: out })
       }
@@ -909,6 +933,10 @@ export const defaultJobsHttp = createJobsHttp({
     return cachedStore
   },
   blobs: createVercelJobBlobStore(),
+  sourceDetails: async (id) => {
+    const { getSourceAsset } = await import('../sourceAssetRegistry.js')
+    try { return await getSourceAsset(id) } catch (e: any) { if (e?.code === 'SOURCE_ASSET_NOT_FOUND') return null; throw e }
+  },
   sourceExists: async (id) => {
     const { getSourceAsset } = await import('../sourceAssetRegistry.js')
     try { await getSourceAsset(id); return true } catch (e: any) { if (e?.code === 'SOURCE_ASSET_NOT_FOUND') return false; throw e }
