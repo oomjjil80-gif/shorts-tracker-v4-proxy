@@ -20,7 +20,7 @@ function delayNextPut(match: (k: string) => boolean) {
 const rejects: { match: (k: string) => boolean; remaining: number }[] = []
 function reject412(match: (k: string) => boolean, times: number) { rejects.push({ match, remaining: times }) } // 저장소가 조건 불일치(412)를 돌려주는 상황
 function failNextPut(match: (k: string) => boolean) { failures.push({ match, used: false }) }
-function installR2() {
+function installR2({ bareIfMatch = false } = {}) {
   gates.length = 0; failures.length = 0; rejects.length = 0
   const saved: Record<string, string | undefined> = {}
   for (const [k, v] of Object.entries(ENV)) { saved[k] = process.env[k]; process.env[k] = v }
@@ -35,8 +35,9 @@ function installR2() {
       // 실제 R2와 같은 조건부 쓰기: If-None-Match: * (이미 있으면 412) · If-Match: <etag> (현재 ETag와 다르거나 없으면 412). 조건은 요청이 서버에 도착한 시점에 평가한다.
       wire.push({ method, key, headers: { ...(init.headers || {}) } })
       if (init.headers?.['if-none-match'] === '*' && objects.has(key)) return new Response('', { status: 412 })
-      if (init.headers?.['if-match'] !== undefined && (!objects.has(key) || etags.get(key) !== init.headers['if-match'])) return new Response('', { status: 412 })
-      objects.set(key, Buffer.from(typeof init.body === 'string' ? init.body : init.body ?? '')); etags.set(key, `"e${++etagSeq}"`)
+      const expected = bareIfMatch ? etags.get(key)?.slice(1, -1) : etags.get(key)
+      if (init.headers?.['if-match'] !== undefined && (!objects.has(key) || expected !== init.headers['if-match'])) return new Response('', { status: 412 })
+      objects.set(key, Buffer.from(typeof init.body === 'string' ? init.body : init.body ?? '')); etags.set(key, bareIfMatch ? `"${(++etagSeq).toString(16).padStart(32, '0')}"` : `"e${++etagSeq}"`)
       return new Response('', { status: 200, headers: { etag: etags.get(key)! } }) }
     if (url.searchParams.get('list-type') === '2') {
       const prefix = url.searchParams.get('prefix') || ''
@@ -91,6 +92,23 @@ test('1. 최신 사본은 정상 저장된다(첫 저장 → 기준 revision으�
     const b = await upload('v2: 업로드 정보 수정', a.revision)
     assert.equal(b.status, 200)
     assert.deepEqual(await cloud(), { revision: b.revision, content: 'v2: 업로드 정보 수정' })
+  } finally { r2.restore() }
+})
+
+test('R2 If-Match: 재저장에서는 같은 ETag만 사용하고 최신본을 복원할 수 있다', async () => {
+  const r2 = installR2({ bareIfMatch: true })
+  try {
+    const first = await upload('first version', '')
+    assert.equal(first.status, 200)
+    const latest = await upload('latest version', first.revision)
+    assert.equal(latest.status, 200)
+    const writes = r2.wire.filter((request) => request.key.endsWith(`/${EP}.json`))
+    const etag = writes[1].headers['if-match']
+    assert.match(etag, /^"[a-f0-9]{32}"$/)
+    assert.equal(writes[2].headers['if-match'], etag.slice(1, -1))
+    assert.equal(writes.length, 3)
+    assert.equal((await upload('stale version', first.revision)).status, 409)
+    assert.deepEqual(await cloud(), { revision: latest.revision, content: 'latest version' })
   } finally { r2.restore() }
 })
 
