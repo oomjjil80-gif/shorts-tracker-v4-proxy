@@ -27,6 +27,47 @@ export async function loadSourceRights(blobs: JobBlobStore, workspace: string, s
   return sourceRights(await blobs.getJson(sourceRightsPath(workspace, sourceId)))
 }
 
+// Source jobs have a single render input. Reject declarations the compiler would otherwise ignore.
+export function sourceRequestMatchesAsset(value: unknown, sourceId: string): boolean {
+  if (!value || typeof value !== 'object') return true
+  if (Array.isArray(value)) return value.every(item => sourceRequestMatchesAsset(item, sourceId))
+  for (const [name, item] of Object.entries(value)) {
+    if (name === 'sourceAssetId' && item !== sourceId) return false
+    if (name === 'sourceVideo' && (!item || item.sourceAssetId !== sourceId)) return false
+    if (['sourceAssetIds', 'originalSourceFiles', 'sources'].includes(name)) {
+      if (!Array.isArray(item) || !item.every(source =>
+        (typeof source === 'string' ? source : source?.sourceAssetId) === sourceId)) return false
+    }
+    if (!sourceRequestMatchesAsset(item, sourceId)) return false
+  }
+  return true
+}
+
+export async function verifiedSourcePublication(
+  blobs: JobBlobStore, job: Pick<Job, 'workspaceId' | 'sourceAssetId'>, manifestHash: string,
+  manifestRef: string | null, registered?: (sourceId: string) => Promise<boolean>,
+) {
+  if (!manifestRef?.startsWith('manifests/')) return null
+  const manifest: any = await blobs.getJson(manifestRef)
+  if (manifest?.manifestHash !== manifestHash || !Array.isArray(manifest.payload?.cuts)) return null
+  const cuts = manifest.payload.cuts.filter((cut: any) => cut?.mediaType === 'source_video')
+  // The worker renders the job's single registry file. Every CUT must name that file.
+  if (!cuts.length || cuts.some((cut: any) => cut.sourceVideo?.sourceAssetId !== job.sourceAssetId)) return null
+  if (registered && !await registered(job.sourceAssetId)) return null
+  const rights = await loadSourceRights(blobs, job.workspaceId, job.sourceAssetId)
+  return rightsAllowPublication(rights) ? rights : null
+}
+
+export function sourceManifestRef(render: StageRun | null | undefined, compile: StageRun | null | undefined,
+  hash: string, renderRef: string): string | null {
+  const rendered = (render?.result as any)?.variants?.find((variant: any) =>
+    variant.manifestHash === hash && variant.renderRef === renderRef)
+  if (typeof rendered?.manifestRef === 'string') return rendered.manifestRef
+  // Older source jobs recorded a single manifest as the COMPILE output.
+  if (!rendered && render?.outputRef !== renderRef) return null
+  return compile?.outputHash === hash ? compile.outputRef : null
+}
+
 export async function sourceUploadText(
   blobs: JobBlobStore,
   job: Job,

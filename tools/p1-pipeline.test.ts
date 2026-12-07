@@ -111,6 +111,10 @@ test('DECISION -> FINAL -> PACKAGE: the chosen render is promoted as the same bl
   await drive(job.id)
   const qc = (await store.getLatestSucceeded(job.id, 'AUTO_QC'))!.result as any
   const chosen = qc.variants[qc.variants.length - 1]
+  await blobs.putJson(sourceRightsPath('ws', asset.sourceAssetId), {
+    creator: 'Fixture creator', status: 'permission', scope: 'YouTube edits and monetization',
+    evidence: 'fixture-release', permitsPublication: true,
+  })
   const rendersBefore = blobs.binaries.size
   const decided = await store.recordDecision({ jobId: job.id, workspaceId: 'ws', manifestHash: chosen.manifestHash })
   assert.deepEqual([decided.status, decided.stage, decided.approvedManifestHash], ['QUEUED', 'FINAL', chosen.manifestHash])
