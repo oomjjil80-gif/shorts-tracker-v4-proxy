@@ -1,4 +1,4 @@
-import { isSourceShort, loadSourceRights, rightsAllowPublication, SOURCE_CHANNEL_KEY } from '../../lib/jobs/sourcePublication.js'
+import { isSourceShort, sourceManifestRef, verifiedSourcePublication, SOURCE_CHANNEL_KEY } from '../../lib/jobs/sourcePublication.js'
 import { putAddressed, sha256 } from '../../lib/jobs/blobs.js'
 import { StageError, type StageExecutor } from '../types.js'
 
@@ -38,13 +38,21 @@ export const finalExecutor: StageExecutor = {
 // PACKAGE: the durable record of what was made and why it may be published. Later: title/description/tags/pinned comment.
 export const packageExecutor: StageExecutor = {
   stage: 'PACKAGE', estimateUsd: () => 0, inputHash: (job) => sha256(`package|${job.id}|${job.approvedManifestHash}`),
-  async run({ job, blobs, previous }) {
+  async run({ job, blobs, previous, resolveSourceAsset }) {
     const v = await approvedVariant(job, previous)
     const fin = await previous('FINAL')
     if (!fin?.outputRef) throw new StageError('FINAL_MISSING', 'PACKAGE requires FINAL')
     const decision = await previous('DECISION')
     const sourceShort = isSourceShort(job)
-    const publishable = v.publishable === true && (!sourceShort || rightsAllowPublication(await loadSourceRights(blobs, job.workspaceId, job.sourceAssetId)))
+    if (sourceShort) {
+      const manifestRef = sourceManifestRef(await previous('RENDER'), await previous('COMPILE'),
+        job.approvedManifestHash || '', fin.outputRef)
+      const registered = async (id: string) => (await resolveSourceAsset(id).catch(() => null))?.sourceAssetId === id
+      if (!await verifiedSourcePublication(blobs, job, job.approvedManifestHash || '', manifestRef, registered)) {
+        throw new StageError('SOURCE_PUBLICATION_BLOCKED', '발행 패키지에 사용된 원본의 등록 또는 이용 권한을 확인할 수 없습니다.')
+      }
+    }
+    const publishable = v.publishable === true
     const pkg = {
       ...(sourceShort ? { channelKey: SOURCE_CHANNEL_KEY } : {}),
       schema: 'shorts-package/1',

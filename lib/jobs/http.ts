@@ -5,7 +5,7 @@ import { styleApprovalRef, imageStyleFeatures, thumbnailTextOf, parseLongformThu
 import { summaryUsd } from '../generative/usageLedger.js'
 import { wisdomUploadText } from '../generative/wisdomUploadText.js'
 import type { openAiWisdomPublishKit } from '../generative/wisdomThumbnail.js'
-import { isSourceShort, loadSourceRights, rightsAllowPublication, SOURCE_CHANNEL_KEY, sourceRights, sourceRightsPath, sourceUploadText } from './sourcePublication.js'
+import { isSourceShort, loadSourceRights, rightsAllowPublication, SOURCE_CHANNEL_KEY, sourceRights, sourceRightsPath, sourceUploadText, sourceRequestMatchesAsset, sourceManifestRef, verifiedSourcePublication } from './sourcePublication.js'
 const uploadTextRef = (jobId: string) => `upload-text/${jobId}.json`
 import { approvedThumbnailVersion, composeThumbnailVersion, currentThumbnail, readThumbnailOverride, saveThumbnailVersion } from '../generative/thumbnailOverride.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -297,16 +297,18 @@ export function createJobsHttp(deps: JobsDeps) {
         const job = await store.getJob(id, workspaceId)
         if (!job) throw new JobError('NOT_FOUND', 'job not found')
         const runs = await store.listStageRuns(job.id)
-        const qc = latest(runs, 'AUTO_QC'), render = latest(runs, 'RENDER')
+        const qc = latest(runs, 'AUTO_QC'), render = latest(runs, 'RENDER'), compile = latest(runs, 'COMPILE')
         const rows: any[] = (qc?.result as any)?.variants || (render?.result as any)?.variants || []
         const recommended = (qc?.result as any)?.recommendedVariantId ?? null
-        const publicationAllowed = !isSourceShort(job) || rightsAllowPublication(await loadSourceRights(deps.blobs, workspaceId, job.sourceAssetId))
         const previews = []
         for (const v of rows) {
           if (typeof v.renderRef !== 'string' || !v.renderRef.startsWith('renders/')) continue
           const signed = await deps.blobs.presign?.(v.renderRef)
           const sheet = typeof v.posterRef === 'string' && v.posterRef.startsWith('renders/') ? await deps.blobs.presign?.(v.posterRef) : null
           if (!signed) continue
+          const publicationAllowed = !isSourceShort(job) || (v.publishable === true && !!await verifiedSourcePublication(
+            deps.blobs, job, v.manifestHash, sourceManifestRef(render, compile, v.manifestHash, v.renderRef), deps.sourceExists,
+          ))
           previews.push({ variantId: v.variantId, label: v.label, durationSec: v.duration ?? null, qc: v.gate?.decision ?? null, qcReasons: v.gate?.reasons ?? [], contentQc: v.contentGate?.decision ?? null, contentQcReasons: v.contentGate?.reasons ?? [], referenceQc: v.referenceGate?.decision ?? null, referenceQcReasons: referenceReasons(v.referenceGate), referenceQcChecks: v.referenceGate?.checks ?? [], publishable: publicationAllowed && v.publishable === true, recommended: v.variantId === recommended, approved: !!job.approvedManifestHash && v.manifestHash === job.approvedManifestHash, url: signed.url, validUntil: signed.validUntil, posterUrl: sheet?.url ?? null })
         }
         return res.status(200).json({ ok: true, jobId: job.id, status: job.status, stage: job.stage, previews })
@@ -330,11 +332,16 @@ export function createJobsHttp(deps: JobsDeps) {
         if (!pkg?.outputRef) throw new JobError('NOT_FOUND', 'package not found')
         const packageJson:any = await deps.blobs.getJson(pkg.outputRef)
         if (isSourceShort(job)) {
-          const rights = await loadSourceRights(deps.blobs, workspaceId, job.sourceAssetId)
-          const qc = (latest(runs, 'AUTO_QC')?.result as any)?.variants
-          const picked = qc?.find((v: any) => v.manifestHash === job.approvedManifestHash)
-          const publishable = rightsAllowPublication(rights) && (picked?.publishable === true || packageJson?.publishable === true)
-          const upload = packageJson?.metadata?.title ? packageJson.metadata : await sourceUploadText(deps.blobs, job, runs, await deps.sourceDetails?.(job.sourceAssetId) ?? null, rights.creator)
+          const picked = (latest(runs, 'AUTO_QC')?.result as any)?.variants?.find((v: any) => v.manifestHash === job.approvedManifestHash)
+          const hash = job.approvedManifestHash || ''
+          const finalRef = packageJson?.finalRenderRef
+          const manifestRef = typeof finalRef === 'string' && packageJson?.manifestHash === hash
+            ? sourceManifestRef(latest(runs, 'RENDER'), latest(runs, 'COMPILE'), hash, finalRef) : null
+          const rights = await verifiedSourcePublication(deps.blobs, job, hash, manifestRef, deps.sourceExists)
+          const publishable = !!rights && (picked?.publishable === true || packageJson?.publishable === true)
+          const upload = publishable && rights
+            ? (packageJson?.metadata?.title ? packageJson.metadata : await sourceUploadText(deps.blobs, job, runs, await deps.sourceDetails?.(job.sourceAssetId) ?? null, rights.creator))
+            : null
           return res.status(200).json({ ok: true, jobId: job.id, package: { ...packageJson, publishable, channelKey: SOURCE_CHANNEL_KEY, metadata: upload }, upload })
         }
         const scriptRef = (plan?.result as any)?.scriptRef
@@ -711,6 +718,7 @@ export function createJobsHttp(deps: JobsDeps) {
           sourceAssetId = `${longform ? 'src_genlf_' : 'src_gen_'}${generativeHash.slice(0,32)}`
         } else {
           sourceAssetId = matching(body.sourceAssetId, /^src_[A-Za-z0-9_]{8,120}$/, 'sourceAssetId is invalid')
+          if (profile === 'source_shorts') need(sourceRequestMatchesAsset(body, sourceAssetId), 'source_shorts supports only its single registered sourceAssetId')
         }
         // a Recipe is saved in the SAME transaction that creates the job (store.createJob): no worker can see the job without its gate,
         // and if the recipe cannot be saved the job is not created at all.
