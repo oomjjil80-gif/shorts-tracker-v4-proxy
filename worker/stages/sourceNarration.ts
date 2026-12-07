@@ -61,10 +61,27 @@ export async function resolveSourceShortsNarration(o:{
   if(!timed.length) return null
   if(timed.some((x:any)=>x.text.length>160)) throw new StageError('NARRATION_TOO_LONG','a timed dub line exceeds 160 characters')
 
-  const cacheKey=sha256(`source-shorts-tts-timed-v1|${GENERAL_SHORTS_DEFAULT_VOICE_PROFILE.id}|${JSON.stringify(timed.map((x:any)=>[Number(x.outStart.toFixed(2)),x.text]))}`)
+  // The cached track is trimmed/padded to the FINAL edit length and every line must fit its slot in that edit, so the same lines on a
+  // different edit length (e.g. only the last CUT differs) are a different track. The pre-versioned key is still honoured when the
+  // stored track already has this exact length, so earlier paid output is reused instead of being bought again.
+  const linesKey=JSON.stringify(timed.map((x:any)=>[Number(x.outStart.toFixed(2)),x.text]))
+  const legacyKey=sha256(`source-shorts-tts-timed-v1|${GENERAL_SHORTS_DEFAULT_VOICE_PROFILE.id}|${linesKey}`)
+  const cacheKey=sha256(`source-shorts-tts-timed-v2|${GENERAL_SHORTS_DEFAULT_VOICE_PROFILE.id}|${total.toFixed(3)}|${linesKey}`)
   const cachePath=`source-shorts-cache/tts-timed/${cacheKey}.json`
   let meta:any=await blobs.getJson(cachePath).catch(()=>null)
   let bytes:Buffer|null=meta?.ref?await blobs.getBytes(meta.ref).catch(()=>null):null
+  if(!bytes){
+    const old:any=await blobs.getJson(`source-shorts-cache/tts-timed/${legacyKey}.json`).catch(()=>null)
+    const oldBytes:Buffer|null=old?.ref?await blobs.getBytes(old.ref).catch(()=>null):null
+    if(oldBytes){
+      const tmp=await mkdtemp(join(tmpdir(),'source-shorts-legacy-'))
+      try{
+        const p=join(tmp,'old.wav'); await writeFile(p,oldBytes)
+        const d=Number((await probe(p)).duration||0)
+        if(Math.abs(d-total)<=0.05){ meta=old; bytes=oldBytes; await blobs.putJson(cachePath,old) }
+      } finally { await rm(tmp,{recursive:true,force:true}) }
+    }
+  }
   let generated=false
 
   const work=await mkdtemp(join(tmpdir(),'source-shorts-tts-'))
