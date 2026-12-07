@@ -105,7 +105,7 @@ jobs:
           WORKER_IDLE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(workerWake|http|store|db)\.ts|lib/trending/trending\.ts|server/railwayApi\.ts|worker/(index|waitForWork)\.ts|tools/(worker-idle|jobs-api)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           ASSET_RECOVERY_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(assetRecovery|http|store)\.ts|lib/generative/(geminiImage|providers)\.ts|worker/(runJob|stages/generative|stages/wisdomThumbnail)\.ts|tools/(asset-recovery|sceneWorkerWiring)\.test\.ts|\.github/workflows/(verify|series-plan-focused)\.yml)$' || true)"
           # Source publication also exercises the shared upload-text route.
-          SOURCE_PUBLICATION_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(http|sourcePublication)[.]ts|worker/stages/finish[.]ts|tools/(jobs-api|p1-pipeline)[.]test[.]ts|[.]github/workflows/verify[.]yml)$' || true)"
+          SOURCE_PUBLICATION_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(http|sourcePublication)[.]ts|worker/stages/finish[.]ts|tools/(jobs-api|p1-pipeline|source-publication-gate)[.]test[.]ts|[.]github/workflows/verify[.]yml)$' || true)"
           RECIPE_CATALOG_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/production-recipes/(catalog[.]json|frontend-source[.]json|recipeCatalog[.]mjs|readCatalog[.]mjs)|lib/tracker-core/tracker-core[.]manifest[.]json|tools/(sync-tracker-core[.]mjs|production-recipe-catalog[.]test[.]mjs)|[.]github/workflows/verify[.]yml)$' || true)"
           if [ -z "$RECIPE_CATALOG_OTHER" ] && grep -qx 'tools/production-recipe-catalog.test.mjs' <<< "$CHANGED"; then
             echo "mode=recipe-catalog" >> "$GITHUB_OUTPUT"
@@ -186,7 +186,7 @@ jobs:
           npx tsx --test tools/production-recipe-catalog.test.mjs tools/tracker-core.test.ts
       - name: Verify source publication, Job API, and existing router contracts (offline)
         if: steps.scope.outputs.mode == 'source-publication'
-        run: timeout 8m npx tsx --test tools/jobs-api.test.ts tools/p1-pipeline.test.ts tools/story-routing.test.ts
+        run: timeout 8m npx tsx --test tools/jobs-api.test.ts tools/p1-pipeline.test.ts tools/source-publication-gate.test.ts tools/story-routing.test.ts
 
       - name: Verify shared upload text recovery for an existing Wisdom Short (offline)
         if: steps.scope.outputs.mode == 'source-publication'
