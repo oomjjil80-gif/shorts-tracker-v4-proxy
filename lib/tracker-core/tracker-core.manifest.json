@@ -17,14 +17,22 @@
   "goldenFixtureSha256": "68a1339484ade4ceb8e31c11252df84c5c3c3023ac7b42a60a06ddff3266955d",
   "productionRecipes": {
     "files": {
-      "contracts/production-recipes/v1/catalog.json": "006d5671556aa2fb59cd3d98a92e25d9a6ddee8ebdd80ed3be92022278b78b60",
-      "js_v420a12/recipeCatalog.mjs": "1c5be49e7de4c124b7cb7f92caabb4cb60cbb90bd8edd283fc36cb13ade44f64"
+      "contracts/production-recipes/v1/catalog.json": "9c908a18c153540e1605de9568514547ce5fe1a54440ec2bb276e76726984f72",
+      "js_v420a12/recipeCatalog.mjs": "86b8c9d5c119d6fc8b233f9076f009c5b691358fd71b8a336e4a930bbdeb1245"
     },
     "versions": {
       "layout/source-editorial@1": "2ef488d1ab1f10da9a067d966591547a5e76b19d236c14429468185d212b4318",
       "recipe/source-animal-short@1": "e49914ee159d97ed85f160eeb3ce02404f44703288a7a84627b6516ae0568a5b",
       "recipe/odd-creative-longform@1": "f67e8587bb5cbf413055125447c217b71634f9c401d62940a1843e4efb3d1aa1",
-      "recipe/odd-cardnews@1": "d96e54d29f46244a1ae7e14b09a616bb8ef7f89dd6f9ae752338dcc56fed9f16"
+      "recipe/odd-cardnews@1": "d96e54d29f46244a1ae7e14b09a616bb8ef7f89dd6f9ae752338dcc56fed9f16",
+      "recipe/odd-myth-short@1": "4530a1a165d1505a06e4614e414f7f51fb1548a30421fe5988cf1288537399dd",
+      "recipe/odd-story-board@1": "fd40b701b6bddfa6b7971c2db65a17ca73f16979b45469a973f4d86f73338b59",
+      "recipe/wisdom-text-list@1": "286dbdc9349f5fb961bf8ba263a58716b68bb0ce83389be2ebab05a353db9d9f",
+      "recipe/wisdom-text-checklist@1": "220c4cb2db807abacba61fbb3c8057db30fa9ec2951d863514eeaf6753492c12",
+      "recipe/wisdom-text-compare@1": "5c9cba266e36d5e4dc123d6b807ae762fcc1d1d5304f411d0925fe78473e08f0",
+      "recipe/wisdom-shorts@1": "5bc9e798f7d404bbc3a31fa11a1035121a24dc7d085977ad3403766d21250abe",
+      "recipe/wisdom-longform@1": "9f46dd8abf774aa5cf49d32b974a28a82f896b699efb4eccadba4f12273b8bae",
+      "recipe/source-explainer-short@1": "bd9fb8a5e859d946a2e8343f3c8346f4fc0d2e2c164e8ef6dfd0fbd468fc1e5a"
     }
   }
 }

@@ -1,7 +1,7 @@
 {
-  "frontendCommit": "31ae8718e7258b5b4c59376f542def678c8da630",
+  "frontendCommit": "9b9190bc6909b854407f5e2949457378ffb9f5ad",
   "files": {
-    "contracts/production-recipes/v1/catalog.json": "006d5671556aa2fb59cd3d98a92e25d9a6ddee8ebdd80ed3be92022278b78b60",
-    "js_v420a12/recipeCatalog.mjs": "1c5be49e7de4c124b7cb7f92caabb4cb60cbb90bd8edd283fc36cb13ade44f64"
+    "contracts/production-recipes/v1/catalog.json": "9c908a18c153540e1605de9568514547ce5fe1a54440ec2bb276e76726984f72",
+    "js_v420a12/recipeCatalog.mjs": "86b8c9d5c119d6fc8b233f9076f009c5b691358fd71b8a336e4a930bbdeb1245"
   }
 }
