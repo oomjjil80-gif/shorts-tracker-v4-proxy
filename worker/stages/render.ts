@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { sha256 } from '../../lib/jobs/blobs.js'
 import { probe } from '../../lib/media/ffmpeg.js'
 import { applyCleanEdgeCrop, detectSourceFraming } from '../../lib/media/framing.js'
-import { renderPayload, UnsupportedManifestError } from '../../lib/media/render.js'
+import { cutSourceIds, renderPayload, UnsupportedManifestError, type RenderSourceFile } from '../../lib/media/render.js'
 import { StageError, type StageExecutor } from '../types.js'
 import { COMMON_SHORTS_SCREEN_DNA, filterGraphSha256, renderVideoFilters, type RenderGeometryReceipt } from '../../lib/media/screenDna.js'
 import { resolveSourceShortsNarration } from './sourceNarration.js'
@@ -56,6 +56,8 @@ export const createRenderExecutor = (deps: RenderDeps = {}): StageExecutor => ({
     const asset = await resolveSourceAsset(job.sourceAssetId)
     const file = await resolveSourceFile(asset)
     const work = await mkdtemp(join(tmpdir(), 'tracker-render-'))
+    // 06 multi-source: files of the OTHER registry sources a manifest's cuts use (resolved lazily, cleaned up in finally)
+    const extra = new Map<string, { asset: any; file: { path: string; cleanup: () => Promise<void> }; render: RenderSourceFile; size: { width: number; height: number } }>()
     try {
       let voiceoverFile: string | null = null
       if (voiceoverRef) {
@@ -77,11 +79,37 @@ export const createRenderExecutor = (deps: RenderDeps = {}): StageExecutor => ({
         const manifest: any = await blobs.getJson(v.manifestRef)
         if (!manifest || manifest.manifestHash !== v.manifestHash) throw new StageError('MANIFEST_MISSING', `manifest blob not found or altered: ${v.manifestRef}`)
         const sourceFraming = applyCleanEdgeCrop(baseFraming, sourceSize, manifest.payload?.sourceCleanEdgeCrop)
-        for (const id of manifest.identity || []) if (id.sha256 && asset.sha256 && id.sha256 !== asset.sha256) throw new StageError('SOURCE_IDENTITY_MISMATCH', 'manifest source sha256 differs from the registry')
+        const cutIds = cutSourceIds(manifest.payload)
+        const multi = cutIds.some((id) => id && id !== job.sourceAssetId)
+        let sources: Record<string, RenderSourceFile> | undefined
+        if (multi) {
+          sources = { [job.sourceAssetId]: { file: file.path, hasAudio: info.hasAudio, framing: sourceFraming } }
+          for (const id of new Set(cutIds)) {
+            if (!id || sources[id]) continue
+            if (!extra.has(id)) {
+              let a: any
+              try { a = await resolveSourceAsset(id) } catch (e: any) { throw new StageError(e?.code === 'SOURCE_ASSET_NOT_FOUND' ? 'SOURCE_ASSET_NOT_FOUND' : 'SOURCE_LOOKUP_FAILED', String(e?.message || e), e?.code !== 'SOURCE_ASSET_NOT_FOUND') }
+              const f = await resolveSourceFile(a)
+              const pi = await probe(f.path)
+              if (!(Number(pi.width) > 0 && Number(pi.height) > 0)) { await f.cleanup(); throw new StageError('SOURCE_UNDECODABLE', `source ${id} dimensions are missing`) }
+              const size = { width: Number(pi.width), height: Number(pi.height) }
+              extra.set(id, { asset: a, file: f, size, render: { file: f.path, hasAudio: pi.hasAudio, framing: applyCleanEdgeCrop(await detectSourceFraming(f.path), size, manifest.payload?.sourceCleanEdgeCrop) } })
+            }
+            sources[id] = extra.get(id)!.render
+          }
+          // each identity entry must match ITS OWN registry source (job primary or a resolved extra), never another's
+          const registry = new Map<string, any>([[job.sourceAssetId, asset], ...[...extra].map(([k, e]) => [k, e.asset] as [string, any])])
+          for (const id of manifest.identity || []) {
+            const reg = registry.get(id.sourceAssetId)
+            if (!reg || (id.sha256 && reg.sha256 && id.sha256 !== reg.sha256)) throw new StageError('SOURCE_IDENTITY_MISMATCH', `manifest source ${id.sourceAssetId} differs from the registry`)
+          }
+        } else {
+          for (const id of manifest.identity || []) if (id.sha256 && asset.sha256 && id.sha256 !== asset.sha256) throw new StageError('SOURCE_IDENTITY_MISMATCH', 'manifest source sha256 differs from the registry')
+        }
         const dir = join(work, v.variantId)
         const outPath = join(dir, 'final.mp4')
         let r
-        try { r = await renderPayload(manifest.payload, { sourceFile: file.path, sourceHasAudio: info.hasAudio, workDir: dir, outPath, signal, sourceFraming, voiceoverFile, sourceMixVolume, voiceMixVolume, ...(features.has('CAPTION') ? (deps.caption ? { caption: deps.caption } : {}) : { caption: null }) }) }
+        try { r = await renderPayload(manifest.payload, { sourceFile: file.path, sourceHasAudio: info.hasAudio, workDir: dir, outPath, signal, sourceFraming, voiceoverFile, sourceMixVolume, voiceMixVolume, ...(sources ? { sources } : {}), ...(features.has('CAPTION') ? (deps.caption ? { caption: deps.caption } : {}) : { caption: null }) }) }
         catch (e: any) { throw e instanceof UnsupportedManifestError ? new StageError('MANIFEST_UNSUPPORTED', e.message) : e }
         const bytes = await readFile(outPath)
         const renderHash = sha256(bytes)
@@ -93,7 +121,7 @@ export const createRenderExecutor = (deps: RenderDeps = {}): StageExecutor => ({
         out.push({ variantId: v.variantId, label: v.label, manifestHash: v.manifestHash, manifestRef: v.manifestRef, renderRef: stored.path, renderHash, bytes: bytes.length, duration: rInfo.duration, overlayEvents: r.overlayEvents, assSha256: r.assPath ? sha256(r.ass) : null, sourceFraming, geometryReceipt, voiceover: voiceoverFile ? { ref: voiceoverRef, sourceVolume: Number.isFinite(sourceMixVolume) ? sourceMixVolume : 0.24, voiceVolume: Number.isFinite(voiceMixVolume) ? voiceMixVolume : 1 } : null })
       }
       return { outputRef: out[0].renderRef, outputHash: out[0].renderHash, result: { variants: out, sourceFraming: out[0]?.sourceFraming ?? baseFraming }, provider: 'ffmpeg', model: 'libx264+libass' }
-    } finally { await rm(work, { recursive: true, force: true }); await file.cleanup() }
+    } finally { await rm(work, { recursive: true, force: true }); await file.cleanup(); for (const e of extra.values()) await e.file.cleanup().catch(() => {}) }
   }
 })
 export const renderExecutor: StageExecutor = createRenderExecutor()

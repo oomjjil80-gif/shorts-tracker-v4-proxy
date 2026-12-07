@@ -9,7 +9,7 @@ const MAX_SHORTS_SECONDS = 180
 
 type CompiledVariant = { variantId: string; label: string; planRef: string; manifestHash: string; manifestRef: string; identity: any[]; gate: GateResult; totalDuration: number }
 
-async function compileOne(ctx: Pick<StageContext, 'job' | 'blobs'>, sourceAsset: SourceAssetLike, planRef: string, variantId: string, label: string): Promise<CompiledVariant> {
+async function compileOne(ctx: Pick<StageContext, 'job' | 'blobs'>, sourceAsset: SourceAssetLike, planRef: string, variantId: string, label: string, registrySet: Map<string, SourceAssetLike> | null = null, resolved: (id: string) => Promise<SourceAssetLike>): Promise<CompiledVariant> {
   const { job, blobs } = ctx
   const plan: any = await blobs.getJson(planRef)
   if (!plan) throw new StageError('PLAN_MISSING', `plan blob not found: ${planRef}`)
@@ -24,8 +24,19 @@ async function compileOne(ctx: Pick<StageContext, 'job' | 'blobs'>, sourceAsset:
     if (Array.isArray(vp.events)) vp.events = vp.events.map((e:any) => ({ ...e, start: Math.min(Number(e.start ?? 0), mediaEnd), end: Math.min(Number(e.end ?? mediaEnd), mediaEnd) })).filter((e:any) => e.end > e.start)
   }
 
+  // 06: a plan naming plan.sourceAssetIds is a multi-source edit. Every named source is resolved from the registry (no id the
+  // registry cannot resolve), and the primary (first) id must be the job's own source.
+  let sourceAssets: SourceAssetLike[] | null = null
+  const planIds: string[] | null = Array.isArray(plan?.sourceAssetIds) && plan.sourceAssetIds.length > 1 ? plan.sourceAssetIds : null
+  if (planIds) {
+    if (planIds[0] !== job.sourceAssetId) throw new StageError('PLAN_INVALID', 'plan.sourceAssetIds[0] must be the job source')
+    try { sourceAssets = await Promise.all(planIds.map((id) => id === sourceAsset.sourceAssetId ? sourceAsset : resolved(id))) }
+    catch (e: any) { throw new StageError(e?.code === 'SOURCE_ASSET_NOT_FOUND' ? 'SOURCE_ASSET_NOT_FOUND' : 'SOURCE_LOOKUP_FAILED', String(e?.message || e), e?.code !== 'SOURCE_ASSET_NOT_FOUND') }
+    registrySet = new Map(sourceAssets.map((a) => [a.sourceAssetId, a]))
+  }
+
   let compiled
-  try { compiled = compileJobPlan({ jobId: job.id, plan, sourceAsset }) }
+  try { compiled = compileJobPlan({ jobId: job.id, plan, sourceAsset, ...(sourceAssets ? { sourceAssets } : {}) }) }
   catch (e: any) { throw new StageError('PLAN_INVALID', String(e?.message || e)) }
   const { manifest, identity } = compiled
 
@@ -36,8 +47,12 @@ async function compileOne(ctx: Pick<StageContext, 'job' | 'blobs'>, sourceAsset:
       return { status: identity.length > 0 && missing.length === 0 ? 'PASS' : 'FAIL', evidence: { identity, missing } }
     }),
     () => runCheck('source.matches_registry', true, () => {
-      const bad = identity.filter((i: any) => i.sourceAssetId !== sourceAsset.sourceAssetId || i.blobPath !== sourceAsset.blobPath || (sourceAsset.sha256 && i.sha256 !== sourceAsset.sha256))
-      return { status: identity.length > 0 && bad.length === 0 ? 'PASS' : 'FAIL', evidence: { bad } }
+      // single source: the job's own registry record. multi-source (06): every identity entry matches ITS registry record and
+      // every source the plan named is actually used by a cut (an unused declared source is a plan error, not a free rider).
+      const reg = (i: any) => registrySet ? registrySet.get(i.sourceAssetId) : (i.sourceAssetId === sourceAsset.sourceAssetId ? sourceAsset : undefined)
+      const bad = identity.filter((i: any) => { const r = reg(i); return !r || i.blobPath !== r.blobPath || (r.sha256 && i.sha256 !== r.sha256) })
+      const unused = registrySet ? [...registrySet.keys()].filter((id) => !identity.some((i: any) => i.sourceAssetId === id)) : []
+      return { status: identity.length > 0 && bad.length === 0 && unused.length === 0 ? 'PASS' : 'FAIL', evidence: { bad, unused } }
     }),
     () => runCheck('timeline.duration', true, () => {
       const d = manifest.payload.totalDuration
@@ -81,7 +96,7 @@ export const compileExecutor: StageExecutor = {
     const list = timedPlanRef ? [{ variantId: 'v1', label: '추천', planRef: timedPlanRef }] : useVariants ? planned! : [{ variantId: 'v1', label: '추천', planRef: job.planRef }]
 
     const variants: CompiledVariant[] = []
-    for (const v of list) variants.push(await compileOne(ctx, sourceAsset, v.planRef, v.variantId, v.label))
+    for (const v of list) variants.push(await compileOne(ctx, sourceAsset, v.planRef, v.variantId, v.label, null, resolveSourceAsset))
 
     const passing = variants.filter((v) => v.gate.decision === 'PASS')
     if (!passing.length) {
