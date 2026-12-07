@@ -237,3 +237,27 @@ test('12: the worker never submits under a version other than the approved one, 
   await blobs.putBytes(key,fakeMp4,'video/mp4')
   assert.equal((await swapped.run(ctx)).outputRef,key,'a stored result is still readable')
 })
+test('12: an older approval whose model is no longer current is look-up only: stored output and operation stay readable, no new submission',async()=>{
+  const {blobs,job}=await setup()
+  const plan=await blobs.getJson<any>(job.planRef)
+  await blobs.putJson(job.planRef,{...plan,terms:undefined,spec:{...plan.spec,model:'retired-video-model'}},{overwrite:true})
+  const ctx:any={job,blobs,signal:new AbortController().signal}
+  const none=clipExecutor(async()=>assert.fail('no provider call for a retired-model approval'),'mock')
+  await assert.rejects(none.run(ctx),{code:'CLIP_BUDGET'})
+})
+test('12: an older approval whose model is no longer current can still look up an existing operation and stored result',async()=>{
+  const {blobs,job}=await setup()
+  const plan=await blobs.getJson<any>(job.planRef)
+  await blobs.putJson(job.planRef,{...plan,terms:undefined,spec:{...plan.spec,model:'retired-video-model'}},{overwrite:true})
+  const ctx:any={job,blobs,signal:new AbortController().signal}
+  // an operation that was already submitted can still be looked up (GET only, never a new POST)
+  await blobs.putJson('scene-clips/w/job1.operation','op-old')
+  const seen:string[]=[]
+  const lookup=clipExecutor(async(url,opts)=>{seen.push((opts?.method||'GET')+' '+String(url));return Response.json({steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:fakeMp4.toString('base64')}]}]})},'mock')
+  const done=await lookup.run(ctx)
+  assert.deepEqual(seen,['GET https://generativelanguage.googleapis.com/v1beta/interactions/op-old'])
+  assert.ok(done.outputRef)
+  // a stored result is returned with zero calls
+  const stored=clipExecutor(async()=>assert.fail('stored output needs no call'),'mock')
+  assert.equal((await stored.run(ctx)).outputRef,done.outputRef)
+})

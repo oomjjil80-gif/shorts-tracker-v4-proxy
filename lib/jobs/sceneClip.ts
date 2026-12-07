@@ -201,7 +201,9 @@ export function clipExecutor(request: typeof fetch = fetch, key = process.env.GE
       if (!plan || !key || plan.approval.ws !== job.workspaceId || plan.approval.task !== clipProfile) throw new StageError('CLIP_UNAVAILABLE','영상 생성 설정 또는 승인을 확인하세요.')
       const {spec,approval} = plan
       const {quote} = clipTerms(job.workspaceId,spec)
-      if (quote.usd > approval.usd || spec.model !== model) throw new StageError('CLIP_BUDGET','승인된 영상 조건이 변경되었습니다.')
+      // A changed model or price only closes a NEW submission; an already stored result and an existing operation stay readable
+      // (an earlier approval whose model can no longer be identified is "look up only").
+      const submitBlocked = quote.usd > approval.usd || spec.model !== model
       const prefix = 'scene-clips/'+job.workspaceId+'/'+job.id
       const headers = {'x-goog-api-key':key,'Content-Type':'application/json'}
       const save = async (response: any) => {
@@ -226,6 +228,7 @@ export function clipExecutor(request: typeof fetch = fetch, key = process.env.GE
       }
       const result = await executeApprovedScene(blobs,{workspaceId:job.workspaceId,planId:spec.projectId,sceneId:spec.sceneId,sceneInput:spec,approved:true},async()=>{
         // Legacy approvals with an unknown outcome may recover stored output, but cannot submit again.
+        if (submitBlocked) throw new StageError('CLIP_BUDGET','승인된 영상 조건이 변경되어 새 호출 없이 중단했습니다. 이미 만든 결과는 그대로 조회할 수 있습니다.')
         if (plan.submissionVersion !== 1) throw new StageError('CLIP_LEGACY_APPROVAL','이전 승인 건은 생성 결과를 확인할 수 없어 새 호출 없이 중단했습니다.')
         // Recovery above stays open; a NEW submission needs the exact model/adapter/price version that was approved (older plans carry none and keep the model check only).
         if (plan.terms && !sameTerms(plan.terms,current())) throw new StageError('CLIP_TERMS','승인 이후 영상 모델·가격 버전이 바뀌어 새 호출 없이 중단했습니다. 다시 승인해 주세요.')
