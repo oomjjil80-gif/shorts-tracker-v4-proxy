@@ -14,6 +14,12 @@ const model = 'gemini-omni-1.2-flash'
 export const clipProfile = 'tracker_scene_clip'
 const base = 'https://generativelanguage.googleapis.com/v1beta/interactions'
 const rates = { '360p': 1931, '720p': 5792, '1080p': 8688 }
+// Server-decided terms a user approval is bound to. A different model, adapter or price table is a different offer even at the same
+// amount, so it needs a fresh approval; the price version follows the rate table itself, so editing a rate cannot go unnoticed.
+export type ClipServerTerms = Readonly<{ modelId: string; adapterVersion: string; priceVersion: string }>
+export const currentClipTerms = (): ClipServerTerms => ({ modelId: model, adapterVersion: 'gemini-interactions-image-to-video/1',
+  priceVersion: 'clip-rates/' + createHash('sha256').update(JSON.stringify(rates)).digest('hex').slice(0, 12) })
+const sameTerms = (a: ClipServerTerms, b: ClipServerTerms) => a.modelId === b.modelId && a.adapterVersion === b.adapterVersion && a.priceVersion === b.priceVersion
 const id = (x: unknown) => typeof x === 'string' && /^[\w-]{1,100}$/.test(x)
 function requireValue(ok: unknown): asserts ok {
   if (!ok) throw new JobError('BAD_REQUEST', '영상 장면 또는 승인 입력을 확인하세요.')
@@ -150,8 +156,8 @@ export async function readClip(blobs: JobBlobStore, path: string) {
   return bytes
 }
 
-type Plan = {spec: ReturnType<typeof clipTerms>['spec']; approval: Approval; submissionVersion?: 1}
-export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string, input: any, notifyWorker?: () => Promise<void>) {
+type Plan = {spec: ReturnType<typeof clipTerms>['spec']; approval: Approval; submissionVersion?: 1; terms?: ClipServerTerms}
+export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string, input: any, notifyWorker?: () => Promise<void>, terms: ClipServerTerms = currentClipTerms()) {
   requireValue(id(input.projectId) && id(input.sceneId) && id(input.runId))
   const key = 'clip:'+input.projectId+':'+input.sceneId+':'+input.runId
   const statusOnly = input.taskType === 'job_scene_clip_status'
@@ -177,8 +183,9 @@ export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string,
   const {spec,quote} = clipTerms(ws,input)
   requireVideoPermission()
   await verifyMaster(blobs,ws,spec)
-  const approval = await requireApproval(blobs,{ws,input,quote})
-  const plan = await putAddressed(blobs,'scene-clips/'+ws+'/plans',{spec,approval,submissionVersion:1} satisfies Plan)
+  // the approval is bound to the request AND the server's model/adapter/price version; the quote shows them to the user
+  const approval = await requireApproval(blobs,{ws,input:{...input,serverTerms:{...terms,usd:quote.usd}},quote:{...quote,terms} as typeof quote})
+  const plan = await putAddressed(blobs,'scene-clips/'+ws+'/plans',{spec,approval,submissionVersion:1,terms} satisfies Plan)
   const queued = await store.createJob({workspaceId:ws,profile:clipProfile,sourceAssetId:spec.masterRef,idempotencyKey:key,planRef:plan.path,budgetUsd:quote.usd,requestFingerprint:JSON.stringify(spec)})
   if (queued.created && notifyWorker) {
     void Promise.resolve().then(notifyWorker).catch(() => console.warn('[jobs] scene clip wake failed; job remains queued'))
@@ -187,7 +194,7 @@ export async function clipHttp(store: JobStore, blobs: JobBlobStore, ws: string,
 }
 export { ApprovalError }
 
-export function clipExecutor(request: typeof fetch = fetch, key = process.env.GEMINI_API_KEY): StageExecutor {
+export function clipExecutor(request: typeof fetch = fetch, key = process.env.GEMINI_API_KEY, current: () => ClipServerTerms = currentClipTerms): StageExecutor {
   return {stage:'ASSET', estimateUsd:job=>job.budgetUsd,inputHash:job=>job.requestHash,
     async run({job,blobs,signal}) {
       const plan = job.planRef && await blobs.getJson<Plan>(job.planRef)
@@ -220,6 +227,8 @@ export function clipExecutor(request: typeof fetch = fetch, key = process.env.GE
       const result = await executeApprovedScene(blobs,{workspaceId:job.workspaceId,planId:spec.projectId,sceneId:spec.sceneId,sceneInput:spec,approved:true},async()=>{
         // Legacy approvals with an unknown outcome may recover stored output, but cannot submit again.
         if (plan.submissionVersion !== 1) throw new StageError('CLIP_LEGACY_APPROVAL','이전 승인 건은 생성 결과를 확인할 수 없어 새 호출 없이 중단했습니다.')
+        // Recovery above stays open; a NEW submission needs the exact model/adapter/price version that was approved (older plans carry none and keep the model check only).
+        if (plan.terms && !sameTerms(plan.terms,current())) throw new StageError('CLIP_TERMS','승인 이후 영상 모델·가격 버전이 바뀌어 새 호출 없이 중단했습니다. 다시 승인해 주세요.')
         requireVideoPermission(key)
         const image = await verifyMaster(blobs,job.workspaceId,spec)
         if (!image) throw new StageError('CLIP_MASTER','승인된 MASTER 이미지를 읽지 못했습니다.')
