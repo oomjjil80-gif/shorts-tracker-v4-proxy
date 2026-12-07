@@ -17,12 +17,14 @@
   "goldenFixtureSha256": "68a1339484ade4ceb8e31c11252df84c5c3c3023ac7b42a60a06ddff3266955d",
   "productionRecipes": {
     "files": {
-      "contracts/production-recipes/v1/catalog.json": "28fe475f83a3f14ae814cc6b4aa78116f892dd72306ba4fb12a96614d43e7992",
-      "js_v420a12/recipeCatalog.mjs": "357968d9780c247288bd75d1d80d45bf42ea3c2e8b21220505c3b3302c6faa39"
+      "contracts/production-recipes/v1/catalog.json": "006d5671556aa2fb59cd3d98a92e25d9a6ddee8ebdd80ed3be92022278b78b60",
+      "js_v420a12/recipeCatalog.mjs": "1c5be49e7de4c124b7cb7f92caabb4cb60cbb90bd8edd283fc36cb13ade44f64"
     },
     "versions": {
       "layout/source-editorial@1": "2ef488d1ab1f10da9a067d966591547a5e76b19d236c14429468185d212b4318",
-      "recipe/source-animal-short@1": "e49914ee159d97ed85f160eeb3ce02404f44703288a7a84627b6516ae0568a5b"
+      "recipe/source-animal-short@1": "e49914ee159d97ed85f160eeb3ce02404f44703288a7a84627b6516ae0568a5b",
+      "recipe/odd-creative-longform@1": "f67e8587bb5cbf413055125447c217b71634f9c401d62940a1843e4efb3d1aa1",
+      "recipe/odd-cardnews@1": "d96e54d29f46244a1ae7e14b09a616bb8ef7f89dd6f9ae752338dcc56fed9f16"
     }
   }
 }
