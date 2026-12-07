@@ -14,5 +14,15 @@
     "seriesTypes.js": "14006e1f1a33513cd67914d41dadd42cda089a325019476348d92b6e8d6fe8e4",
     "sceneTiming.js": "1b2eff137b5a7770d8dfd87fe386ef6e52e109e44e0bf88436536a05d66e5c44"
   },
-  "goldenFixtureSha256": "68a1339484ade4ceb8e31c11252df84c5c3c3023ac7b42a60a06ddff3266955d"
+  "goldenFixtureSha256": "68a1339484ade4ceb8e31c11252df84c5c3c3023ac7b42a60a06ddff3266955d",
+  "productionRecipes": {
+    "files": {
+      "contracts/production-recipes/v1/catalog.json": "28fe475f83a3f14ae814cc6b4aa78116f892dd72306ba4fb12a96614d43e7992",
+      "js_v420a12/recipeCatalog.mjs": "357968d9780c247288bd75d1d80d45bf42ea3c2e8b21220505c3b3302c6faa39"
+    },
+    "versions": {
+      "layout/source-editorial@1": "2ef488d1ab1f10da9a067d966591547a5e76b19d236c14429468185d212b4318",
+      "recipe/source-animal-short@1": "e49914ee159d97ed85f160eeb3ce02404f44703288a7a84627b6516ae0568a5b"
+    }
+  }
 }

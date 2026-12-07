@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "defaults": [
+    { "recipeId": "source-animal-short", "recipeVersion": 1 }
+  ],
+  "recipes": [
+    {
+      "schemaVersion": 1,
+      "recipeId": "source-animal-short",
+      "recipeVersion": 1,
+      "select": { "channelKey": "senior_longform", "platform": "youtube-shorts", "subtype": "source-animal" },
+      "defaultRoute": "browser-source",
+      "routes": { "browser-source": { "entry": "simple-v2-source", "output": "video" } },
+      "layoutRef": { "id": "source-editorial", "version": 1 },
+      "inputs": ["headlineLines", "cuts", "approvedDialogue", "stickers"],
+      "output": { "format": "mp4", "duration": "cut-timeline" },
+      "stages": [
+        { "step": 1, "mode": "required", "output": "editorialPlan" },
+        { "step": 2, "mode": "required", "output": "approvedDialogue", "requires": ["editorialPlan"] },
+        { "step": 3, "mode": "skip", "reason": "기존 CUT 편집 구성 사용" },
+        { "step": 4, "mode": "skip", "reason": "등록된 원본 동영상 사용" },
+        { "step": 5, "mode": "conditional", "when": "narrationSelected", "output": "audioReady", "requires": ["approvedDialogue"] },
+        { "step": 6, "mode": "required", "output": "reviewedVideo", "requires": ["editorialPlan", "approvedDialogue"] },
+        { "step": 7, "mode": "required", "output": "publishPackReady", "requires": ["reviewedVideo"] }
+      ],
+      "policyRefs": { "rights": "all-used-sources", "paid": "explicit-approval", "storage": "episode-versioned" }
+    }
+  ],
+  "layouts": [
+    {
+      "id": "source-editorial",
+      "version": 1,
+      "canvas": { "w": 1080, "h": 1920 },
+      "background": "#000000",
+      "tolerancePx": 0,
+      "fit": "contain",
+      "zones": {
+        "top": { "x": 0, "y": 0, "w": 1080, "h": 360 },
+        "center": { "x": 0, "y": 360, "w": 1080, "h": 1200 },
+        "bottom": { "x": 0, "y": 1560, "w": 1080, "h": 360 },
+        "captionWindow": { "x": 0, "y": 1220, "w": 1080, "h": 340 },
+        "effectWindow": { "x": 0, "y": 360, "w": 1080, "h": 860 }
+      },
+      "layers": [
+        { "kind": "source", "zone": "center", "required": true },
+        { "kind": "headline", "zone": "top", "required": true, "lines": 2, "safeWidthRatio": 0.92,
+          "style": { "color": "#ffffff", "emphasisColor": "#ff6f91", "numericColor": "#63a9ff" }, "value": "approved-headline" },
+        { "kind": "caption", "zone": "captionWindow", "required": false, "clock": "cut-timeline" },
+        { "kind": "sticker", "zone": "effectWindow", "required": false, "clock": "cut-timeline" },
+        { "kind": "brand", "zone": "bottom", "required": true, "value": "channel-display-name" }
+      ]
+    }
+  ]
+}

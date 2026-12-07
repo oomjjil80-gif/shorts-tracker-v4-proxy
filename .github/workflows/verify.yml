@@ -106,7 +106,10 @@ jobs:
           ASSET_RECOVERY_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(assetRecovery|http|store)\.ts|lib/generative/(geminiImage|providers)\.ts|worker/(runJob|stages/generative|stages/wisdomThumbnail)\.ts|tools/(asset-recovery|sceneWorkerWiring)\.test\.ts|\.github/workflows/(verify|series-plan-focused)\.yml)$' || true)"
           # Source publication also exercises the shared upload-text route.
           SOURCE_PUBLICATION_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(http|sourcePublication)[.]ts|worker/stages/finish[.]ts|tools/(jobs-api|p1-pipeline)[.]test[.]ts|[.]github/workflows/verify[.]yml)$' || true)"
-          if [ -z "$SOURCE_PUBLICATION_OTHER" ] && grep -qx 'lib/jobs/sourcePublication.ts' <<< "$CHANGED"; then
+          RECIPE_CATALOG_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/production-recipes/(catalog[.]json|frontend-source[.]json|recipeCatalog[.]mjs|readCatalog[.]mjs)|lib/tracker-core/tracker-core[.]manifest[.]json|tools/(sync-tracker-core[.]mjs|production-recipe-catalog[.]test[.]mjs)|[.]github/workflows/verify[.]yml)$' || true)"
+          if [ -z "$RECIPE_CATALOG_OTHER" ] && grep -qx 'tools/production-recipe-catalog.test.mjs' <<< "$CHANGED"; then
+            echo "mode=recipe-catalog" >> "$GITHUB_OUTPUT"
+          elif [ -z "$SOURCE_PUBLICATION_OTHER" ] && grep -qx 'lib/jobs/sourcePublication.ts' <<< "$CHANGED"; then
             echo "mode=source-publication" >> "$GITHUB_OUTPUT"
           elif [ -z "$ASSET_RECOVERY_OTHER" ] && grep -qx 'lib/jobs/assetRecovery.ts' <<< "$CHANGED"; then
             echo "mode=asset-recovery" >> "$GITHUB_OUTPUT"
@@ -171,6 +174,16 @@ jobs:
             echo "mode=full" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Verify shared production recipe catalog
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            node tools/sync-tracker-core.mjs --check --recipes-only --previous "$BASE_SHA"
+          else
+            node tools/sync-tracker-core.mjs --check --recipes-only
+          fi
+          npx tsx --test tools/production-recipe-catalog.test.mjs tools/tracker-core.test.ts
       - name: Verify source publication, Job API, and existing router contracts (offline)
         if: steps.scope.outputs.mode == 'source-publication'
         run: timeout 8m npx tsx --test tools/jobs-api.test.ts tools/p1-pipeline.test.ts tools/story-routing.test.ts

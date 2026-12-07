@@ -1,0 +1,7 @@
+{
+  "frontendCommit": "9f3be4fa436b603c83745c776e72d4c26d9a1abd",
+  "files": {
+    "contracts/production-recipes/v1/catalog.json": "28fe475f83a3f14ae814cc6b4aa78116f892dd72306ba4fb12a96614d43e7992",
+    "js_v420a12/recipeCatalog.mjs": "357968d9780c247288bd75d1d80d45bf42ea3c2e8b21220505c3b3302c6faa39"
+  }
+}
