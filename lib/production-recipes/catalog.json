@@ -1,31 +1,138 @@
 {
   "schemaVersion": 1,
   "defaults": [
-    { "recipeId": "source-animal-short", "recipeVersion": 1 },
-    { "recipeId": "odd-creative-longform", "recipeVersion": 1 },
-    { "recipeId": "odd-cardnews", "recipeVersion": 1 }
+    {
+      "recipeId": "source-animal-short",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "odd-creative-longform",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "odd-cardnews",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "odd-myth-short",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "odd-story-board",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "wisdom-text-list",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "wisdom-text-checklist",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "wisdom-text-compare",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "wisdom-shorts",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "wisdom-longform",
+      "recipeVersion": 1
+    },
+    {
+      "recipeId": "source-explainer-short",
+      "recipeVersion": 1
+    }
   ],
   "recipes": [
     {
       "schemaVersion": 1,
       "recipeId": "source-animal-short",
       "recipeVersion": 1,
-      "select": { "channelKey": "senior_longform", "platform": "youtube-shorts", "subtype": "source-animal" },
+      "select": {
+        "channelKey": "senior_longform",
+        "platform": "youtube-shorts",
+        "subtype": "source-animal"
+      },
       "defaultRoute": "browser-source",
-      "routes": { "browser-source": { "entry": "simple-v2-source", "output": "video" } },
-      "layoutRef": { "id": "source-editorial", "version": 1 },
-      "inputs": ["headlineLines", "cuts", "approvedDialogue", "stickers"],
-      "output": { "format": "mp4", "duration": "cut-timeline" },
-      "stages": [
-        { "step": 1, "mode": "required", "output": "editorialPlan" },
-        { "step": 2, "mode": "required", "output": "approvedDialogue", "requires": ["editorialPlan"] },
-        { "step": 3, "mode": "skip", "reason": "기존 CUT 편집 구성 사용" },
-        { "step": 4, "mode": "skip", "reason": "등록된 원본 동영상 사용" },
-        { "step": 5, "mode": "conditional", "when": "narrationSelected", "output": "audioReady", "requires": ["approvedDialogue"] },
-        { "step": 6, "mode": "required", "output": "reviewedVideo", "requires": ["editorialPlan", "approvedDialogue"] },
-        { "step": 7, "mode": "required", "output": "publishPackReady", "requires": ["reviewedVideo"] }
+      "routes": {
+        "browser-source": {
+          "entry": "simple-v2-source",
+          "output": "video"
+        }
+      },
+      "layoutRef": {
+        "id": "source-editorial",
+        "version": 1
+      },
+      "inputs": [
+        "headlineLines",
+        "cuts",
+        "approvedDialogue",
+        "stickers"
       ],
-      "policyRefs": { "rights": "all-used-sources", "paid": "explicit-approval", "storage": "episode-versioned" }
+      "output": {
+        "format": "mp4",
+        "duration": "cut-timeline"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "editorialPlan"
+        },
+        {
+          "step": 2,
+          "mode": "required",
+          "output": "approvedDialogue",
+          "requires": [
+            "editorialPlan"
+          ]
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "기존 CUT 편집 구성 사용"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "등록된 원본 동영상 사용"
+        },
+        {
+          "step": 5,
+          "mode": "conditional",
+          "when": "narrationSelected",
+          "output": "audioReady",
+          "requires": [
+            "approvedDialogue"
+          ]
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "reviewedVideo",
+          "requires": [
+            "editorialPlan",
+            "approvedDialogue"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "reviewedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "all-used-sources",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
     },
     {
       "schemaVersion": 1,
@@ -181,30 +288,701 @@
         "paid": "explicit-approval",
         "storage": "episode-versioned"
       }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "odd-myth-short",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "odd_today",
+        "platform": "youtube-shorts",
+        "subtype": "myth-short"
+      },
+      "defaultRoute": "local",
+      "routes": {
+        "local": {
+          "entry": "simple-v2",
+          "output": "video"
+        }
+      },
+      "inputs": [
+        "mythScript"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "script"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "mythPlan"
+        },
+        {
+          "step": 2,
+          "mode": "required",
+          "output": "approvedScript",
+          "requires": [
+            "mythPlan"
+          ]
+        },
+        {
+          "step": 3,
+          "mode": "required",
+          "output": "lockedStoryboard",
+          "requires": [
+            "approvedScript"
+          ]
+        },
+        {
+          "step": 4,
+          "mode": "required",
+          "output": "sceneImages",
+          "requires": [
+            "lockedStoryboard"
+          ]
+        },
+        {
+          "step": 5,
+          "mode": "required",
+          "output": "audioReady",
+          "requires": [
+            "approvedScript"
+          ]
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "reviewedVideo",
+          "requires": [
+            "sceneImages",
+            "audioReady"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "reviewedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "odd-story-board",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "odd_today",
+        "platform": "youtube-shorts",
+        "subtype": "story-board"
+      },
+      "defaultRoute": "local",
+      "routes": {
+        "local": {
+          "entry": "story-board",
+          "output": "video"
+        }
+      },
+      "inputs": [
+        "boardStory"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "pages"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "boardPlan"
+        },
+        {
+          "step": 2,
+          "mode": "skip",
+          "reason": "사연 게시판형은 기획안의 본문을 그대로 사용합니다"
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "사연 게시판형은 스토리보드를 만들지 않습니다"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "사연 게시판형은 생성 이미지를 만들지 않습니다"
+        },
+        {
+          "step": 5,
+          "mode": "skip",
+          "reason": "사연 게시판형은 음성을 만들지 않는 무음 영상입니다"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "reviewedVideo",
+          "requires": [
+            "boardPlan"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "reviewedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "wisdom-text-list",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "unassigned",
+        "platform": "youtube-shorts",
+        "subtype": "text-list"
+      },
+      "defaultRoute": "local",
+      "routes": {
+        "local": {
+          "entry": "text-short",
+          "output": "video"
+        }
+      },
+      "inputs": [
+        "textShortItems"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "fixed-8s"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "listPlan"
+        },
+        {
+          "step": 2,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 기획안의 항목으로 바로 제작합니다"
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 스토리보드를 만들지 않습니다"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 생성 이미지를 만들지 않습니다"
+        },
+        {
+          "step": 5,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 음성을 만들지 않는 무음 영상입니다"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "reviewedVideo",
+          "requires": [
+            "listPlan"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "reviewedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "wisdom-text-checklist",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "unassigned",
+        "platform": "youtube-shorts",
+        "subtype": "text-checklist"
+      },
+      "defaultRoute": "local",
+      "routes": {
+        "local": {
+          "entry": "text-short",
+          "output": "video"
+        }
+      },
+      "inputs": [
+        "textShortItems"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "fixed-8s"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "checklistPlan"
+        },
+        {
+          "step": 2,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 기획안의 항목으로 바로 제작합니다"
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 스토리보드를 만들지 않습니다"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 생성 이미지를 만들지 않습니다"
+        },
+        {
+          "step": 5,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 음성을 만들지 않는 무음 영상입니다"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "reviewedVideo",
+          "requires": [
+            "checklistPlan"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "reviewedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "wisdom-text-compare",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "unassigned",
+        "platform": "youtube-shorts",
+        "subtype": "text-compare"
+      },
+      "defaultRoute": "local",
+      "routes": {
+        "local": {
+          "entry": "text-short",
+          "output": "video"
+        }
+      },
+      "inputs": [
+        "textShortItems"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "fixed-8s"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "comparePlan"
+        },
+        {
+          "step": 2,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 기획안의 항목으로 바로 제작합니다"
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 스토리보드를 만들지 않습니다"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 생성 이미지를 만들지 않습니다"
+        },
+        {
+          "step": 5,
+          "mode": "skip",
+          "reason": "텍스트 쇼츠는 음성을 만들지 않는 무음 영상입니다"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "reviewedVideo",
+          "requires": [
+            "comparePlan"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "reviewedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "wisdom-shorts",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "unassigned",
+        "platform": "youtube-shorts",
+        "subtype": "wisdom-shorts"
+      },
+      "defaultRoute": "server-job",
+      "routes": {
+        "server-job": {
+          "entry": "server-job",
+          "output": "video",
+          "profile": "wisdom",
+          "recipe": "wisdom_shorts_script_approval"
+        }
+      },
+      "inputs": [
+        "approvedProduction"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "script"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "brief"
+        },
+        {
+          "step": 2,
+          "mode": "required",
+          "output": "approvedScript",
+          "requires": [
+            "brief"
+          ]
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "서버가 장면 구성을 만듭니다"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "서버가 이미지를 제작합니다"
+        },
+        {
+          "step": 5,
+          "mode": "skip",
+          "reason": "서버가 음성을 제작합니다"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "renderedVideo",
+          "requires": [
+            "approvedScript"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "renderedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "wisdom-longform",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "unassigned",
+        "platform": "youtube",
+        "subtype": "wisdom-longform"
+      },
+      "defaultRoute": "server-job",
+      "routes": {
+        "server-job": {
+          "entry": "server-job",
+          "output": "video",
+          "profile": "wisdom_longform",
+          "recipe": "longform_script_approval"
+        }
+      },
+      "inputs": [
+        "approvedProduction"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "script"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "brief"
+        },
+        {
+          "step": 2,
+          "mode": "required",
+          "output": "approvedScript",
+          "requires": [
+            "brief"
+          ]
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "서버가 장면 구성을 만듭니다"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "서버가 이미지를 제작합니다"
+        },
+        {
+          "step": 5,
+          "mode": "skip",
+          "reason": "서버가 음성을 제작합니다"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "renderedVideo",
+          "requires": [
+            "approvedScript"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "renderedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "source-explainer-short",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "senior_longform",
+        "platform": "youtube-shorts",
+        "subtype": "source-explainer"
+      },
+      "defaultRoute": "browser-source",
+      "routes": {
+        "browser-source": {
+          "entry": "simple-v2-source",
+          "output": "video"
+        }
+      },
+      "layoutRef": {
+        "id": "source-editorial",
+        "version": 1
+      },
+      "inputs": [
+        "headlineLines",
+        "cuts",
+        "approvedDialogue"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "cut-timeline"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "editorialPlan"
+        },
+        {
+          "step": 2,
+          "mode": "required",
+          "output": "approvedDialogue",
+          "requires": [
+            "editorialPlan"
+          ]
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "기존 CUT 편집 구성 사용"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "등록된 원본 동영상 사용"
+        },
+        {
+          "step": 5,
+          "mode": "conditional",
+          "output": "audioReady",
+          "requires": [
+            "approvedDialogue"
+          ],
+          "when": "narrationSelected"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "reviewedVideo",
+          "requires": [
+            "editorialPlan",
+            "approvedDialogue"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "reviewedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "all-used-sources",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
     }
   ],
   "layouts": [
     {
       "id": "source-editorial",
       "version": 1,
-      "canvas": { "w": 1080, "h": 1920 },
+      "canvas": {
+        "w": 1080,
+        "h": 1920
+      },
       "background": "#000000",
       "tolerancePx": 0,
       "fit": "contain",
       "zones": {
-        "top": { "x": 0, "y": 0, "w": 1080, "h": 360 },
-        "center": { "x": 0, "y": 360, "w": 1080, "h": 1200 },
-        "bottom": { "x": 0, "y": 1560, "w": 1080, "h": 360 },
-        "captionWindow": { "x": 0, "y": 1220, "w": 1080, "h": 340 },
-        "effectWindow": { "x": 0, "y": 360, "w": 1080, "h": 860 }
+        "top": {
+          "x": 0,
+          "y": 0,
+          "w": 1080,
+          "h": 360
+        },
+        "center": {
+          "x": 0,
+          "y": 360,
+          "w": 1080,
+          "h": 1200
+        },
+        "bottom": {
+          "x": 0,
+          "y": 1560,
+          "w": 1080,
+          "h": 360
+        },
+        "captionWindow": {
+          "x": 0,
+          "y": 1220,
+          "w": 1080,
+          "h": 340
+        },
+        "effectWindow": {
+          "x": 0,
+          "y": 360,
+          "w": 1080,
+          "h": 860
+        }
       },
       "layers": [
-        { "kind": "source", "zone": "center", "required": true },
-        { "kind": "headline", "zone": "top", "required": true, "lines": 2, "safeWidthRatio": 0.92,
-          "style": { "color": "#ffffff", "emphasisColor": "#ff6f91", "numericColor": "#63a9ff" }, "value": "approved-headline" },
-        { "kind": "caption", "zone": "captionWindow", "required": false, "clock": "cut-timeline" },
-        { "kind": "sticker", "zone": "effectWindow", "required": false, "clock": "cut-timeline" },
-        { "kind": "brand", "zone": "bottom", "required": true, "value": "channel-display-name" }
+        {
+          "kind": "source",
+          "zone": "center",
+          "required": true
+        },
+        {
+          "kind": "headline",
+          "zone": "top",
+          "required": true,
+          "lines": 2,
+          "safeWidthRatio": 0.92,
+          "style": {
+            "color": "#ffffff",
+            "emphasisColor": "#ff6f91",
+            "numericColor": "#63a9ff"
+          },
+          "value": "approved-headline"
+        },
+        {
+          "kind": "caption",
+          "zone": "captionWindow",
+          "required": false,
+          "clock": "cut-timeline"
+        },
+        {
+          "kind": "sticker",
+          "zone": "effectWindow",
+          "required": false,
+          "clock": "cut-timeline"
+        },
+        {
+          "kind": "brand",
+          "zone": "bottom",
+          "required": true,
+          "value": "channel-display-name"
+        }
       ]
     }
   ]
