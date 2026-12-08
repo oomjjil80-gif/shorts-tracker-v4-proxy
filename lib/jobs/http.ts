@@ -659,8 +659,8 @@ export function createJobsHttp(deps: JobsDeps) {
           if (refError) throw new JobError('BAD_REQUEST', refError)
           const idempotencyKey = matching(body.idempotencyKey, /^[A-Za-z0-9_.:-]{8,128}$/, 'idempotencyKey is invalid')
           const budgetUsd = body.budgetUsd ?? DEFAULT_BUDGET_USD
-          need(typeof budgetUsd === 'number' && Number.isFinite(budgetUsd) && budgetUsd > 0 && budgetUsd <= MAX_BUDGET_USD,
-            `budgetUsd must be positive and at most ${MAX_BUDGET_USD}`)
+          need(typeof budgetUsd === 'number' && Number.isFinite(budgetUsd) && budgetUsd > 0 && budgetUsd <= MAX_BUDGET_USD && budgetUsd === Number(budgetUsd.toFixed(4)),
+            `budgetUsd must be positive, at most ${MAX_BUDGET_USD}, and have at most four decimal places`)
           const sha256BySource: Record<string, string> = {}
           for (const id of sourceAssetIds as string[]) {
             const asset = await deps.sourceDetails?.(id)

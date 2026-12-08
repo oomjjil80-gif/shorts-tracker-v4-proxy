@@ -2,7 +2,7 @@ import { provider402 } from './assetRecovery.js'
 import { isWisdomShorts } from './profiles.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Queryable, SqlDb } from './db.js'
-import { SOURCE_SET_PREFIX } from './sourceSet.js'
+import { SOURCE_SET_PREFIX, SOURCE_SET_RECIPE } from './sourceSet.js'
 import { firstStage, nextStage } from './pipeline.js'
 import { PIPELINES } from './pipeline.js'
 import { JobError, LeaseLostError, WAIT_REASONS, type Job, type JobStage, type StageRun, type StageRunKind, type WaitReason } from './types.js'
@@ -528,6 +528,11 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
         }
         if (job.status !== 'WAITING_USER' || (job.waitReason !== 'BUDGET' && job.waitReason !== 'PROVIDER_DOWN')) throw new JobError('NOT_RESUMABLE', `job is ${job.status}/${job.waitReason}`)
         const budget = input.budgetUsd ?? job.budgetUsd
+        if (job.profile === 'source_shorts' && budget > job.budgetUsd) {
+          const binding = await tx.query('SELECT recipe_id FROM job_recipes WHERE job_id=$1', [job.id])
+          if (binding.rows[0]?.recipe_id === SOURCE_SET_RECIPE)
+            throw new JobError('BUDGET_APPROVAL_REQUIRED', '복수 원본 작업은 기존 승인 예산을 초과해 재개할 수 없습니다.')
+        }
         if (job.waitReason === 'BUDGET' && !(budget > job.spentUsd)) throw new JobError('BUDGET_TOO_LOW', 'budget must exceed spent amount')
         const r = await tx.query(`UPDATE production_jobs SET status='QUEUED', wait_reason=NULL, budget_usd=$2, run_after=NULL, updated_at=$3::timestamptz WHERE id=$1 RETURNING *`, [job.id, budget, iso(now)])
         return mapJob(r.rows[0])

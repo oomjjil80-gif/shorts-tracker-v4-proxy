@@ -8,7 +8,7 @@ import { applyCleanEdgeCrop, detectSourceFraming } from '../../lib/media/framing
 import { cutSourceIds, renderPayload, UnsupportedManifestError, type RenderSourceFile } from '../../lib/media/render.js'
 import { StageError, type StageExecutor } from '../types.js'
 import { COMMON_SHORTS_SCREEN_DNA, filterGraphSha256, renderVideoFilters, type RenderGeometryReceipt } from '../../lib/media/screenDna.js'
-import { resolveSourceShortsNarration } from './sourceNarration.js'
+import { estimateSourceSetNarrationUsd, resolveSourceShortsNarration } from './sourceNarration.js'
 import { profileFeatures, type FeatureResolver } from '../modules/features.js'
 import type { assFromPayload } from '../../lib/media/ass.js'
 import type { openAiTts } from '../../lib/generative/providers.js'
@@ -39,7 +39,7 @@ export const createRenderExecutor = (deps: RenderDeps = {}): StageExecutor => ({
   stage: 'RENDER',
   estimateUsd: () => 0,
   inputHash: (job) => sha256(`render|v2|${job.id}|${job.planRev}`),
-  async run({ job, attempt, blobs, previous, resolveSourceAsset, resolveSourceFile, signal }) {
+  async run({ job, attempt, blobs, previous, resolveSourceAsset, resolveSourceFile, signal, costSoFar }) {
     const compile = await previous('COMPILE')
     const compiled = compiledVariantsFromRun(compile)
     if (!compiled.length) throw new StageError('COMPILE_MISSING', 'RENDER requires a completed COMPILE stage')
@@ -49,7 +49,19 @@ export const createRenderExecutor = (deps: RenderDeps = {}): StageExecutor => ({
     // Optional General Shorts narration is resolved here, after COMPILE has passed.
     // This preserves the durable source_shorts stage contract and caches the paid TTS bytes before ffmpeg rendering.
     const features = (deps.features ?? profileFeatures)(job)
-    const narrationFor = (planRef: string | null) => features.has('SOUND') && features.has('TTS')
+    const needsNarration = features.has('SOUND') && features.has('TTS')
+    if (needsNarration && job.profile === 'source_shorts') {
+      const sourceSetVariants = todo.filter(variant => variant.identity.length > 1)
+      const quotes = await Promise.all(sourceSetVariants.map(variant => estimateSourceSetNarrationUsd(blobs, variant.planRef)))
+      const dubbingUsd = quotes.reduce((total, amount) => total + amount, 0)
+      if (dubbingUsd > 0) {
+        const costs = await costSoFar?.()
+        const spentUsd = Math.max(job.spentUsd, (costs?.confirmed ?? 0) + (costs?.unconfirmed ?? 0))
+        if (!(spentUsd + dubbingUsd <= job.budgetUsd))
+          return { wait: 'BUDGET', result: { budget: { spentUsd, dubbingUsd, budgetUsd: job.budgetUsd } } }
+      }
+    }
+    const narrationFor = (planRef: string | null) => needsNarration
       ? (deps.narration ?? resolveSourceShortsNarration)({ job: { ...job, planRef }, blobs, signal, ...(deps.tts ? { tts: deps.tts } : {}), ...(deps.apiKey ? { apiKey: deps.apiKey } : {}) })
       : null
 

@@ -124,6 +124,12 @@ test('source-set intake is closed by default and requires an exact recipe, all r
     assert.equal((await blocks.bindingOf(job!.id))?.recipeId, 'source_explainer_auto')
     assert.equal((await call(approved)).data.job.id, job!.id)
     assert.equal((await store.listJobs(ws)).length, 1)
+    // The recipe survives replacement of the intake blob with a compiled plan.
+    await db.query("UPDATE production_jobs SET status='WAITING_USER', wait_reason='BUDGET', plan_ref='plans/compiled.json' WHERE id=$1", [job!.id])
+    await assert.rejects(store.resumeJob({ jobId: job!.id, workspaceId: ws, budgetUsd: 2.01 }), { code: 'BUDGET_APPROVAL_REQUIRED' })
+    assert.equal((await store.getJob(job!.id))?.budgetUsd, 2)
+    assert.equal((await store.resumeJob({ jobId: job!.id, workspaceId: ws, budgetUsd: 2 })).status, 'QUEUED')
+
   } finally {
     if (flag === undefined) delete process.env.TRACKER_SOURCE_SET_AUTO
     else process.env.TRACKER_SOURCE_SET_AUTO = flag

@@ -6,6 +6,7 @@ import type { Job } from '../../lib/jobs/types.js'
 import { openAiTts } from '../../lib/generative/providers.js'
 import { GENERAL_SHORTS_DEFAULT_VOICE_PROFILE } from '../../lib/generative/voiceProfile.js'
 import { probe, runOk } from '../../lib/media/ffmpeg.js'
+import { ttsUsdOf } from '../../lib/generative/seniorLongform.js'
 import { StageError } from '../types.js'
 
 type TtsFn = typeof openAiTts
@@ -18,6 +19,22 @@ export type SourceShortsNarration = {
   voiceVolume: number
   voiceProfileId: string
   generated: boolean
+}
+
+function narrationLines(voice: any) {
+  const lines: Array<{start: number; end: number; text: string}>=Array.isArray(voice?.lines)?voice.lines.map((x:any)=>({
+    start:Number(x?.start), end:Number(x?.end), text:String(x?.text||'').trim()
+  })).filter((x:any)=>Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.end>x.start&&x.text):[]
+  return lines
+}
+
+export async function estimateSourceSetNarrationUsd(blobs: JobBlobStore, planRef: string | undefined): Promise<number> {
+  if (!planRef) throw new StageError('PLAN_INVALID', 'source-set narration needs a compiled plan')
+  const plan: any = await blobs.getJson(planRef)
+  if (plan?.schema !== 'job-plan/1' || plan.profile !== 'source_shorts' || !Array.isArray(plan.sourceAssetIds) || plan.sourceAssetIds.length < 2)
+    throw new StageError('PLAN_INVALID', 'invalid source-set narration plan')
+  const lines = narrationLines(plan.variantPlan?.voiceover)
+  return lines.reduce((usd, line) => usd + ttsUsdOf([...line.text].length), 0)
 }
 
 export async function resolveSourceShortsNarration(o:{
@@ -34,9 +51,7 @@ export async function resolveSourceShortsNarration(o:{
   const plan:any=await blobs.getJson(job.planRef)
   if(!plan||plan.schema!=='job-plan/1'||plan.profile!=='source_shorts') throw new StageError('PLAN_INVALID','invalid source Shorts plan')
   const voice=plan?.variantPlan?.voiceover
-  const lines: Array<{start: number; end: number; text: string}>=Array.isArray(voice?.lines)?voice.lines.map((x:any)=>({
-    start:Number(x?.start), end:Number(x?.end), text:String(x?.text||'').trim()
-  })).filter((x:any)=>Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.end>x.start&&x.text):[]
+  const lines = narrationLines(voice)
   if(!lines.length) return null
   if(signal?.aborted) throw new Error('aborted')
 

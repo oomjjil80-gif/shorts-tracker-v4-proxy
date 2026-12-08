@@ -13,7 +13,7 @@ import { createMemoryBlobStore, putAddressed } from '../lib/jobs/blobs.js'
 import { sourceRightsPath, verifiedSourcePublication } from '../lib/jobs/sourcePublication.js'
 import { analyzeExecutor } from '../worker/stages/analyze.js'
 import { createPlanExecutor } from '../worker/stages/plan.js'
-import { renderExecutor } from '../worker/stages/render.js'
+import { createRenderExecutor, renderExecutor } from '../worker/stages/render.js'
 import { autoQcExecutor } from '../worker/stages/autoQc.js'
 import { compileExecutor } from '../worker/stages/compile.js'
 
@@ -178,4 +178,29 @@ test('approved source set carries distinct source clocks through ANALYZE, PLAN, 
   assert.equal(qcVariant.publishable, true, JSON.stringify([qcVariant.gate.reasons, qcVariant.contentGate.reasons]))
   await blobs.putJson(sourceRightsPath(ws, ids[1]), { ...permitted, permitsPublication: false }, { overwrite: true })
   assert.equal((await run(autoQcExecutor)).wait, 'QC_BLOCKED')
+})
+
+
+test('source-set dubbing for all variants must fit the remaining approved budget before render or paid calls', async () => {
+  const blobs = createMemoryBlobStore()
+  const planRef = 'plans/dub-budget.json'
+  await blobs.putJson(planRef, {
+    ...plan(BEATS),
+    variantPlan: { beats: BEATS, voiceover: { timeDomain: 'output', lines: [{ start: 0, end: 2, text: '가'.repeat(100) }] } }
+  })
+  const variants = ['v1', 'v2'].map(variantId => ({ variantId, planRef, identity: [a, b], gate: { decision: 'PASS' } }))
+  let providerCalls = 0
+  const executor = createRenderExecutor({ narration: async () => { providerCalls++; throw new Error('unexpected narration') } })
+  const context = {
+    job: { profile: 'source_shorts', spentUsd: 0, budgetUsd: 0.015 }, blobs,
+    previous: async () => ({ result: { variants } }),
+    costSoFar: async () => ({ confirmed: 0.004, unconfirmed: 0.004 }),
+    resolveSourceAsset: async () => { throw new Error('render began') },
+  } as unknown as Parameters<typeof executor.run>[0]
+  const result = await executor.run(context)
+  assert.equal(result.wait, 'BUDGET')
+  assert.deepEqual(result.result, { budget: { spentUsd: 0.008, dubbingUsd: 0.00806, budgetUsd: 0.015 } })
+  assert.equal(providerCalls, 0)
+  await assert.rejects(executor.run({ ...context, job: { ...context.job, budgetUsd: 0.02 } }), /render began/)
+  assert.equal(providerCalls, 0)
 })
