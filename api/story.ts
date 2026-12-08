@@ -178,7 +178,7 @@ function extractText(data: any) {
 export const RAILWAY_API_BASE = 'https://tracker-api-continuity-production.up.railway.app'
 export const FORWARDED_HEADER = 'x-tracker-forwarded'
 const FORWARD_TIMEOUT_MS = 170_000 // just under the function's maxDuration (180 s)
-const RAILWAY_TASKS = new Set(['tts_clips', 'tts_assemble', 'tts_audio'])
+const RAILWAY_TASKS = new Set(['tts_clips', 'tts_assemble', 'tts_audio', 'source_playback'])
 export const isRailwayTask = (taskType: unknown): boolean => typeof taskType === 'string' && (RAILWAY_TASKS.has(taskType) || taskType.startsWith('cardnews_'))
 // On Vercel EVERY request of this chain is forwarded, whatever headers the caller sends: an external client can set x-tracker-forwarded
 // itself, so that header must never decide whether the local (storage-less) handler runs. Loops cannot happen: only the Vercel function
