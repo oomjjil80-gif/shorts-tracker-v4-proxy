@@ -41,3 +41,16 @@ test('the existing Job compiler keeps its separate render manifest hash', async 
   assert.equal(render.manifestHash, golden.expected.manifestHash);
   assert.notEqual(render.manifestHash, catalog.select(select).reference.bindingHash);
 });
+
+test('the synced catalog carries all 11 recipes and every registered selection resolves to its own immutable version', async () => {
+  const { catalog } = await readSyncedProductionRecipes();
+  const recipes = JSON.parse(copy('catalog.json')).recipes;
+  assert.equal(recipes.length, 11);
+  assert.deepEqual(Object.keys(catalog.versions).filter((k) => k.startsWith('recipe/')).sort(), recipes.map((r) => `recipe/${r.recipeId}@${r.recipeVersion}`).sort());
+  for (const r of recipes) {
+    const { reference } = catalog.select(r.select);
+    assert.equal(reference.recipeId, r.recipeId);
+    assert.equal(catalog.resolveSaved(reference).status, 'ready');
+  }
+  assert.equal(new Set(recipes.map((r) => JSON.stringify(r.select))).size, 11, 'no two recipes share a selection');
+});
