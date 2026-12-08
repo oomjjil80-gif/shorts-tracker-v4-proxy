@@ -374,3 +374,18 @@ test('Vercel 전달: Railway 응답 본문을 읽다 실패해도 구조화된 5
   // 정상 응답은 그대로 중계(본문 읽기 성공)
   const ok = await viaVercel(TTS_BODY, () => j(200, { ok: true, ttsCalls: 0 })); assert.equal(ok.status, 200); assert.equal(JSON.parse(ok.sent.toString()).ok, true)
 })
+
+test('Vercel source playback refresh uses the Railway source registry and preserves errors', async () => {
+  const body = { taskType: 'source_playback', sourceAssetId: 'src_recovery_fixture' }
+  const signed = { ok: true, sourceAssetId: body.sourceAssetId, playbackUrl: 'https://r2.example.invalid/signed', validUntil: 123 }
+  const result = await viaVercel(body, () => j(200, signed))
+  assert.equal(result.upstreamCalls.length, 1)
+  assert.equal(result.upstreamCalls[0].init.headers['X-Sync-Key'], 'k'.repeat(32))
+  assert.deepEqual(JSON.parse(result.upstreamCalls[0].init.body), body)
+  assert.deepEqual(JSON.parse(result.sent.toString()), signed)
+  assert.deepEqual(result.otherCalls, [])
+  const denied = await viaVercel(body, () => j(403, { ok: false }))
+  assert.equal(denied.status, 403)
+  assert.equal(denied.upstreamCalls.length, 1)
+  assert.deepEqual(denied.otherCalls, [])
+})
