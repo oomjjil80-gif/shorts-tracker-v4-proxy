@@ -26,6 +26,7 @@ import { createBlockStore, toProgress, type BlockStore } from './blockStore.js'
 import { BLOCK_IDS, BLOCKS, type BlockId } from './recipe.js'
 import { nextBlockDecision } from './blockScheduler.js'
 import { recipeFor, recipeSnapshot } from './recipes.js'
+import { recipeRefError } from './recipeRef.js'
 import { prepareTrackerJobPlan, executableTrackerPlan } from '../trackerJobPlan.js'
 import type { ProductionPlan } from '../productionPlan.js'
 import { JobError, type Job, type StageRun } from './types.js'
@@ -656,6 +657,11 @@ export function createJobsHttp(deps: JobsDeps) {
             throw new JobError('BAD_REQUEST', String(e?.message || e))
           }
           need(deps.getBlocks, 'recipes are not available on this server')
+        }
+        // Opt-in version pin from the client's recipe selection: verified before any write or paid work; absent = legacy request
+        if (body.input?.recipeRef !== undefined) {
+          const refError = await recipeRefError(body.input.recipeRef, profile, body.input?.recipe)
+          if (refError) throw new JobError('BAD_REQUEST', refError)
         }
         const longform = getProfile(profile).input === 'longform_brief'
         const generative = getProfile(profile).input !== 'source_asset'

@@ -1,7 +1,9 @@
 {
   "schemaVersion": 1,
   "defaults": [
-    { "recipeId": "source-animal-short", "recipeVersion": 1 }
+    { "recipeId": "source-animal-short", "recipeVersion": 1 },
+    { "recipeId": "odd-creative-longform", "recipeVersion": 1 },
+    { "recipeId": "odd-cardnews", "recipeVersion": 1 }
   ],
   "recipes": [
     {
@@ -24,6 +26,161 @@
         { "step": 7, "mode": "required", "output": "publishPackReady", "requires": ["reviewedVideo"] }
       ],
       "policyRefs": { "rights": "all-used-sources", "paid": "explicit-approval", "storage": "episode-versioned" }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "odd-creative-longform",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "odd_today",
+        "platform": "youtube",
+        "subtype": "creative-longform"
+      },
+      "defaultRoute": "server-job",
+      "routes": {
+        "server-job": {
+          "entry": "server-job",
+          "output": "video",
+          "profile": "senior_longform",
+          "recipe": "longform_script_approval"
+        }
+      },
+      "inputs": [
+        "approvedProduction"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "script"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "brief"
+        },
+        {
+          "step": 2,
+          "mode": "required",
+          "output": "approvedScript",
+          "requires": [
+            "brief"
+          ]
+        },
+        {
+          "step": 3,
+          "mode": "required",
+          "output": "lockedStoryboard",
+          "requires": [
+            "approvedScript"
+          ]
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "서버가 장면 이미지를 제작합니다"
+        },
+        {
+          "step": 5,
+          "mode": "skip",
+          "reason": "서버가 음성을 제작합니다"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "renderedVideo",
+          "requires": [
+            "lockedStoryboard"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "renderedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "odd-cardnews",
+      "recipeVersion": 1,
+      "select": {
+        "channelKey": "odd_today",
+        "platform": "instagram-carousel",
+        "subtype": "cardnews"
+      },
+      "defaultRoute": "local",
+      "routes": {
+        "local": {
+          "entry": "cardnews",
+          "output": "png-zip"
+        }
+      },
+      "inputs": [
+        "cardnewsScript"
+      ],
+      "output": {
+        "format": "png-zip",
+        "duration": "none"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "cardnewsCover"
+        },
+        {
+          "step": 2,
+          "mode": "required",
+          "output": "cardnewsScript",
+          "requires": [
+            "cardnewsCover"
+          ]
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "카드뉴스는 별도 스토리보드 없이 장별 검수를 사용합니다"
+        },
+        {
+          "step": 4,
+          "mode": "required",
+          "output": "cardImages",
+          "requires": [
+            "cardnewsScript"
+          ]
+        },
+        {
+          "step": 5,
+          "mode": "skip",
+          "reason": "카드뉴스는 오디오를 만들지 않습니다"
+        },
+        {
+          "step": 6,
+          "mode": "skip",
+          "reason": "카드뉴스는 영상을 만들지 않습니다"
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "cardImages"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "not-applicable",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
     }
   ],
   "layouts": [
