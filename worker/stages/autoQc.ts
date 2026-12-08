@@ -9,7 +9,7 @@ import { runRenderQc } from '../../lib/media/qc.js'
 import { runScreenDnaQc } from '../../lib/media/screenDna.js'
 import { assFromPayload } from '../../lib/media/ass.js'
 import { extractJpeg, probe, sceneScores, detectSilence } from '../../lib/media/ffmpeg.js'
-import { extractRenderPlan } from '../../lib/media/render.js'
+import { cutSourceIds, extractRenderPlan } from '../../lib/media/render.js'
 import { evaluateContentGate } from '../../lib/media/contentGate.js'
 import type { SemanticResult, StoryAnalysis } from '../../lib/media/story.js'
 import { StageError, type StageExecutor } from '../types.js'
@@ -73,6 +73,10 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
           // the executor's receipt AND the actual pixels; picture brightness is never used to locate the bands. The composer
           // only selects which execution evidence must exist: ASSET (pre-composed source) or RENDER (raw source in the window).
           const checks = [...qc.gate.checks]
+          // 06: QC (frame match, freeze/silence ranges, Screen DNA receipts) is still bound to the job's single source file. A manifest
+          // whose cuts come from more than one source therefore can NOT be verified yet: it is held (UNKNOWN, required) rather than
+          // passed on evidence that only covers one of its sources.
+          if (new Set(cutSourceIds(manifest.payload).filter(Boolean)).size > 1) checks.push({ id: 'source.multi_source_qc', required: true, status: 'UNKNOWN', evidence: { reason: 'multi-source QC is not enabled', sources: [...new Set(cutSourceIds(manifest.payload))] } })
           try {
             const composer = manifest?.payload?.editorialPlan?.profile === 'wisdom-v1' ? 'asset' as const : 'render' as const
             const assetRun = composer === 'asset' ? await previous('ASSET') : null

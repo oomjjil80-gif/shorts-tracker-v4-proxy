@@ -17,7 +17,15 @@ export class UnsupportedManifestError extends Error {
   constructor(message: string) { super(message); this.name = 'UnsupportedManifestError' }
 }
 
-export type RenderPlanCut = { start: number; duration: number; trimStart: number; trimEnd: number; volume: number; mute: boolean }
+export type RenderPlanCut = { start: number; duration: number; trimStart: number; trimEnd: number; volume: number; mute: boolean; hasAudio?: boolean; framing?: SourceFraming | null }
+
+// 06: a multi-source manifest names its registry source on every CUT (sourceVideo.sourceAssetId). Returns that id per cut, in
+// order (undefined when a cut carries none). Single-source callers never need this.
+export const cutSourceIds = (payload: any): Array<string | undefined> =>
+  ((payload?.cuts || []) as any[]).map((c) => (typeof c?.sourceVideo?.sourceAssetId === 'string' ? c.sourceVideo.sourceAssetId : undefined))
+
+// A source file the renderer may take a CUT from (06 multi-source). The map must hold EVERY id the manifest's cuts name.
+export type RenderSourceFile = { file: string; hasAudio: boolean; framing?: SourceFraming | null }
 
 // The P1 renderer supports exactly what source-first Shorts need. Anything else is refused loudly (never approximated).
 export function extractRenderPlan(payload: any): { cuts: RenderPlanCut[]; total: number } {
@@ -47,9 +55,11 @@ const escFilterPath = (p: string) => p.replace(/\\/g, '\\\\').replace(/:/g, '\\:
 
 export function buildFilterGraph(cuts: RenderPlanCut[], o: { sourceHasAudio: boolean; assPath: string; fontsDir: string; hasOverlays: boolean; sourceFraming?: SourceFraming; wisdomLayout?: boolean; dna?: ScreenDna; voiceoverInputIndex?: number; sourceMixVolume?: number; voiceMixVolume?: number }): string {
   const parts: string[] = []
-  const embedded = o.sourceFraming?.crop ?? null
   const dna = o.dna ?? COMMON_SHORTS_SCREEN_DNA
   cuts.forEach((c, i) => {
+    // multi-source cuts carry their own framing/audio; single-source cuts fall back to the render-wide values (unchanged graph)
+    const embedded = (c.framing !== undefined ? c.framing : o.sourceFraming)?.crop ?? null
+    const hasAudio = c.hasAudio ?? o.sourceHasAudio
     if (o.wisdomLayout) {
       // Pre-composed source (ASSET already built the Common Screen DNA): keep it pixel-for-pixel.
       parts.push(`[${i}:v]setpts=PTS-STARTPTS,${screenDnaComposedFilter(dna)},setsar=1,fps=${OUTPUT.fps},format=yuv420p[v${i}]`)
@@ -61,7 +71,7 @@ export function buildFilterGraph(cuts: RenderPlanCut[], o: { sourceHasAudio: boo
       parts.push(`[${i}:v]setpts=PTS-STARTPTS,${pre}${screenDnaWindowFilter(dna)},setsar=1,fps=${OUTPUT.fps},format=yuv420p[v${i}]`)
     }
     const fade = `afade=t=in:d=0.02,afade=t=out:st=${Math.max(0, c.duration - 0.02).toFixed(3)}:d=0.02`
-    if (o.sourceHasAudio && !c.mute) parts.push(`[${i}:a]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${c.volume},${fade}[a${i}]`)
+    if (hasAudio && !c.mute) parts.push(`[${i}:a]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${c.volume},${fade}[a${i}]`)
     else parts.push(`anullsrc=r=44100:cl=stereo,atrim=duration=${c.duration.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`)
   })
   const mixedVoice = Number.isInteger(o.voiceoverInputIndex)
@@ -81,8 +91,18 @@ export function buildFilterGraph(cuts: RenderPlanCut[], o: { sourceHasAudio: boo
 export type RenderResult = { outPath: string; overlayEvents: OverlayEvent[]; assPath: string | null; ass: string; total: number; cuts: RenderPlanCut[]; sourceHasAudio: boolean; sourceFraming: SourceFraming | null; filterGraph: string }
 
 // caption: the CAPTION feature (headline + caption overlay). Omitted = the standard one; null = not selected (no overlay).
-export async function renderPayload(payload: any, o: { sourceFile: string; sourceHasAudio: boolean; workDir: string; outPath: string; signal?: AbortSignal; fontsDir?: string; sourceFraming?: SourceFraming; dna?: ScreenDna; voiceoverFile?: string | null; sourceMixVolume?: number; voiceMixVolume?: number; caption?: typeof assFromPayload | null }): Promise<RenderResult> {
-  const { cuts, total } = extractRenderPlan(payload)
+export async function renderPayload(payload: any, o: { sourceFile: string; sourceHasAudio: boolean; workDir: string; outPath: string; signal?: AbortSignal; fontsDir?: string; sourceFraming?: SourceFraming; dna?: ScreenDna; voiceoverFile?: string | null; sourceMixVolume?: number; voiceMixVolume?: number; caption?: typeof assFromPayload | null; sources?: Record<string, RenderSourceFile> }): Promise<RenderResult> {
+  const plan = extractRenderPlan(payload)
+  const { total } = plan
+  // 06 multi-source: every cut is rendered from ITS registry source file (never silently from the job's primary file).
+  const ids = cutSourceIds(payload)
+  const files: string[] = plan.cuts.map(() => o.sourceFile)
+  const cuts = o.sources ? plan.cuts.map((c, i) => {
+    const src = ids[i] ? o.sources![ids[i]!] : undefined
+    if (!src) throw new UnsupportedManifestError(`cut ${i + 1}: source ${ids[i] ?? '(none)'} was not resolved for rendering`)
+    files[i] = src.file
+    return { ...c, hasAudio: src.hasAudio, framing: src.framing ?? null }
+  }) : plan.cuts
   await mkdir(o.workDir, { recursive: true })
   const built: { events: OverlayEvent[]; ass: string } = o.caption === null ? { events: [], ass: '' } : (o.caption ?? assFromPayload)({ ...payload, totalDuration: total })
   const hasOverlays = built.events.length > 0
@@ -94,7 +114,7 @@ export async function renderPayload(payload: any, o: { sourceFile: string; sourc
   await writeFile(graphPath, filterGraph, 'utf8')
 
   const args = ['-y']
-  for (const c of cuts) args.push('-ss', c.trimStart.toFixed(3), '-t', c.duration.toFixed(3), '-i', o.sourceFile)
+  cuts.forEach((c, i) => args.push('-ss', c.trimStart.toFixed(3), '-t', c.duration.toFixed(3), '-i', files[i]))
   if (o.voiceoverFile) args.push('-i', o.voiceoverFile)
   args.push('-filter_complex_script', graphPath, '-map', '[vout]', '-map', '[aout]',
     '-c:v', 'libx264', '-threads:v', String(VIDEO_ENCODER_THREADS), '-profile:v', 'high', '-level', '4.1', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '19', '-maxrate', '14M', '-bufsize', '28M', '-r', String(OUTPUT.fps), '-g', '60', '-sc_threshold', '0',

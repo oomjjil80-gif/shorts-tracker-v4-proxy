@@ -51,11 +51,23 @@ export async function verifiedSourcePublication(
   const manifest: any = await blobs.getJson(manifestRef)
   if (manifest?.manifestHash !== manifestHash || !Array.isArray(manifest.payload?.cuts)) return null
   const cuts = manifest.payload.cuts.filter((cut: any) => cut?.mediaType === 'source_video')
-  // The worker renders the job's single registry file. Every CUT must name that file.
-  if (!cuts.length || cuts.some((cut: any) => cut.sourceVideo?.sourceAssetId !== job.sourceAssetId)) return null
-  if (registered && !await registered(job.sourceAssetId)) return null
-  const rights = await loadSourceRights(blobs, job.workspaceId, job.sourceAssetId)
-  return rightsAllowPublication(rights) ? rights : null
+  // Every CUT names the registry source it was taken from. A single-source job's cuts all name the job source; a multi-source
+  // edit (06) may also name other registered sources, and EVERY distinct source must be registered and permit publication.
+  if (!cuts.length || cuts.some((cut: any) => typeof cut.sourceVideo?.sourceAssetId !== 'string')) return null
+  const ids: string[] = [...new Set<string>(cuts.map((cut: any) => cut.sourceVideo.sourceAssetId))]
+  if (!ids.includes(job.sourceAssetId)) return null
+  const all = [job.sourceAssetId, ...ids.filter((id) => id !== job.sourceAssetId)]
+  const rights = []
+  for (const id of all) {
+    if (registered && !await registered(id)) return null
+    const r = await loadSourceRights(blobs, job.workspaceId, id)
+    if (!rightsAllowPublication(r)) return null
+    rights.push(r)
+  }
+  if (rights.length === 1) return rights[0]
+  // the credit names every creator once (the upload text must not credit only the primary source)
+  const creators = [...new Set(rights.map((r) => r.creator).filter(Boolean))]
+  return { ...rights[0], creator: creators.join(', ') }
 }
 
 export function sourceManifestRef(render: StageRun | null | undefined, compile: StageRun | null | undefined,

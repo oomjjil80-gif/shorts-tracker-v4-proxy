@@ -1,5 +1,5 @@
 {
-  "frontendCommit": "9b9190bc6909b854407f5e2949457378ffb9f5ad",
+  "frontendCommit": "3f5f335bd0bc383f57dbf223281464bb292e9914",
   "files": {
     "contracts/production-recipes/v1/catalog.json": "9c908a18c153540e1605de9568514547ce5fe1a54440ec2bb276e76726984f72",
     "js_v420a12/recipeCatalog.mjs": "86b8c9d5c119d6fc8b233f9076f009c5b691358fd71b8a336e4a930bbdeb1245"
