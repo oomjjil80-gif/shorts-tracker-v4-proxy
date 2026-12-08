@@ -79,7 +79,11 @@ function fakePlanner(calls: Record<string, any[]>, o: { coldOpen?: (i: any) => a
 }
 // narration stand-in: a short pause + a tone whose length varies by sentence (like real speech), mp3 like the OpenAI voice
 let ttsN = 0
-const shortTts = async () => { const n = ttsN++, r = await runOk(['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=0.25', '-f', 'lavfi', '-i', `sine=f=${200 + (n % 7) * 40}:d=${(0.6 + (n % 5) * 0.15).toFixed(2)}`, '-filter_complex', '[0][1]concat=n=2:v=0:a=1,volume=0.5', '-c:a', 'libmp3lame', '-f', 'mp3', '-']); return { bytes: r.stdout, contentType: 'audio/mpeg', provider: 'standin', model: 'tone' } }
+// The stand-in narrates at ONE constant speed (sentence length -> duration), so the longform TTS cadence guard (#265: a clip far slower
+// than the median) sees ordinary narration, not random outliers. Clips are exact PCM whose length is a multiple of 0.1 s: the narration
+// track is levelled by loudnorm, which rounds the end up to 100 ms, so a clip sum that is already a multiple of 0.1 s stays inside the
+// NARRATION_TIMING window instead of depending on an mp3 encoder's frame padding.
+const shortTts = async (text = '') => { const n = ttsN++, speech = Math.max(0.1, Math.round([...text].length * 0.0025 * 10) / 10), r = await runOk(['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=0.1', '-f', 'lavfi', '-i', `sine=f=${200 + (n % 7) * 40}:r=44100:d=${speech.toFixed(1)}`, '-filter_complex', '[0][1]concat=n=2:v=0:a=1,volume=0.5', '-c:a', 'pcm_s16le', '-f', 'wav', '-']); return { bytes: r.stdout, contentType: 'audio/wav', provider: 'standin', model: 'tone' } }
 // a scene picture stand-in: its own colour with a white grid (so on-screen motion is measurable)
 async function scenePicture(d: string, n: number) {
   const f = join(d, `p${n}.jpg`)
@@ -150,7 +154,7 @@ test('YADAM 45-minute job: job_create -> PLAN (DNA, 8 acts, cold open) -> ASSET 
   const calls: Record<string, any[]> = {}, prompts: string[] = [], voices: any[] = []
   const executors = withLongform([], [
     createLongformPlanExecutor({ apiKey: 'k', research: async () => { throw new Error('a yadam story is not researched') }, log: () => {}, planner: fakePlanner(calls) as any }),
-    createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', image: async () => { throw new Error('a 야담 picture never bypasses the style contract') }, yadam: async (p: string) => { prompts.push(p); return scenePicture(d, prompts.length) }, tts: async (_t: string, _k: string, v: any) => { voices.push(v); return shortTts() } } as any),
+    createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', image: async () => { throw new Error('a 야담 picture never bypasses the style contract') }, yadam: async (p: string) => { prompts.push(p); return scenePicture(d, prompts.length) }, tts: async (_t: string, _k: string, v: any) => { voices.push(v); return shortTts(_t) } } as any),
     longformRenderExecutor, longformPackageExecutor
   ])
   let record: any = null
@@ -213,7 +217,7 @@ test('YADAM 45-minute job: job_create -> PLAN (DNA, 8 acts, cold open) -> ASSET 
   assert.ok(argv.includes('1+0.16*t') && argv.includes('1+0.06*t') === false && /scale=2380:1340/.test(argv), 'cold beats: stronger push-in; story scenes keep the gentle motion')
   // an ASSET retry pays for nothing (every picture and sentence is cached)
   prompts.length = 0; voices.length = 0
-  await createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', image: async () => { throw new Error('a 야담 picture never bypasses the style contract') }, yadam: async (p: string) => { prompts.push(p); return scenePicture(d, 99) }, tts: async (_t: string, _k: string, v: any) => { voices.push(v); return shortTts() } } as any).run({ job: record, blobs, previous: async (st: string) => ok(st), signal: new AbortController().signal } as any)
+  await createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', image: async () => { throw new Error('a 야담 picture never bypasses the style contract') }, yadam: async (p: string) => { prompts.push(p); return scenePicture(d, 99) }, tts: async (_t: string, _k: string, v: any) => { voices.push(v); return shortTts(_t) } } as any).run({ job: record, blobs, previous: async (st: string) => ok(st), signal: new AbortController().signal } as any)
   assert.deepEqual([prompts.length, voices.length], [0, 0])
 })
 
@@ -299,7 +303,7 @@ test('YADAM quality: cold open from the middle (never the first 10% / the reveal
   const calls: Record<string, any[]> = {}, prompts: string[] = [], ttsTexts: string[] = [], voiceIds: string[] = []
   let seen: any = null
   const planner: any = fakePlanner(calls, { coldOpen: (i: any) => { seen = i; return { sentences: COLD.map(([scene, s]) => ({ scene, say: s, show: ['썩은 메주', '왜'], accent: '썩은 메주', color: 'red' })) } } })
-  const tick = (pl: any) => runOnce({ store, blobs, executors: withLongform([], [createLongformPlanExecutor({ apiKey: 'k', log: () => {}, planner: pl }), createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', image: async () => { throw new Error('a 야담 picture never bypasses the style contract') }, yadam: async (p: string) => { prompts.push(p); return scenePicture(d, prompts.length) }, tts: async (t: string, _k: string, v: any) => { ttsTexts.push(t); voiceIds.push(v.id); return shortTts() } } as any)]), resolveSourceAsset: async () => { throw new Error('none') }, workerId: 'w1', leaseMs: 600_000, heartbeatMs: 3_600_000 } as any)
+  const tick = (pl: any) => runOnce({ store, blobs, executors: withLongform([], [createLongformPlanExecutor({ apiKey: 'k', log: () => {}, planner: pl }), createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', image: async () => { throw new Error('a 야담 picture never bypasses the style contract') }, yadam: async (p: string) => { prompts.push(p); return scenePicture(d, prompts.length) }, tts: async (t: string, _k: string, v: any) => { ttsTexts.push(t); voiceIds.push(v.id); return shortTts(t) } } as any)]), resolveSourceAsset: async () => { throw new Error('none') }, workerId: 'w1', leaseMs: 600_000, heartbeatMs: 3_600_000 } as any)
   await tick(planner); await tick(planner) // source PLAN + ASSET
   const sourceRuns = await store.listStageRuns(sourceId), splan: any = sourceRuns.find((r: any) => r.stage === 'PLAN' && r.status === 'SUCCEEDED')
   const script: any = await blobs.getJson(splan.result.scriptRef)
@@ -485,7 +489,7 @@ test('THUMBNAIL FIRST + STYLE LOCK: one thumbnail before approval, regenerate on
       if (!o.approved) { calls.thumb++; thumbPrompts.push(p); const f = join(d, `th${calls.thumb}.jpg`); await runOk(['-y', '-f', 'lavfi', '-i', `testsrc2=s=1536x1024,hue=h=${calls.thumb * 40}`, '-frames:v', '1', '-q:v', '3', f]); return { bytes: await readFile(f), contentType: 'image/jpeg', provider: 'standin', model: 'yadam' } }
       calls.ref++; refSeen.push(o.approved); refPrompts.push(p); return refMode === 'same' ? { bytes: o.approved, contentType: 'image/jpeg', provider: 'standin', model: 'ref' } : off
     },
-    tts: async () => { calls.tts++; return shortTts() },
+    tts: async (t: string) => { calls.tts++; return shortTts(t) },
     styleJudge: async () => { judged.push(1); return { same: true, score: 92, differences: [] } },
     copyWriter: async () => { throw new Error('the copy passes its checks: no rewrite call') } } as any)
   const tick = () => runOnce({ store, blobs, executors: withLongform([], [createLongformPlanExecutor({ apiKey: 'k', log: () => {}, planner: fakePlanner({}) as any }), asset]), resolveSourceAsset: async () => { throw new Error('none') }, workerId: 'w1', leaseMs: 600_000, heartbeatMs: 3_600_000 } as any)
@@ -627,7 +631,7 @@ test('Golden Style + FIRST-IMAGE CHARACTER LOCK: a 야담 longform job with Gold
   runs.PLAN = await createLongformPlanExecutor({ apiKey: 'k', log: () => {}, planner: fakePlanner({}) as any }).run(ctx())
   const pic = await scenePicture(d, 1), sent: any[] = []
   const imageFetch: any = async (url: string, init: any) => { sent.push({ url, body: JSON.parse(init.body) }); return new Response(JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'image', data: pic.bytes.toString('base64'), mime_type: 'image/jpeg' }] }] }), { status: 200 }) }
-  const out: any = await createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', imageFetch, image: async () => { throw new Error('no default drawer') }, yadam: async () => { throw new Error('a Golden 야담 job does not use the 야담 contract') }, tts: async () => shortTts() } as any).run(ctx())
+  const out: any = await createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', imageFetch, image: async () => { throw new Error('no default drawer') }, yadam: async () => { throw new Error('a Golden 야담 job does not use the 야담 contract') }, tts: async (t: string) => shortTts(t) } as any).run(ctx())
   const m: any = await blobs.getJson(out.result.assetSpecRef)
   // one call per distinct picture: scene 1 (the lock) + each distinct later scene (a later repeat of scene 1 carries the lock)
   const prompts = m.images.map((x: any) => x.prompt)
@@ -662,7 +666,7 @@ test('THUMBNAIL ONLY (Golden 3, the 「죽은 남편이 돌아온 밤」 stop): 
   const imageFetch: any = async (_u: string, init: any) => { const b = JSON.parse(init.body); sent.push({ text: b.input[0].text, inputs: b.input.length, lock: b.input[2]?.data ?? null }); return new Response(JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'image', data: next.toString('base64'), mime_type: 'image/jpeg' }] }] }), { status: 200 }) }
   const judged: Array<{ people: boolean; same: boolean }> = []
   let verdict = false
-  const asset = createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', imageFetch, image: async () => { throw new Error('no default drawer') }, yadam: async () => { throw new Error('Golden: never the 야담 contract') }, tts: async () => shortTts(),
+  const asset = createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', imageFetch, image: async () => { throw new Error('no default drawer') }, yadam: async () => { throw new Error('Golden: never the 야담 contract') }, tts: async (t: string) => shortTts(t),
     styleJudge: async (_a: Buffer, _b: Buffer, _k: string, o: any = {}) => { judged.push({ people: !!o.people, same: verdict }); return { same: verdict, score: verdict ? 90 : 30, differences: verdict ? [] : ['night vs day'] } },
     copyWriter: async () => { throw new Error('no copy rewrite') } } as any)
   const tick = () => runOnce({ store, blobs, executors: withLongform([], [createLongformPlanExecutor({ apiKey: 'k', log: () => {}, planner: fakePlanner({}) as any }), asset]), resolveSourceAsset: async () => { throw new Error('none') }, workerId: 'w1', leaseMs: 600_000, heartbeatMs: 3_600_000 } as any)
@@ -736,7 +740,7 @@ test('현재 그림체 승인 · 제작 계속 (accept): a representative mismat
   const off = await (async () => { const f = join(d, 'off.jpg'); await runOk(['-y', '-f', 'lavfi', '-i', 'color=c=0x0a3d0a:s=1536x1024', '-frames:v', '1', '-q:v', '3', f]); return { bytes: await readFile(f), contentType: 'image/jpeg', provider: 'standin', model: 'off-style' } })()
   const asset = createLongformAssetExecutor({ apiKey: 'k', imageKey: 'gk', image: async () => { throw new Error('no plain drawing') }, imageRef: async () => { throw new Error('no plain drawing') },
     yadam: async (_p: string, _k: string, o: any = {}) => { if (!o.approved) { calls.thumb++; const f = join(d, `th${calls.thumb}.jpg`); await runOk(['-y', '-f', 'lavfi', '-i', 'testsrc2=s=1536x1024', '-frames:v', '1', '-q:v', '3', f]); return { bytes: await readFile(f), contentType: 'image/jpeg', provider: 'standin', model: 'yadam' } } calls.ref++; return o.approved && calls.ref <= 2 ? off : { bytes: o.approved, contentType: 'image/jpeg', provider: 'standin', model: 'ref' } },
-    tts: async () => shortTts(), styleJudge: async () => ({ same: true, score: 92, differences: [] }), copyWriter: async () => { throw new Error('no rewrite') } } as any)
+    tts: async (t: string) => shortTts(t), styleJudge: async () => ({ same: true, score: 92, differences: [] }), copyWriter: async () => { throw new Error('no rewrite') } } as any)
   const tick = () => runOnce({ store, blobs, executors: withLongform([], [createLongformPlanExecutor({ apiKey: 'k', log: () => {}, planner: fakePlanner({}) as any }), asset]), resolveSourceAsset: async () => { throw new Error('none') }, workerId: 'w1', leaseMs: 600_000, heartbeatMs: 3_600_000 } as any)
   const job = async () => (await call('GET', { query: { taskType: 'job_get', id: jobId } })).json.job
   await tick(); await tick()
