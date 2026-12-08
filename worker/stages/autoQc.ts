@@ -6,13 +6,15 @@ import { sha256 } from '../../lib/jobs/blobs.js'
 import { evaluateGate } from '../../lib/qc/gate.js'
 import { analyzeSourceFile, type SourceAnalysis } from '../../lib/media/analyze.js'
 import { runRenderQc } from '../../lib/media/qc.js'
-import { runScreenDnaQc } from '../../lib/media/screenDna.js'
+import { COMMON_SHORTS_SCREEN_DNA, runScreenDnaQc } from '../../lib/media/screenDna.js'
 import { assFromPayload } from '../../lib/media/ass.js'
 import { extractJpeg, probe, sceneScores, detectSilence } from '../../lib/media/ffmpeg.js'
 import { cutSourceIds, extractRenderPlan } from '../../lib/media/render.js'
-import { evaluateContentGate } from '../../lib/media/contentGate.js'
+import { CONTENT_LIMITS, evaluateContentGate } from '../../lib/media/contentGate.js'
 import type { SemanticResult, StoryAnalysis } from '../../lib/media/story.js'
-import { StageError, type StageExecutor } from '../types.js'
+import { sourceTimeline, type SourceSetAnalysis } from './sourceSet.js'
+import { loadSourceRights, rightsAllowPublication } from '../../lib/jobs/sourcePublication.js'
+import { StageError, type SourceFile, type StageExecutor } from '../types.js'
 import { evaluateReferenceConformance } from '../../lib/reference/qc.js'
 import type { ReferenceProfile, ReferenceAsset } from '../../lib/reference/contracts.js'
 import { detectCaptionRegions } from '../../lib/reference/serverPipeline.js'
@@ -33,9 +35,11 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
     const rendered = ((render?.result as any)?.variants || []) as any[]
     if (!rendered.length) throw new StageError('RENDER_MISSING', 'AUTO_QC requires a completed RENDER stage')
     const analysisRun = await previous('ANALYZE')
-    const analysis = analysisRun?.outputRef ? await blobs.getJson<SourceAnalysis>(analysisRun.outputRef) : null
-    if (!analysis) throw new StageError('ANALYSIS_MISSING', 'AUTO_QC needs the source analysis (expected freeze/silence ranges)')
+    const report = analysisRun?.outputRef ? await blobs.getJson<SourceAnalysis | SourceSetAnalysis>(analysisRun.outputRef) : null
+    if (!report) throw new StageError('ANALYSIS_MISSING', 'AUTO_QC needs the source analysis (expected freeze/silence ranges)')
 
+    const sourceSet = report.schema === 'source-set-analysis/1' ? sourceTimeline(report.sources) : null
+    const analysis = sourceSet?.analysis ?? report as SourceAnalysis
     // Semantic story from PLAN (if any). Its status is carried verbatim: only 'ok' can yield content PASS.
     const planRun = await previous('PLAN')
     const sem = (planRun?.result as any)?.semantic
@@ -48,6 +52,7 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
     const asset = await resolveSourceAsset(job.sourceAssetId)
     const file = await resolveSourceFile(asset)
     const work = await mkdtemp(join(tmpdir(), 'tracker-qc-'))
+    const sourceFiles = new Map<string, SourceFile>([[job.sourceAssetId, file]])
     try {
       const results: any[] = []
       for (const v of rendered) {
@@ -57,7 +62,14 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
         // a missing/altered artifact is a FAIL of the whole variant, never a skipped check
         const dir = join(work, v.variantId)
         let gate, contentGate: any = null, posterRef: string | null = null, outputInfo: any = null
-        if (!manifest || !bytes) {
+        const ids = cutSourceIds(manifest?.payload)
+        const multi = sourceSet !== null || ids.some(id => id && id !== job.sourceAssetId)
+        const sourceSetReady = !multi || (sourceSet && sourceSet.entries[0].source.sourceAssetId === job.sourceAssetId &&
+          ids.every(id => sourceSet.entries.some(x => x.source.sourceAssetId === id)) && new Set(ids).size === sourceSet.entries.length &&
+          semantic.story?.sourceAssetId === analysis.sourceAssetId)
+        if (!sourceSetReady) {
+          gate = evaluateGate([{ id: 'source.multi_source_qc', required: true, status: 'UNKNOWN', evidence: { reason: 'verified analysis and story required for every CUT source' } }])
+        } else if (!manifest || !bytes) {
           gate = { decision: 'BLOCK', reasons: ['UNKNOWN: artifact.available'], counts: { pass: 0, fail: 0, unknown: 1, requiredPass: 0, requiredTotal: 1 }, checks: [{ id: 'artifact.available', required: true, status: 'UNKNOWN', evidence: { manifest: !!manifest, render: !!bytes } }] }
         } else {
           const renderPath = join(work, `${v.variantId}.mp4`)
@@ -67,16 +79,35 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
           // Overlay evidence decided ONCE: CAPTION selected -> the existing caption builder (undefined if the manifest is not
           // renderable, so each check reports that as before); not selected -> null (no caption is ever rebuilt by QC).
           const overlays = !captionEnabled ? null : (() => { try { return (deps.captions ?? assFromPayload)({ ...manifest.payload, totalDuration: extractRenderPlan(manifest.payload).total }) } catch { return undefined } })()
-          const qc = await runRenderQc({ renderPath, expectedRenderHash: v.renderHash, payload: manifest.payload, sourceFile: file.path, analysis, render: { overlayEvents: v.overlayEvents || [], assSha256: v.assSha256 ?? null }, sourceFraming: v.sourceFraming ?? null, workDir: dir, contactSheetOut: sheetPath, overlays })
+          const sources = sourceSet ? new Map<string, { file: string; analysis: SourceAnalysis; framing: any }>() : null
+          const cutSources: Array<{ id: string; file: string; sha256: string }> = []
+          const binding = []
+          if (sources && sourceSet) {
+            for (const { source } of sourceSet.entries) {
+              const id = source.sourceAssetId
+              const registered = id === job.sourceAssetId ? asset : await resolveSourceAsset(id)
+              const identity = (manifest.identity ?? []).find((record: any) => record.sourceAssetId === id)
+              if (!identity || identity.sha256 !== source.sha256 || identity.sha256 !== registered.sha256 ||
+                  identity.blobPath !== registered.blobPath || !rightsAllowPublication(await loadSourceRights(blobs, job.workspaceId, id))) binding.push(id)
+              if (!sourceFiles.has(id)) sourceFiles.set(id, await resolveSourceFile(registered))
+              sources.set(id, { file: sourceFiles.get(id)!.path, analysis: source, framing: v.sourceFramings?.[id] ?? null })
+            }
+            for (const id of ids) cutSources.push({ id: id!, file: sources.get(id!)!.file, sha256: sources.get(id!)!.analysis.sha256! })
+          }
+          const dubPlan: any = multi && v.planRef ? await blobs.getJson(v.planRef) : null
+          const dubLines = dubPlan?.variantPlan?.voiceover?.lines
+          const dubMissing = multi && (!dubPlan || (dubPlan.variantPlan?.audioStrategy === 'DUB_REPLACE' && (!v.voiceover?.ref || !dubLines?.length)))
+          const qc = await runRenderQc({ renderPath, expectedRenderHash: v.renderHash, payload: manifest.payload, sourceFile: file.path, analysis, render: { overlayEvents: v.overlayEvents || [], assSha256: v.assSha256 ?? null }, sourceFraming: v.sourceFraming ?? null, workDir: dir, contactSheetOut: sheetPath, overlays, ...(sources ? { sources } : {}), ...(dubLines ? { dubLines } : {}) })
 
           // Every 9:16 Short uses the Common Shorts Screen DNA (lib/media/screenDnaContract.ts). The geometry is proven from
           // the executor's receipt AND the actual pixels; picture brightness is never used to locate the bands. The composer
           // only selects which execution evidence must exist: ASSET (pre-composed source) or RENDER (raw source in the window).
           const checks = [...qc.gate.checks]
-          // 06: QC (frame match, freeze/silence ranges, Screen DNA receipts) is still bound to the job's single source file. A manifest
-          // whose cuts come from more than one source therefore can NOT be verified yet: it is held (UNKNOWN, required) rather than
-          // passed on evidence that only covers one of its sources.
-          if (new Set(cutSourceIds(manifest.payload).filter(Boolean)).size > 1) checks.push({ id: 'source.multi_source_qc', required: true, status: 'UNKNOWN', evidence: { reason: 'multi-source QC is not enabled', sources: [...new Set(cutSourceIds(manifest.payload))] } })
+          if (multi) checks.push({
+            id: 'source.multi_source_qc', required: true,
+            status: !binding.length && !dubMissing && manifest.manifestHash === v.manifestHash ? 'PASS' : 'FAIL',
+            evidence: { identityOrRightsMismatch: binding, dubMissing }
+          })
           try {
             const composer = manifest?.payload?.editorialPlan?.profile === 'wisdom-v1' ? 'asset' as const : 'render' as const
             const assetRun = composer === 'asset' ? await previous('ASSET') : null
@@ -84,6 +115,7 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
             const plan = extractRenderPlan(manifest.payload)
             checks.push(...await runScreenDnaQc({
               job, composer, sourceFile: file.path, sourceSha256: asset.sha256 ?? null,
+              ...(multi ? { cutSources } : {}),
               renderPath, renderBytesSha256: sha256(bytes), output: { width: outputInfo?.width ?? null, height: outputInfo?.height ?? null },
               variant: { manifestHash: v.manifestHash, renderHash: v.renderHash, geometryReceipt: v.geometryReceipt ?? null },
               manifest, renderRun: render ? { attempt: render.attempt } : null, assetRun: assetRun ? { attempt: assetRun.attempt, result: assetRun.result } : null,
@@ -120,6 +152,22 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
                 {id:'wisdom.ending',required:true,status:(planRun?.result as any)?.semanticQc?.ending?'PASS':'FAIL',evidence:(planRun?.result as any)?.semanticQc},
                 {id:'wisdom.non_repetitive',required:true,status:(planRun?.result as any)?.semanticQc?.nonRepetitive?'PASS':'FAIL',evidence:(planRun?.result as any)?.semanticQc}
               ])
+            } else if (sourceSet && sources) {
+              const combinedPayload = { ...manifest.payload, cuts: manifest.payload.cuts.map((cut: any) => {
+                const source = sourceSet.entries.find(x => x.source.sourceAssetId === cut.sourceVideo.sourceAssetId)!
+                const { trimStart, trimEnd } = cut.sourceVideo
+                if (trimStart < 0 || trimEnd > source.source.media.duration + 0.01) throw new Error('CUT outside analyzed source')
+                return { ...cut, sourceVideo: { ...cut.sourceVideo, trimStart: trimStart + source.start, trimEnd: trimEnd + source.start } }
+              }) }
+              const editorial = evaluateContentGate({ payload: combinedPayload, analysis, semantic, framing: v.sourceFraming ?? null, overlays })
+              contentGate = evaluateGate(editorial.checks.flatMap(check => check.id !== 'content.mobile_foreground' ? [check] :
+                [...sources.entries()].map(([id, s]) => {
+                  const crop = s.framing?.mode === 'embedded' ? s.framing.crop : null
+                  const { width, height } = crop ?? s.analysis.media
+                  const limit = CONTENT_LIMITS.maxWindowUpscale
+                  const upscale = Math.max(COMMON_SHORTS_SCREEN_DNA.center.w / width, COMMON_SHORTS_SCREEN_DNA.center.h / height)
+                  return { ...check, id: `content.mobile_foreground.${id}`, status: s.framing && Number.isFinite(upscale) && upscale <= limit ? 'PASS' as const : 'FAIL' as const, evidence: { width, height, upscale, limit } }
+                })))
             } else contentGate = evaluateContentGate({ payload: manifest.payload, analysis, semantic, framing: v.sourceFraming ?? null, overlays })
           }
           catch (e: any) { contentGate = evaluateGate([{ id: 'content.evaluated', required: true, status: 'UNKNOWN', evidence: { error: String(e?.message || e) } }]) }
@@ -227,7 +275,7 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
         }
         const referenceGate = jobReferenceProfile ? evaluateReferenceConformance(jobReferenceProfile, { planReference: (planRun?.result as any)?.reference ?? null, measurements }) : null
         const publishable = gate.decision === 'PASS' && contentGate.decision === 'PASS' && (!referenceGate || referenceGate.decision === 'PASS')
-        results.push({ variantId: v.variantId, label: v.label, manifestHash: v.manifestHash, renderRef: v.renderRef, renderHash: v.renderHash, duration: v.duration, contactSheetRef: null, posterRef, gate, contentGate, referenceGate, publishable })
+        results.push({ variantId: v.variantId, label: v.label, manifestHash: v.manifestHash, renderRef: v.renderRef, renderHash: v.renderHash, duration: v.duration, contactSheetRef: null, posterRef, gate, contentGate, referenceGate, publishable, ...(multi ? { multiSource: true } : {}) })
       }
       for (const r of results) {
         if (r.gate.decision !== 'PASS') console.log(`[AUTO_QC] job=${job.id} variant=${r.variantId} technical=${JSON.stringify(r.gate.reasons)} failed=${JSON.stringify((r.gate as any).checks?.filter((x:any)=>x.status !== 'PASS') ?? [])}`)
@@ -241,7 +289,7 @@ export function createAutoQcExecutor(referenceProfile: ReferenceProfile | null =
         result: { variants: results, recommendedVariantId: lead?.variantId ?? null, passing: passing.length, publishable: publishable.length, semantic: { status: semantic.status, reason: semantic.reason } },
         wait: publishable.length ? undefined : 'QC_BLOCKED'
       }
-    } finally { await rm(work, { recursive: true, force: true }); await file.cleanup() }
+    } finally { await rm(work, { recursive: true, force: true }); await Promise.allSettled([...sourceFiles.values()].map(source => source.cleanup())) }
   }
 }}
 

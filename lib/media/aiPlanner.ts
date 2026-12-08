@@ -47,14 +47,16 @@ export const STORY_JSON_SCHEMA = {
   }
 }
 
-export function storyPrompt(a: SourceAnalysis): string {
+export function storyPrompt(a: SourceAnalysis, sourceWindows?: readonly { start: number; end: number }[]): string {
   const signals = {
     durationSec: a.media.duration, hasAudio: a.media.hasAudio,
     scenes: a.scenes, usable: a.usable, black: a.ranges.black, frozen: a.ranges.freeze, silent: a.ranges.silent,
     perSecond: a.timeline.map((s) => [s.t, s.visual, s.audioDb]), motionPeaks: a.motionPeaks ?? []
   }
   return [
-    'You are the story editor and mobile presentation editor for vertical Korean YouTube Shorts cut from ONE source video. The image is a keyframe sheet; each tile is labeled with its SOURCE time in seconds.',
+    sourceWindows
+      ? `Edit ONE coherent Korean YouTube Short using the ordered registered clips. The composite keyframe sheet uses a shared clock in seconds. Each row is a different source clip. Read these source windows: ${JSON.stringify(sourceWindows)}. Do not imply continuity, causation, or a relationship that the visible footage does not establish. If the clips cannot support a coherent story mark the uncertainty in publishabilityWarnings.`
+      : 'You are the story editor and mobile presentation editor for vertical Korean YouTube Shorts cut from ONE source video. The image is a keyframe sheet; each tile is labeled with its SOURCE time in seconds.',
     'Describe the story structure and a small set of GROUNDED on-screen Korean presentation cues. ALL times are SOURCE seconds within the video duration. Every range MUST have end > start by at least 0.5 seconds: a single moment (the payoff, a caption) is a short WINDOW, never start == end.',
     'PRIMARY STORY RULE: choose the strongest self-contained viewer story, not the uploader\'s full source-file purpose. Human/animal action, reaction, relationship, humor, surprise or emotion normally outranks a later product explanation/demo when that human/animal arc already has its own payoff.',
     'EDITORIAL DNA: preserve the real event as curiosity -> development -> payoff. When visible action supports it, add a simple character/relationship/intention/misunderstanding angle that makes the moment funnier. Never force jokes onto a strong emotional story.',
@@ -94,7 +96,7 @@ export function storyPrompt(a: SourceAnalysis): string {
 
 // timeoutMs: budget of the FIRST call. repairTimeoutMs: independent budget of the single repair call (a slow first call
 // must never eat into it). signal: stage abort (lease lost / cancel) propagates into whichever call is in flight.
-export type StoryModelDeps = { apiKey: string; model: string; fetchImpl?: typeof fetch; keyframeJpeg?: Buffer | null; timeoutMs?: number; repairTimeoutMs?: number; signal?: AbortSignal }
+export type StoryModelDeps = { apiKey: string; model: string; fetchImpl?: typeof fetch; keyframeJpeg?: Buffer | null; timeoutMs?: number; repairTimeoutMs?: number; signal?: AbortSignal; sourceWindows?: readonly { start: number; end: number }[] }
 export const STORY_TIMEOUTS = { firstMs: 90_000, repairMs: 60_000 }
 export type StoryModelResult = SemanticResult & { model: string; usage: unknown; warnings: string[]; calls?: number }
 
@@ -282,7 +284,7 @@ export async function aiAnalyzeStory(a: SourceAnalysis, deps: StoryModelDeps): P
     try { return { parsed: JSON.parse(text) } } catch { return { error: 'provider returned invalid JSON' } }
   }
 
-  const basePrompt = storyPrompt(a)
+  const basePrompt = storyPrompt(a, deps.sourceWindows)
   const first = await call('first', basePrompt, deps.timeoutMs ?? STORY_TIMEOUTS.firstMs)
   if (first.error || !first.text) return out('failed', first.error || 'provider returned no text')
   const firstParsed = parse(first.text)

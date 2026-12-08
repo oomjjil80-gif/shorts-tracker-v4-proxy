@@ -1,5 +1,5 @@
 // 06 multi-source: the server pipeline pieces that exist today (compile identity, per-cut render, publication rights), with free
-// ffmpeg lavfi sources. Intake stays closed (source-publication-gate.test.ts), and AUTO_QC holds any multi-source manifest.
+// ffmpeg lavfi sources. The new source set round trip uses a mocked semantic provider.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -9,8 +9,12 @@ import { join } from 'node:path'
 import { runOk } from '../lib/media/ffmpeg.js'
 import { cutSourceIds, renderPayload, UnsupportedManifestError } from '../lib/media/render.js'
 import { compileJobPlan } from '../lib/tracker-core/jobCompile.js'
-import { createMemoryBlobStore } from '../lib/jobs/blobs.js'
+import { createMemoryBlobStore, putAddressed } from '../lib/jobs/blobs.js'
 import { sourceRightsPath, verifiedSourcePublication } from '../lib/jobs/sourcePublication.js'
+import { analyzeExecutor } from '../worker/stages/analyze.js'
+import { createPlanExecutor } from '../worker/stages/plan.js'
+import { createRenderExecutor, renderExecutor } from '../worker/stages/render.js'
+import { autoQcExecutor } from '../worker/stages/autoQc.js'
 import { compileExecutor } from '../worker/stages/compile.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'multi-source-'))
@@ -110,4 +114,93 @@ test('publication needs EVERY used source registered and permitted; the credit n
   await blobs.putJson(sourceRightsPath('ws', b.sourceAssetId), right('Creator B'), { overwrite: true })
   assert.equal((await verify())?.creator, 'Creator A, Creator B')
   assert.equal(await verify(async (id) => id !== b.sourceAssetId), null, 'an unregistered source blocks publication')
+})
+
+test('approved source set carries distinct source clocks through ANALYZE, PLAN, RENDER and AUTO_QC', async () => {
+  const blobs = createMemoryBlobStore()
+  const ids = [a.sourceAssetId, b.sourceAssetId]
+  const ws = 'source-set-fixture'
+  const input = await putAddressed(blobs, 'source-set-inputs', {
+    schema: 'source-set-input/1', workspaceId: ws, sourceAssetIds: ids,
+    sha256BySource: { [ids[0]]: a.sha256, [ids[1]]: b.sha256 }
+  })
+  const job = { id: 'source_set_fixture', profile: 'source_shorts', workspaceId: ws, sourceAssetId: ids[0], planRef: input.path, planRev: 1 }
+  const runs = new Map()
+  const context = {
+    job, blobs, signal: new AbortController().signal, attempt: 1,
+    previous: async (stage: string) => runs.get(stage) ?? null,
+    resolveSourceAsset: async (id: string) => { if (id === ids[0]) return a; if (id === ids[1]) return b; throw new Error('unknown test source') },
+    resolveSourceFile: async (asset: typeof a) => ({ path: asset.sourceAssetId === ids[0] ? A : B, cleanup: async () => {} }),
+  } as unknown as Parameters<typeof analyzeExecutor.run>[0]
+  const permitted = { status: 'permission', creator: 'Fixture', scope: 'fixture edit', evidence: 'fixture grant', permitsPublication: true }
+  await blobs.putJson(sourceRightsPath(ws, ids[0]), permitted)
+  await assert.rejects(analyzeExecutor.run(context), { code: 'SOURCE_RIGHTS_REQUIRED' })
+  await blobs.putJson(sourceRightsPath(ws, ids[1]), permitted)
+  async function run(executor: typeof analyzeExecutor) {
+    const result = await executor.run(context)
+    runs.set(executor.stage, { ...result, attempt: 1 })
+    return result
+  }
+  const analysis = await run(analyzeExecutor)
+  const report: any = await blobs.getJson(analysis.outputRef!)
+  assert.deepEqual(report.sources.map((s: any) => [s.sourceAssetId, s.sha256]), [[ids[0], a.sha256], [ids[1], b.sha256]])
+  assert.ok(report.sources[0].media.hasAudio && !report.sources[1].media.hasAudio)
+  const offset = report.sources[0].media.duration
+  const story = {
+    storyType: 'single_event', confidence: 0.9, causalStart: offset - 5,
+    setupRanges: [{ start: offset - 5, end: offset - 2 }], escalationRanges: [{ start: offset - 2, end: offset + 1 }],
+    payoffRange: { start: offset + 1, end: offset + 3 }, recommendedEnd: offset + 3.4, excludeRanges: [],
+    hookStrategy: 'chronological', previewRange: null, hookConfidence: 0.1, hookReason: '',
+    openingHook: { start: offset - 5, end: offset - 4, text: '화면이 바뀌는 순간', basis: 'red setup before blue payoff' },
+    minimalCaptions: [
+      { kind: 'context', start: offset - 3.5, end: offset - 2, text: '붉은 화면이 이어진다', basis: 'red frames' },
+      { kind: 'payoff', start: offset + 1, end: offset + 2.5, text: '파란 화면으로 전환', basis: 'blue frames' },
+    ], publishabilityWarnings: []
+  }
+  const plan = await run(createPlanExecutor({ openAi: {
+    apiKey: 'fixture', model: 'fixture-no-network',
+    fetchImpl: async () => Response.json({ model: 'fixture', output_text: JSON.stringify(story) })
+  } }))
+  job.planRef = plan.planRef!
+  const selected: any = await blobs.getJson(job.planRef)
+  assert.deepEqual(selected.sourceAssetIds, ids)
+  assert.ok(selected.variantPlan.beats.some((beat: any) => beat.sourceAssetId === ids[1] && beat.trimStart < 1))
+  assert.ok(selected.variantPlan.events.some((cue: any) => cue.text === '파란 화면으로 전환' && cue.start > 5))
+  await run(compileExecutor)
+  const rendered = await run(renderExecutor)
+  assert.deepEqual((rendered.result as any).variants[0].geometryReceipt.cutSources.map((source: any) => source.id), ids)
+  const qc = await run(autoQcExecutor)
+  const qcVariant = (qc.result as any).variants[0]
+  for (const key of ['source.multi_source_qc', 'timeline.segment_order_and_trim', 'visual.no_unexplained_freeze', 'audio.present_and_alive', 'screen_dna.geometry_contract']) {
+    const check = qcVariant.gate.checks.find((c: any) => c.id === key)
+    assert.equal(check?.status, 'PASS', JSON.stringify(check))
+  }
+  assert.equal(qcVariant.publishable, true, JSON.stringify([qcVariant.gate.reasons, qcVariant.contentGate.reasons]))
+  await blobs.putJson(sourceRightsPath(ws, ids[1]), { ...permitted, permitsPublication: false }, { overwrite: true })
+  assert.equal((await run(autoQcExecutor)).wait, 'QC_BLOCKED')
+})
+
+
+test('source-set dubbing for all variants must fit the remaining approved budget before render or paid calls', async () => {
+  const blobs = createMemoryBlobStore()
+  const planRef = 'plans/dub-budget.json'
+  await blobs.putJson(planRef, {
+    ...plan(BEATS),
+    variantPlan: { beats: BEATS, voiceover: { timeDomain: 'output', lines: [{ start: 0, end: 2, text: '가'.repeat(100) }] } }
+  })
+  const variants = ['v1', 'v2'].map(variantId => ({ variantId, planRef, identity: [a, b], gate: { decision: 'PASS' } }))
+  let providerCalls = 0
+  const executor = createRenderExecutor({ narration: async () => { providerCalls++; throw new Error('unexpected narration') } })
+  const context = {
+    job: { profile: 'source_shorts', spentUsd: 0, budgetUsd: 0.015 }, blobs,
+    previous: async () => ({ result: { variants } }),
+    costSoFar: async () => ({ confirmed: 0.004, unconfirmed: 0.004 }),
+    resolveSourceAsset: async () => { throw new Error('render began') },
+  } as unknown as Parameters<typeof executor.run>[0]
+  const result = await executor.run(context)
+  assert.equal(result.wait, 'BUDGET')
+  assert.deepEqual(result.result, { budget: { spentUsd: 0.008, dubbingUsd: 0.00806, budgetUsd: 0.015 } })
+  assert.equal(providerCalls, 0)
+  await assert.rejects(executor.run({ ...context, job: { ...context.job, budgetUsd: 0.02 } }), /render began/)
+  assert.equal(providerCalls, 0)
 })

@@ -1,5 +1,7 @@
+import { SOURCE_SET_PREFIX } from '../../lib/jobs/sourceSet.js'
 import { putAddressed, sha256 } from '../../lib/jobs/blobs.js'
 import { canonicalize } from '../../lib/tracker-core/renderManifest.js'
+import { sourceSetPlan, sourceTimeline, type SourceSetAnalysis } from './sourceSet.js'
 import type { SourceAnalysis } from '../../lib/media/analyze.js'
 import { aiAnalyzeStory, AI_PLANNER_PROMPT_VERSION } from '../../lib/media/aiPlanner.js'
 import { planVariants, presentationComplete, toJobPlan, validateVariant } from '../../lib/media/plan.js'
@@ -17,18 +19,24 @@ export function createPlanExecutor(options: PlanExecutorOptions = {}): StageExec
   return {
     stage: 'PLAN',
     estimateUsd: () => (options.openAi ? 0.05 : 0),
-    inputHash: (job) => sha256(`plan|${job.id}|${job.sourceAssetId}|${job.referenceProfileRef ?? 'no-reference'}|${options.openAi?.model ?? 'heuristic'}|${AI_PLANNER_PROMPT_VERSION}`),
+    inputHash: (job) => sha256(`plan|${job.id}|${job.sourceAssetId}|${job.referenceProfileRef ?? 'no-reference'}|${options.openAi?.model ?? 'heuristic'}|${AI_PLANNER_PROMPT_VERSION}${job.planRef?.startsWith(SOURCE_SET_PREFIX) ? `|${job.planRef}` : ''}`),
     async run({ job, blobs, previous, signal }) {
       const prev = await previous('ANALYZE')
       if (!prev?.outputRef) throw new StageError('ANALYSIS_MISSING', 'PLAN requires a completed ANALYZE stage')
-      const analysis = await blobs.getJson<SourceAnalysis>(prev.outputRef)
-      if (!analysis || analysis.schema !== 'source-analysis/1') throw new StageError('ANALYSIS_INVALID', 'analysis blob missing or wrong schema')
-      if (analysis.sourceAssetId !== job.sourceAssetId) throw new StageError('ANALYSIS_MISMATCH', 'analysis belongs to a different source')
+      const report = await blobs.getJson<SourceAnalysis | SourceSetAnalysis>(prev.outputRef)
+      if (!report) throw new StageError('ANALYSIS_INVALID', 'analysis blob missing')
+      const sourceSet = report.schema === 'source-set-analysis/1' ? report : null
+      const timeline = sourceSet ? sourceTimeline(sourceSet.sources) : null
+      const analysis = timeline?.analysis ?? report as SourceAnalysis
+      if (analysis.schema !== 'source-analysis/1' || (sourceSet?.sources[0]?.sourceAssetId ?? analysis.sourceAssetId) !== job.sourceAssetId ||
+          (sourceSet && (job.profile !== 'source_shorts' || job.referenceProfileRef))) {
+        throw new StageError('ANALYSIS_MISMATCH', 'analysis belongs to a different source or profile')
+      }
 
       let semantic: SemanticResult = { status: 'unavailable', reason: 'no semantic model configured', story: null }
       let provider = 'heuristic', model = 'deterministic@2', usage: unknown = null, warnings: string[] = [], aiCalls = 0
       if (options.openAi) {
-        const sheetRef = (prev.result as any)?.keyframeSheetRef as string | undefined
+        const sheetRef = sourceSet?.keyframeSheetRef ?? (prev.result as any)?.keyframeSheetRef as string | undefined
         const sheet = sheetRef ? await blobs.getBytes(sheetRef) : null
         // A validated (status ok) story is reused for the same source analysis + keyframe sheet + prompt + model: a retried
         // stage, another Job on the same source (e.g. several Reference jobs on one Golden Source) or a re-run never pays
@@ -37,13 +45,13 @@ export function createPlanExecutor(options: PlanExecutorOptions = {}): StageExec
         const cachePath = `semantic-cache/${cacheKey}.json`
         const hit = sheet ? await blobs.getJson<{ story: StoryAnalysis; model: string }>(cachePath).catch(() => null) : null
         const hitStory = hit?.story
-        const hitOk = !!hitStory && hitStory.schema === 'story-analysis/1' && hitStory.sourceAssetId === job.sourceAssetId && hitStory.promptVersion === AI_PLANNER_PROMPT_VERSION && semanticFromStory(hitStory).status === 'ok'
+        const hitOk = !!hitStory && hitStory.schema === 'story-analysis/1' && hitStory.sourceAssetId === analysis.sourceAssetId && hitStory.promptVersion === AI_PLANNER_PROMPT_VERSION && semanticFromStory(hitStory).status === 'ok'
         if (hitOk) {
           semantic = semanticFromStory(hitStory!)
           warnings = ['semantic answer reused from cache (0 model calls)']; aiCalls = 0
           provider = 'openai'; model = hit!.model || options.openAi.model
         } else {
-          const r = await aiAnalyzeStory(analysis, { ...options.openAi, keyframeJpeg: sheet, signal })
+          const r = await aiAnalyzeStory(analysis, { ...options.openAi, keyframeJpeg: sheet, signal, ...(timeline ? { sourceWindows: timeline.entries.map(({ start, end }) => ({ start, end })) } : {}) })
           semantic = { status: r.status, reason: r.reason, story: r.story }
           usage = r.usage; warnings = r.warnings; aiCalls = r.calls ?? 0
           if (r.status === 'ok') {
@@ -92,9 +100,12 @@ export function createPlanExecutor(options: PlanExecutorOptions = {}): StageExec
 
       const stored = []
       for (const v of variants) {
-        const s = await putAddressed(blobs, 'plans', toJobPlan(job.sourceAssetId, v))
+        const plan = sourceSet ? sourceSetPlan(sourceSet, v) : toJobPlan(job.sourceAssetId, v)
+        if (!plan) continue
+        const s = await putAddressed(blobs, 'plans', plan)
         stored.push({ variantId: v.id, label: v.label, kind: v.kind ?? null, rationale: v.rationale, planRef: s.path, seconds: v.beats.reduce((t, b) => t + (b.trimEnd - b.trimStart), 0), presentation: v.presentation ?? null, audioMode: v.audioMode ?? 'source' })
       }
+      if (!stored.length) throw new StageError('PLAN_EMPTY', 'no safe edit covers every registered source')
       return {
         outputRef: stored[0].planRef, outputHash: sha256(stored.map((s) => s.planRef).join('|')), planRef: stored[0].planRef,
         result: {

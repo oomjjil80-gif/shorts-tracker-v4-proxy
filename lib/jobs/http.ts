@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { canonicalize } from '../tracker-core/renderManifest.js'
 import { createPgDbFromEnv } from './db.js'
 import { createJobStore, type JobStore } from './store.js'
-import { createVercelJobBlobStore, putAddressed, type JobBlobStore } from './blobs.js'
+import { createVercelJobBlobStore, putAddressed, sha256, type JobBlobStore } from './blobs.js'
 import { ApprovalError, requireApproval, recordSpend } from '../generative/paidApproval.js'
 import { recoverSleepDraft } from './sleepDraftRecovery.js'
 import { makeSavedOdysseyScript, offlineOdysseyFingerprint } from './sleepDraftImport.js'
@@ -26,6 +26,7 @@ import { createBlockStore, toProgress, type BlockStore } from './blockStore.js'
 import { BLOCK_IDS, BLOCKS, type BlockId } from './recipe.js'
 import { nextBlockDecision } from './blockScheduler.js'
 import { recipeFor, recipeSnapshot } from './recipes.js'
+import { SOURCE_SET_RECIPE, validSourceSet, type SourceSetInput } from './sourceSet.js'
 import { recipeRefError } from './recipeRef.js'
 import { prepareTrackerJobPlan, executableTrackerPlan } from '../trackerJobPlan.js'
 import type { ProductionPlan } from '../productionPlan.js'
@@ -58,7 +59,7 @@ export type JobsDeps = {
   getBlocks?: () => Promise<BlockStore>
   blobs: JobBlobStore
   sourceExists?: (sourceAssetId: string) => Promise<boolean>
-  sourceDetails?: (sourceAssetId: string) => Promise<{ title?: string; originalUrl?: string } | null>
+  sourceDetails?: (sourceAssetId: string) => Promise<{ title?: string; originalUrl?: string; sha256?: string | null } | null>
   analyzeReference?: typeof analyzeRegisteredReference
   voicePreview?: (input: any, ctx?: { beforeProvider?: () => Promise<void> }) => Promise<{ playbackUrl: string; validUntil: number; cache: 'HIT' | 'MISS' }>
   trackerTts?: { plan?: (input: any) => Promise<{ calls: number; quote: { task: string; usd: number; calls?: number; note?: string }; recovered?: TrackerTtsExecution['recovered']; retry?: TrackerTtsExecution['retry'] }>; clips: (input: any, opts?: TrackerTtsExecution) => Promise<any>; assemble: (input: any) => Promise<any>; audio?: (ref: string) => Promise<Buffer> }
@@ -646,6 +647,46 @@ export function createJobsHttp(deps: JobsDeps) {
       if (taskType === 'job_create') {
         const profile = String(body.profile || '')
         need(isProfileId(profile), `unknown profile: ${profile}`)
+        if (body.input?.sourceAssetIds !== undefined && profile === 'source_shorts') {
+          need(process.env.TRACKER_SOURCE_SET_AUTO === '1', 'source_shorts supports only its single registered sourceAssetId')
+          const primary = matching(body.sourceAssetId, /^src_[A-Za-z0-9_]{8,120}$/, 'sourceAssetId is invalid')
+          const { sourceAssetIds, recipeRef, costApproved, approvalId, approvedUsd, ...rest } = body.input
+          need(validSourceSet(sourceAssetIds, primary), 'an ordered set of 2..4 distinct registered sources is required')
+          need(Object.keys(rest).length === 0 && body.plan === undefined && body.referenceAssetIds === undefined &&
+            body.referenceProfile === undefined && sourceRequestMatchesAsset({ ...body, input: undefined }, primary),
+          'source-set analysis and plan are server-owned')
+          const refError = await recipeRefError(recipeRef, profile, SOURCE_SET_RECIPE, undefined, true)
+          if (refError) throw new JobError('BAD_REQUEST', refError)
+          const idempotencyKey = matching(body.idempotencyKey, /^[A-Za-z0-9_.:-]{8,128}$/, 'idempotencyKey is invalid')
+          const budgetUsd = body.budgetUsd ?? DEFAULT_BUDGET_USD
+          need(typeof budgetUsd === 'number' && Number.isFinite(budgetUsd) && budgetUsd > 0 && budgetUsd <= MAX_BUDGET_USD && budgetUsd === Number(budgetUsd.toFixed(4)),
+            `budgetUsd must be positive, at most ${MAX_BUDGET_USD}, and have at most four decimal places`)
+          const sha256BySource: Record<string, string> = {}
+          for (const id of sourceAssetIds as string[]) {
+            const asset = await deps.sourceDetails?.(id)
+            sha256BySource[id] = need(asset?.sha256, 'every source requires a registered SHA-256')
+            need(rightsAllowPublication(await loadSourceRights(deps.blobs, workspaceId, id)), 'every source requires publication rights')
+          }
+          need(deps.getBlocks, 'recipes are not available on this server')
+          const recipe = recipeSnapshot(SOURCE_SET_RECIPE, profile)
+          const brief: SourceSetInput = { schema: 'source-set-input/1', workspaceId, sourceAssetIds, sha256BySource, recipeRef }
+          const requestFingerprint = canonicalize({ ...brief, budgetUsd })
+          const existing = await store.getJobByIdempotencyKey(workspaceId, idempotencyKey)
+          if (existing) {
+            if (existing.requestHash !== sha256(requestFingerprint)) throw new JobError('IDEMPOTENCY_KEY_REUSED', 'source set or budget changed')
+            return res.status(200).json({ ok: true, created: false, job: view(existing, await store.listStageRuns(existing.id)) })
+          }
+          await requireApproval(deps.blobs, {
+            ws: workspaceId, input: { ...brief, idempotencyKey, budgetUsd, costApproved, approvalId, approvedUsd },
+            quote: { task: SOURCE_SET_RECIPE, usd: budgetUsd, note: '복수 원본 영상 분석·더빙의 작업 예산 상한' }
+          })
+          const stored = await putAddressed(deps.blobs, 'source-set-inputs', brief)
+          const { job, created } = await store.createJob({ workspaceId, profile, sourceAssetId: primary,
+            idempotencyKey, budgetUsd, planRef: stored.path, requestFingerprint, recipe })
+          await deps.notifyWorker?.()
+          return res.status(created ? 201 : 200).json({ ok: true, created, job: view(job, await store.listStageRuns(job.id)) })
+        }
+        need(body.input?.recipe !== SOURCE_SET_RECIPE, 'the overseas source-set recipe requires registered source-set input')
         // Opt-in only: reject incompatible creative plans BEFORE any Job/blob writes or paid work.
         // Plans are persisted in the immutable brief and consumed by Longform PLAN/ASSET.
         if (body.input?.productionPlan !== undefined) {
@@ -920,6 +961,7 @@ export function createJobsHttp(deps: JobsDeps) {
       }
 
     } catch (e: any) {
+      if (e instanceof ApprovalError) return res.status(e.code === 'APPROVAL_USED' ? 409 : 402).json({ ok: false, error: { code: e.code, message: e.message }, ...e.extra })
       if (isDatabaseQuota(e)) {
         res.setHeader('Retry-After', '60')
         return res.status(503).json({ ok: false, error: { code: 'JOBS_DB_QUOTA', message: '작업 데이터베이스 사용 한도를 초과했습니다.' } })

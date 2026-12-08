@@ -8,7 +8,7 @@ import { sourceRangeToOutputRanges } from '../tracker-core/renderManifest.js'
 import { assFromPayload, CANVAS, FONTS_DIR, SAFE, type OverlayEvent } from './ass.js'
 import type { SourceAnalysis } from './analyze.js'
 import { contactSheet, detectBlack, detectFreeze, detectSilence, frameSignature, fullDecode, probe, runOk, signatureDistance, volumeStats, type Interval } from './ffmpeg.js'
-import { extractRenderPlan, OUTPUT } from './render.js'
+import { cutSourceIds, extractRenderPlan, OUTPUT } from './render.js'
 import { COMMON_SHORTS_SCREEN_DNA as DNA, bandOf, windowFit } from './screenDnaContract.js'
 import { regionSignature, type SourceFraming } from './framing.js'
 
@@ -90,6 +90,8 @@ export type RenderQcInput = {
   // selected (nothing is built: the caption-only checks pass as disabled); an object = use exactly that overlay
   overlays?: { ass: string; events: OverlayEvent[] } | null
   sourceFraming?: SourceFraming | null
+  sources?: ReadonlyMap<string, { file: string; analysis: SourceAnalysis; framing: SourceFraming | null }>
+  dubLines?: readonly Interval[]
   workDir: string; contactSheetOut?: string
 }
 export type RenderQcResult = { gate: GateResult; metrics: Record<string, unknown> }
@@ -106,7 +108,19 @@ export async function runRenderQc(i: RenderQcInput): Promise<RenderQcResult> {
   const to = { timeoutMs: 180_000 }
   let info: Awaited<ReturnType<typeof probe>> | null = null
   const getInfo = async () => (info ??= await probe(i.renderPath))
-  const sourceSilent = i.analysis.audio.intentionallySilent
+  const cutIds = cutSourceIds(i.payload)
+  const sourceFor = (k: number) => {
+    if (!i.sources) return { file: i.sourceFile, analysis: i.analysis, framing: i.sourceFraming }
+    const found = i.sources.get(cutIds[k] ?? '')
+    if (!found) throw new Error(`no verified source for CUT ${k + 1}`)
+    return found
+  }
+  const sourceSilent = i.dubLines ? false : i.sources ? [...i.sources.values()].every(s => s.analysis.audio.intentionallySilent) : i.analysis.audio.intentionallySilent
+  const rangesInOutput = (kind: 'freeze' | 'silent') => plan!.cuts.flatMap((cut, k) => {
+    const source = sourceFor(k).analysis
+    const ranges = kind === 'silent' && source.audio.intentionallySilent ? [{ start: 0, end: source.media.duration }] : source.ranges[kind]
+    return ranges.flatMap(r => sourceRangeToOutputRanges([cut], r.start, r.end))
+  })
 
   const checks: Array<() => Promise<CheckResult>> = [
     () => runCheck('file.integrity', true, async () => {
@@ -149,7 +163,7 @@ export async function runRenderQc(i: RenderQcInput): Promise<RenderQcResult> {
       if (!plan) throw new Error('manifest not renderable')
       const frozen = await detectFreeze(i.renderPath, { minDuration: T.unexplainedFreezeSec })
       // freezes that already exist in the source (static camera) are not defects of the render
-      const explained: Interval[] = i.analysis.ranges.freeze.flatMap((f) => sourceRangeToOutputRanges(plan.cuts.map((c) => ({ start: c.start, duration: c.duration, trimStart: c.trimStart, trimEnd: c.trimEnd })), f.start, f.end))
+      const explained: Interval[] = rangesInOutput('freeze')
       const bad = frozen.filter((f) => {
         const duration = f.end - f.start
         const covered = explained.reduce((s, e) => s + overlapSec(f, e), 0)
@@ -173,7 +187,9 @@ export async function runRenderQc(i: RenderQcInput): Promise<RenderQcResult> {
       const vol = await volumeStats(i.renderPath)
       const silent = await detectSilence(i.renderPath, { minDuration: 0.5 })
       const silentSec = silent.reduce((s, x) => s + (x.end - x.start), 0)
-      const expectedSilent = plan ? i.analysis.ranges.silent.flatMap((r) => sourceRangeToOutputRanges(plan.cuts.map((c) => ({ start: c.start, duration: c.duration, trimStart: c.trimStart, trimEnd: c.trimEnd })), r.start, r.end)).reduce((s, x) => s + (x.end - x.start), 0) : 0
+      const expectedSilent = i.dubLines
+        ? Math.max(0, total - i.dubLines.reduce((s, x) => s + x.end - x.start, 0))
+        : plan ? rangesInOutput('silent').reduce((s, x) => s + (x.end - x.start), 0) : 0
       const ratio = silentSec / Math.max(0.1, total), expectedRatio = expectedSilent / Math.max(0.1, total)
       return ok(vol.meanDb !== null && vol.meanDb > T.deadAudioDb && ratio <= expectedRatio + T.maxSilentExcess, { ...vol, silentRatio: ratio, expectedSilentRatio: expectedRatio })
     }, to),
@@ -188,24 +204,27 @@ export async function runRenderQc(i: RenderQcInput): Promise<RenderQcResult> {
       // Compare the picture the viewer sees (the Screen DNA visual window) with the source region it was taken from:
       // a pre-composed source carries the same window; a raw source is cover-cropped into it (after any embedded crop).
       const composed = i.payload?.editorialPlan?.profile === 'wisdom-v1'
-      const src = await probe(i.sourceFile)
-      if (!src.width || !src.height) throw new Error('source dimensions unknown')
       const window = { x: DNA.center.x, y: DNA.center.y, width: DNA.center.w, height: DNA.center.h }
-      // raw source: the whole picture is FITTED into the window (no crop), so compare that fitted rectangle with it
-      const fit = composed ? null : windowFit(src.width, src.height, i.sourceFraming?.mode === 'embedded' ? i.sourceFraming.crop : null, DNA)
-      const win = fit ? fit.output : window
-      const srcRect = fit ? fit.source : window
       const outSig: Buffer[] = [], srcSig: Buffer[] = []
+      const dimensions = new Map<string, Awaited<ReturnType<typeof probe>>>()
+      const regions = []
       for (let k = 0; k < n; k++) {
+        const source = sourceFor(k)
+        const src = dimensions.get(source.file) ?? await probe(source.file)
+        dimensions.set(source.file, src)
+        if (!src.width || !src.height) throw new Error('source dimensions unknown')
+        const fit = composed ? null : windowFit(src.width, src.height, source.framing?.mode === 'embedded' ? source.framing.crop : null, DNA)
+        const win = fit?.output ?? window, srcRect = fit?.source ?? window
+        regions.push({ window: win, sourceRegion: srcRect })
         outSig.push(await regionSignature(i.renderPath, plan.cuts[k].start + probeAt[k], win))
-        srcSig.push(await regionSignature(i.sourceFile, plan.cuts[k].trimStart + probeAt[k], srcRect))
+        srcSig.push(await regionSignature(source.file, plan.cuts[k].trimStart + probeAt[k], srcRect))
       }
       const rows = outSig.map((o, k) => {
         const d = srcSig.map((s) => signatureDistance(o, s))
         const best = Math.min(...d.filter((_, j) => j !== k), Infinity)
         return { cut: k + 1, dist: Number(d[k].toFixed(1)), bestOther: Number.isFinite(best) ? Number(best.toFixed(1)) : null, ok: d[k] <= T.frameMatchMaxDist && !(best + T.frameMismatchMargin < d[k]) }
       })
-      return ok(rows.every((r) => r.ok), { window: win, sourceRegion: srcRect, rows })
+      return ok(rows.every((r) => r.ok), { ...regions[0], ...(i.sources ? { regions } : {}), rows })
     }, { timeoutMs: 240_000 }),
     () => runCheck('overlay.matches_manifest', true, async () => {
       if (captionOff) return ok(!(i.render.overlayEvents || []).length && i.render.assSha256 === null, { captionFeature: 'disabled', expectedCount: 0, renderedCount: (i.render.overlayEvents || []).length })

@@ -8,6 +8,7 @@ import { createJobStore } from '../lib/jobs/store.js'
 import { createBlockStore } from '../lib/jobs/blockStore.js'
 import { createJobsHttp } from '../lib/jobs/http.js'
 import { createMemoryBlobStore, sha256 } from '../lib/jobs/blobs.js'
+import { sourceRightsPath } from '../lib/jobs/sourcePublication.js'
 import { recipeRefError } from '../lib/jobs/recipeRef.js'
 import { RECIPES } from '../lib/jobs/recipes.js'
 import { PROFILES } from '../lib/jobs/profiles.js'
@@ -78,4 +79,59 @@ test('HTTP job_create: a verified pin creates the same Job as the legacy request
   assert.equal(pinned.json.job.id, legacy.json.job.id, 'same approved plan and key → same Job (no duplicate paid work)')
   assert.equal(await jobs(), 1)
   assert.equal((await blocks.bindingOf(legacy.json.job.id))!.recipeId, 'longform_script_approval', 'the existing enforced recipe still gates the job')
+})
+
+test('source-set intake is closed by default and requires an exact recipe, all rights and one cost approval', async () => {
+  const flag = process.env.TRACKER_SOURCE_SET_AUTO
+  const db = await createTestDb(), store = createJobStore(db), blocks = createBlockStore(db), blobs = createMemoryBlobStore()
+  const syncKey = 'fixture-source-set'.repeat(3), ws = sha256(syncKey)
+  const ids = ['src_fixture_set01', 'src_fixture_set02']
+  const recipeRef = refOf('source-explainer-short', 2)
+  const call = async (input: any = {}) => {
+    let status = 0, data: any
+    await createJobsHttp({ getStore: async () => store, getBlocks: async () => blocks, blobs,
+      sourceDetails: async id => ids.includes(id) ? { sha256: sha256(id) } : null,
+    })({
+      method: 'POST', headers: { 'x-sync-key': syncKey }, query: {},
+      body: { taskType: 'job_create', profile: 'source_shorts', sourceAssetId: ids[0],
+        idempotencyKey: 'source-set-fixture', budgetUsd: 2, input: { sourceAssetIds: ids, recipeRef, ...input } }
+    } as any, { setHeader() {}, status(code: number) { status = code; return this }, json(out: any) { data = out } } as any)
+    return { status, data }
+  }
+  try {
+    delete process.env.TRACKER_SOURCE_SET_AUTO
+    assert.equal((await call()).status, 400)
+    process.env.TRACKER_SOURCE_SET_AUTO = '1'
+    assert.equal((await call({ recipeRef: refOf('source-explainer-short') })).status, 400)
+    assert.equal((await call({ sourceAssetIds: [ids[0], ids[0]] })).status, 400)
+    const permission = { status: 'permission', creator: 'Fixture', scope: 'fixture use', evidence: 'fixture grant', permitsPublication: true }
+    await blobs.putJson(sourceRightsPath(ws, ids[0]), permission)
+    assert.equal((await call()).status, 400)
+    assert.equal((await store.listJobs(ws)).length, 0)
+    await blobs.putJson(sourceRightsPath(ws, ids[1]), permission)
+    const quote = await call()
+    assert.equal(quote.status, 402)
+    assert.equal(await store.getJobByIdempotencyKey(ws, 'source-set-fixture'), null)
+    const approved = { approvalId: quote.data.approval.approvalId, approvedUsd: quote.data.estimate.usd, costApproved: true }
+    assert.equal((await call({ ...approved, approvedUsd: 0.1 })).status, 402)
+    const started = await call(approved)
+    assert.equal(started.status, 201, JSON.stringify(started.data))
+    const job = await store.getJob(started.data.job.id)
+    assert.equal(job?.stage, 'ANALYZE')
+    assert.deepEqual(await blobs.getJson(job!.planRef!), {
+      schema: 'source-set-input/1', workspaceId: ws, sourceAssetIds: ids, sha256BySource: Object.fromEntries(ids.map(id => [id, sha256(id)])), recipeRef
+    })
+    assert.equal((await blocks.bindingOf(job!.id))?.recipeId, 'source_explainer_auto')
+    assert.equal((await call(approved)).data.job.id, job!.id)
+    assert.equal((await store.listJobs(ws)).length, 1)
+    // The recipe survives replacement of the intake blob with a compiled plan.
+    await db.query("UPDATE production_jobs SET status='WAITING_USER', wait_reason='BUDGET', plan_ref='plans/compiled.json' WHERE id=$1", [job!.id])
+    await assert.rejects(store.resumeJob({ jobId: job!.id, workspaceId: ws, budgetUsd: 2.01 }), { code: 'BUDGET_APPROVAL_REQUIRED' })
+    assert.equal((await store.getJob(job!.id))?.budgetUsd, 2)
+    assert.equal((await store.resumeJob({ jobId: job!.id, workspaceId: ws, budgetUsd: 2 })).status, 'QUEUED')
+
+  } finally {
+    if (flag === undefined) delete process.env.TRACKER_SOURCE_SET_AUTO
+    else process.env.TRACKER_SOURCE_SET_AUTO = flag
+  }
 })
