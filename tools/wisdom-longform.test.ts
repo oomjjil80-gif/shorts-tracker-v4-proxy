@@ -445,7 +445,7 @@ test('T9: Wisdom Shorts voice and cache identity are unchanged; legacy Longform 
     assert.equal(v, DEFAULT_VOICE_PROFILE); assert.equal(ttsCacheIdentity(v, '문장'), 'tts-v1|문장')
   }
   const gen = (await import('node:fs')).readFileSync(new URL('../worker/stages/generative.ts', import.meta.url), 'utf8')
-  assert.match(gen, /ak=sha256\(ttsCacheIdentity\(voice,b\.narration\)\)/); assert.match(gen, /au=await tts\(b\.narration,apiKey,voice\)/)
+  assert.match(gen, /ak=sha256\(ttsCacheIdentity\(voice,b\.narration\)\)/); assert.match(gen, /au=await generate\(i,'tts',\(\)=>tts\(b\.narration,apiKey,voice\)\)/)
 })
 
 test('Voice Profile choices: UI keys only (provider values live in voiceProfile.ts); auto picks ONE profile from the topic', () => {
