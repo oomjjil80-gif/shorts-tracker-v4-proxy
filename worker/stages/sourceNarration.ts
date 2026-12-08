@@ -34,7 +34,7 @@ export async function resolveSourceShortsNarration(o:{
   const plan:any=await blobs.getJson(job.planRef)
   if(!plan||plan.schema!=='job-plan/1'||plan.profile!=='source_shorts') throw new StageError('PLAN_INVALID','invalid source Shorts plan')
   const voice=plan?.variantPlan?.voiceover
-  const lines=Array.isArray(voice?.lines)?voice.lines.map((x:any)=>({
+  const lines: Array<{start: number; end: number; text: string}>=Array.isArray(voice?.lines)?voice.lines.map((x:any)=>({
     start:Number(x?.start), end:Number(x?.end), text:String(x?.text||'').trim()
   })).filter((x:any)=>Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.end>x.start&&x.text):[]
   if(!lines.length) return null
@@ -57,7 +57,11 @@ export async function resolveSourceShortsNarration(o:{
     }
     return null
   }
-  const timed=lines.map((x:any)=>({...x,outStart:sourceToOutput(x.start)})).filter((x:any)=>x.outStart!==null)
+  const outputClock = Array.isArray(plan.sourceAssetIds) && voice.timeDomain === 'output'
+  const timed=lines.map(x=>({...x,outStart:outputClock ? x.start : sourceToOutput(x.start)})).filter(x=>x.outStart!==null)
+  if (outputClock && timed.some((line, i) => line.start < 0 || line.end > total + 0.01 || (i > 0 && line.start < timed[i - 1].end - 0.01))) {
+    throw new StageError('PLAN_INVALID', 'invalid output-time narration for multiple sources')
+  }
   if(!timed.length) return null
   if(timed.some((x:any)=>x.text.length>160)) throw new StageError('NARRATION_TOO_LONG','a timed dub line exceeds 160 characters')
 
@@ -65,12 +69,13 @@ export async function resolveSourceShortsNarration(o:{
   // different edit length (e.g. only the last CUT differs) are a different track. The pre-versioned key is still honoured when the
   // stored track already has this exact length, so earlier paid output is reused instead of being bought again.
   const linesKey=JSON.stringify(timed.map((x:any)=>[Number(x.outStart.toFixed(2)),x.text]))
+  const outputIdentity = outputClock ? JSON.stringify({ plan: job.planRef, lines: timed.map(line => [line.start, line.end, line.text]) }) : ''
   const legacyKey=sha256(`source-shorts-tts-timed-v1|${GENERAL_SHORTS_DEFAULT_VOICE_PROFILE.id}|${linesKey}`)
-  const cacheKey=sha256(`source-shorts-tts-timed-v2|${GENERAL_SHORTS_DEFAULT_VOICE_PROFILE.id}|${total.toFixed(3)}|${linesKey}`)
+  const cacheKey=sha256(`source-shorts-tts-timed-v2|${GENERAL_SHORTS_DEFAULT_VOICE_PROFILE.id}|${total.toFixed(3)}|${linesKey}${outputIdentity ? `|${outputIdentity}` : ''}`)
   const cachePath=`source-shorts-cache/tts-timed/${cacheKey}.json`
   let meta:any=await blobs.getJson(cachePath).catch(()=>null)
   let bytes:Buffer|null=meta?.ref?await blobs.getBytes(meta.ref).catch(()=>null):null
-  if(!bytes){
+  if(!bytes && !outputClock){
     const old:any=await blobs.getJson(`source-shorts-cache/tts-timed/${legacyKey}.json`).catch(()=>null)
     const oldBytes:Buffer|null=old?.ref?await blobs.getBytes(old.ref).catch(()=>null):null
     if(oldBytes){
@@ -100,7 +105,7 @@ export async function resolveSourceShortsNarration(o:{
         const duration=Number(info.duration||0)
         if(!(duration>0)) throw new StageError('NARRATION_INVALID',`timed dub line ${i+1} has invalid duration`)
         const nextStart=i+1<timed.length?Number(timed[i+1].outStart):total
-        const available=Math.max(0.35,nextStart-Number(line.outStart))
+        const available=outputClock ? Math.min(line.end, nextStart) - line.start : Math.max(0.35,nextStart-Number(line.outStart))
         if(duration>available+0.2) throw new StageError('NARRATION_TOO_LONG',`timed dub line ${i+1} (${duration.toFixed(2)}s) exceeds its ${available.toFixed(2)}s slot`)
         inputs.push('-i',p)
         const delay=Math.max(0,Math.round(Number(line.outStart)*1000))

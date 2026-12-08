@@ -43,7 +43,7 @@
     },
     {
       "recipeId": "source-explainer-short",
-      "recipeVersion": 1
+      "recipeVersion": 2
     }
   ],
   "recipes": [
@@ -830,6 +830,98 @@
         "browser-source": {
           "entry": "simple-v2-source",
           "output": "video"
+        }
+      },
+      "layoutRef": {
+        "id": "source-editorial",
+        "version": 1
+      },
+      "inputs": [
+        "headlineLines",
+        "cuts",
+        "approvedDialogue"
+      ],
+      "output": {
+        "format": "mp4",
+        "duration": "cut-timeline"
+      },
+      "stages": [
+        {
+          "step": 1,
+          "mode": "required",
+          "output": "editorialPlan"
+        },
+        {
+          "step": 2,
+          "mode": "required",
+          "output": "approvedDialogue",
+          "requires": [
+            "editorialPlan"
+          ]
+        },
+        {
+          "step": 3,
+          "mode": "skip",
+          "reason": "기존 CUT 편집 구성 사용"
+        },
+        {
+          "step": 4,
+          "mode": "skip",
+          "reason": "등록된 원본 동영상 사용"
+        },
+        {
+          "step": 5,
+          "mode": "conditional",
+          "output": "audioReady",
+          "requires": [
+            "approvedDialogue"
+          ],
+          "when": "narrationSelected"
+        },
+        {
+          "step": 6,
+          "mode": "required",
+          "output": "reviewedVideo",
+          "requires": [
+            "editorialPlan",
+            "approvedDialogue"
+          ]
+        },
+        {
+          "step": 7,
+          "mode": "required",
+          "output": "publishPackReady",
+          "requires": [
+            "reviewedVideo"
+          ]
+        }
+      ],
+      "policyRefs": {
+        "rights": "all-used-sources",
+        "paid": "explicit-approval",
+        "storage": "episode-versioned"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "recipeId": "source-explainer-short",
+      "recipeVersion": 2,
+      "select": {
+        "channelKey": "senior_longform",
+        "platform": "youtube-shorts",
+        "subtype": "source-explainer"
+      },
+      "defaultRoute": "browser-source",
+      "routes": {
+        "browser-source": {
+          "entry": "simple-v2-source",
+          "output": "video"
+        },
+        "server-job": {
+          "entry": "server-job",
+          "output": "video",
+          "profile": "source_shorts",
+          "recipe": "source_explainer_auto"
         }
       },
       "layoutRef": {

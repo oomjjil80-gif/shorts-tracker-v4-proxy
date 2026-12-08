@@ -2,6 +2,7 @@ import { provider402 } from './assetRecovery.js'
 import { isWisdomShorts } from './profiles.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Queryable, SqlDb } from './db.js'
+import { SOURCE_SET_PREFIX } from './sourceSet.js'
 import { firstStage, nextStage } from './pipeline.js'
 import { PIPELINES } from './pipeline.js'
 import { JobError, LeaseLostError, WAIT_REASONS, type Job, type JobStage, type StageRun, type StageRunKind, type WaitReason } from './types.js'
@@ -85,7 +86,7 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
         if (act.rows[0]) return { job: mapJob(act.rows[0]), created: false }
       }
       const hasPlan = !!input.planRef
-      const stage = firstStage(input.profile, hasPlan)
+      const stage = firstStage(input.profile, hasPlan && !(input.profile === 'source_shorts' && input.planRef?.startsWith(SOURCE_SET_PREFIX)))
       const requestHash = createHash('sha256').update(input.requestFingerprint ?? `${input.profile}|${input.sourceAssetId}`).digest('hex')
       const id = `job_${randomUUID()}`
       const insertSql = `INSERT INTO production_jobs (id, workspace_id, profile, source_asset_id, reference_profile_ref, status, stage, idempotency_key, request_hash, budget_usd, plan_rev, plan_ref, created_at, updated_at)
@@ -588,6 +589,7 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
           const entry = (qc.rows[0].result_json?.variants || []).find((v: any) => v?.manifestHash === input.manifestHash)
           // Reference conformance is a mandatory server-owned gate and is never bypassed by a manual override.
           if (entry?.referenceGate && entry.referenceGate.decision !== 'PASS') throw new JobError('QC_NOT_PASSED', 'reference conformance has not passed')
+          if (entry?.multiSource && entry.publishable !== true) throw new JobError('QC_NOT_PASSED', 'multi-source QC has not passed')
           gatePass = entry?.publishable === true
         } else gatePass = runs.rows[0].result_json?.gate?.decision === 'PASS' || (runs.rows[0].result_json?.variants || []).find((v: any) => v?.manifestHash === input.manifestHash)?.gate?.decision === 'PASS'
         const reason = String(input.override?.reason || '').trim()

@@ -79,7 +79,7 @@ export const windowLineFilter = (line: string) => { const m = WINDOW_LINE.exec(l
 
 // ---- execution receipts (recorded by ASSET / RENDER; verified by QC) ----
 export type AssetGeometryReceipt = { schema: 'screen-dna-receipt/1'; stage: 'ASSET'; jobId: string; attempt: number; contract: ScreenDna; segmentFilter: string; segmentArgv: string[]; segments: Array<{ beatId: string; imageSha256: string; durationSec: number }>; outputSha256: string; outputRef: string }
-export type RenderGeometryReceipt = { schema: 'screen-dna-receipt/1'; stage: 'RENDER'; jobId: string; attempt: number; contract: ScreenDna; composer?: 'asset' | 'render'; manifestHash: string; sourceSha256: string; sourceWidth: number | null; sourceHeight: number | null; filterGraphSha256: string; videoFilters: string[]; renderHash: string }
+export type RenderGeometryReceipt = { schema: 'screen-dna-receipt/1'; stage: 'RENDER'; jobId: string; attempt: number; contract: ScreenDna; composer?: 'asset' | 'render'; manifestHash: string; sourceSha256: string; sourceWidth: number | null; sourceHeight: number | null; filterGraphSha256: string; videoFilters: string[]; renderHash: string; cutSources?: Array<{ id: string; sha256: string }> }
 export const renderVideoFilters = (graph: string) => graph.split(';').map((l) => l.trim()).filter((l) => /^\[\d+:v\]/.test(l))
 export const filterGraphSha256 = (graph: string) => sha(graph)
 
@@ -140,9 +140,10 @@ export type ScreenDnaInput = {
   composer?: 'asset' | 'render'
   dna?: ScreenDna
   sourceFile: string; sourceSha256: string | null
+  cutSources?: readonly { id: string; file: string; sha256: string }[]
   renderPath: string; renderBytesSha256: string; output: { width: number | null; height: number | null }
   variant: { manifestHash: string; renderHash: string; geometryReceipt?: RenderGeometryReceipt | null }
-  manifest: { manifestHash?: string; identity?: Array<{ sha256?: string | null }>; payload: any } | null
+  manifest: { manifestHash?: string; identity?: Array<{ sourceAssetId?: string; sha256?: string | null }>; payload: any } | null
   renderRun: { attempt: number } | null
   assetRun: { attempt: number; result: any } | null
   assetManifest: { items?: Array<{ beatId: string; durationSec: number; image?: { ref?: string; sha256?: string } }> } | null
@@ -167,6 +168,8 @@ export async function geometryContractCheck(i: ScreenDnaInput): Promise<CheckRes
       if (rr.renderHash !== i.variant.renderHash || rr.renderHash !== i.renderBytesSha256) bind.push('render.receipt.renderHash != rendered bytes')
       if (rr.manifestHash !== i.variant.manifestHash) bind.push('render.receipt.manifestHash != variant manifest')
       if (!i.sourceSha256 || rr.sourceSha256 !== i.sourceSha256) bind.push('render.receipt.sourceSha256 != resolved source')
+      if (i.cutSources && (rr.cutSources?.length !== i.cutSources.length || rr.videoFilters?.length !== i.cutSources.length ||
+          i.cutSources.some((s, k) => rr.cutSources?.[k].id !== s.id || rr.cutSources?.[k].sha256 !== s.sha256))) bind.push('render.receipt.cutSources != verified CUT sources')
       const lines = rr.videoFilters || []
       const diffs = lines.length ? lines.flatMap((l) => windowLineDiffs(l, dna)) : ['render.videoFilters.missing']
       return st(id, diffs.length || bind.length ? 'FAIL' : 'PASS', { contract: dna, composer: 'render', videoFilters: lines, diffs, binding: bind })
@@ -236,7 +239,7 @@ function windowEvidence(i: ScreenDnaInput, cuts: Array<{ start: number; duration
       if (!vf) return { unknown: `cut ${k + 1}: recorded video filter is not re-executable` }
       const t = c.start + Math.min(0.5, c.duration / 2), srcT = c.trimStart + (t - c.start)
       const [out] = await decodeGray(i.renderPath, t, 1, i.signal)
-      const r = await runOk(['-ss', Math.max(0, srcT - 2 / FPS).toFixed(3), '-i', i.sourceFile, '-frames:v', '5', '-vf', `${vf},format=gray`, '-f', 'rawvideo', '-'], { signal: i.signal, timeoutMs: 120_000 })
+      const r = await runOk(['-ss', Math.max(0, srcT - 2 / FPS).toFixed(3), '-i', i.cutSources?.[k].file ?? i.sourceFile, '-frames:v', '5', '-vf', `${vf},format=gray`, '-f', 'rawvideo', '-'], { signal: i.signal, timeoutMs: 120_000 })
       const exp = splitFrames(r.stdout)
       if (!out || !exp.length) return { unknown: `frames at ${t.toFixed(2)}s could not be decoded` }
       // captions / effects drawn over the visual window are masked out of the picture comparison too
@@ -432,8 +435,12 @@ export async function outputIdentityCheck(i: ScreenDnaInput): Promise<CheckResul
     if (i.output.width !== dna.canvas.w || i.output.height !== dna.canvas.h) p.push(`output ${i.output.width}x${i.output.height} != ${dna.canvas.w}x${dna.canvas.h}`)
     if (i.renderBytesSha256 !== i.variant.renderHash) p.push('render bytes != variant renderHash')
     if (i.manifest.manifestHash !== i.variant.manifestHash) p.push('manifest != variant manifestHash')
-    const ids = (i.manifest.identity || []).map((x) => x?.sha256)
-    if (!ids.length || ids.some((s) => s !== i.sourceSha256)) p.push('manifest source identity != resolved source')
+    const ids = i.manifest.identity ?? []
+    if (i.cutSources) {
+      const expected = new Map(i.cutSources.map(s => [s.id, s.sha256]))
+      if (ids.length !== expected.size || new Set(ids.map(s => s.sourceAssetId)).size !== expected.size ||
+          ids.some(s => !s.sourceAssetId || !s.sha256 || expected.get(s.sourceAssetId) !== s.sha256)) p.push('manifest source identities != resolved CUT sources')
+    } else if (!ids.length || ids.some(s => s.sha256 !== i.sourceSha256)) p.push('manifest source identity != resolved source')
     const assetSource = i.assetRun?.result?.source?.sha256
     if (i.assetRun && assetSource !== i.sourceSha256) p.push('latest ASSET source != resolved source pointer')
     return st(id, p.length ? 'FAIL' : 'PASS', { canvas: i.output, renderHash: i.variant.renderHash, manifestHash: i.variant.manifestHash, sourceSha256: i.sourceSha256, problems: p })

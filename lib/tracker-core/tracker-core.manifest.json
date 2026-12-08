@@ -24,7 +24,7 @@
   "goldenFixtureSha256": "68a1339484ade4ceb8e31c11252df84c5c3c3023ac7b42a60a06ddff3266955d",
   "productionRecipes": {
     "files": {
-      "contracts/production-recipes/v1/catalog.json": "9c908a18c153540e1605de9568514547ce5fe1a54440ec2bb276e76726984f72",
+      "contracts/production-recipes/v1/catalog.json": "85c10e302919c60cc737b42fd21dd6ba90e3090e508eae17cdff3a0ffe5b9301",
       "js_v420a12/recipeCatalog.mjs": "86b8c9d5c119d6fc8b233f9076f009c5b691358fd71b8a336e4a930bbdeb1245"
     },
     "versions": {
@@ -39,7 +39,8 @@
       "recipe/wisdom-text-compare@1": "5c9cba266e36d5e4dc123d6b807ae762fcc1d1d5304f411d0925fe78473e08f0",
       "recipe/wisdom-shorts@1": "5bc9e798f7d404bbc3a31fa11a1035121a24dc7d085977ad3403766d21250abe",
       "recipe/wisdom-longform@1": "9f46dd8abf774aa5cf49d32b974a28a82f896b699efb4eccadba4f12273b8bae",
-      "recipe/source-explainer-short@1": "bd9fb8a5e859d946a2e8343f3c8346f4fc0d2e2c164e8ef6dfd0fbd468fc1e5a"
+      "recipe/source-explainer-short@1": "bd9fb8a5e859d946a2e8343f3c8346f4fc0d2e2c164e8ef6dfd0fbd468fc1e5a",
+      "recipe/source-explainer-short@2": "af96374b1e5afe2dfedc8a7779ce3b8b628d515b6efa7176ca2718f58d5e906a"
     }
   }
 }

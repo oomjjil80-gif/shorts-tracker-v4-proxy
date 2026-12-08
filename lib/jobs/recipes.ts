@@ -3,6 +3,7 @@
 // type is adding an entry here — there is no per-content engine.
 import { createHash } from 'node:crypto'
 import { BLOCK_IDS, BLOCKS, recipeErrors, type BlockId, type ContentRecipe } from './recipe.js'
+import { SOURCE_SET_RECIPE } from './sourceSet.js'
 import { PROFILES } from './profiles.js'
 import type { JobStage } from './types.js'
 
@@ -24,6 +25,16 @@ const compat = (profile: string): [string, RecipeBinding] => [`legacy_${profile}
 export const RECIPES: Readonly<Record<string, RecipeBinding>> = Object.freeze({
   // the six existing profiles keep their stage flow (no new gate): the recipe only records that they are legacy
   ...Object.fromEntries(Object.keys(PROFILES).map(compat)),
+  [SOURCE_SET_RECIPE]: {
+    recipe: {
+      id: SOURCE_SET_RECIPE,
+      // API admission records the explicit budget approval; ANALYZE supplies the registered clips.
+      provides: ['packaging', 'assets'],
+      steps: [{ block: 'SCRIPT' }, { block: 'RENDER' }]
+    },
+    stageBlocks: { PLAN: 'SCRIPT', RENDER: 'RENDER' },
+    enforced: true, profiles: ['source_shorts']
+  },
   // 지혜/야담 쇼츠 with a script check: the script (PLAN) is written first, then NOTHING paid (images, voice, render) runs
   // until the user approves exactly that script. Same Profile, same modules.
   longform_script_approval: {

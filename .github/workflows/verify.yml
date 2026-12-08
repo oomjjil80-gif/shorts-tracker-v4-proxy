@@ -107,7 +107,10 @@ jobs:
           # Source publication also exercises the shared upload-text route.
           SOURCE_PUBLICATION_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(http|sourcePublication)[.]ts|worker/stages/finish[.]ts|tools/(jobs-api|p1-pipeline|source-publication-gate)[.]test[.]ts|[.]github/workflows/verify[.]yml)$' || true)"
           RECIPE_CATALOG_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/production-recipes/(catalog[.]json|frontend-source[.]json|recipeCatalog[.]mjs|readCatalog[.]mjs)|lib/tracker-core/tracker-core[.]manifest[.]json|tools/(sync-tracker-core[.]mjs|production-recipe-catalog[.]test[.]mjs)|[.]github/workflows/verify[.]yml)$' || true)"
-          if [ -z "$RECIPE_CATALOG_OTHER" ] && grep -qx 'tools/production-recipe-catalog.test.mjs' <<< "$CHANGED"; then
+          SOURCE_SET_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(http|recipeRef|recipes|sourceSet|store)[.]ts|lib/media/(aiPlanner|ffmpeg|qc|screenDna)[.]ts|worker/stages/(analyze|autoQc|plan|render|sourceNarration|sourceSet)[.]ts|lib/production-recipes/(catalog|frontend-source)[.]json|lib/tracker-core/tracker-core[.]manifest[.]json|tools/(multi-source-pipeline|recipe-ref|production-recipe-catalog)[.]test[.](ts|mjs)|[.]github/workflows/verify[.]yml)$' || true)"
+          if [ -z "$SOURCE_SET_OTHER" ] && grep -qx 'tools/multi-source-pipeline.test.ts' <<< "$CHANGED"; then
+            echo "mode=source-set" >> "$GITHUB_OUTPUT"
+          elif [ -z "$RECIPE_CATALOG_OTHER" ] && grep -qx 'tools/production-recipe-catalog.test.mjs' <<< "$CHANGED"; then
             echo "mode=recipe-catalog" >> "$GITHUB_OUTPUT"
           elif [ -z "$SOURCE_PUBLICATION_OTHER" ] && grep -qx 'lib/jobs/sourcePublication.ts' <<< "$CHANGED"; then
             echo "mode=source-publication" >> "$GITHUB_OUTPUT"
@@ -184,6 +187,9 @@ jobs:
             node tools/sync-tracker-core.mjs --check --recipes-only
           fi
           npx tsx --test tools/production-recipe-catalog.test.mjs tools/tracker-core.test.ts
+      - name: Verify source-set admission, real FFmpeg QC and single-source compatibility (offline)
+        if: steps.scope.outputs.mode == 'source-set'
+        run: timeout 8m npx tsx --test tools/multi-source-pipeline.test.ts tools/recipe-ref.test.ts tools/source-publication-gate.test.ts tools/source-shorts-narration.test.ts tools/p1-pipeline.test.ts tools/jobs-api.test.ts tools/recipe-contract.test.ts
       - name: Verify source publication, Job API, and existing router contracts (offline)
         if: steps.scope.outputs.mode == 'source-publication'
         run: timeout 8m npx tsx --test tools/jobs-api.test.ts tools/p1-pipeline.test.ts tools/source-publication-gate.test.ts tools/story-routing.test.ts
