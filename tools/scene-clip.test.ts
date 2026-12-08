@@ -3,7 +3,7 @@ import test from 'node:test'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {createMemoryBlobStore} from '../lib/jobs/blobs.js'
-import {clipExecutor,clipHttp,clipTerms} from '../lib/jobs/sceneClip.js'
+import {clipExecutor,clipHttp,clipTerms,currentClipTerms} from '../lib/jobs/sceneClip.js'
 import {createJobStore} from '../lib/jobs/store.js'
 import {runOnce} from '../worker/runJob.js'
 import {createTestDb} from './testDb.js'
@@ -210,4 +210,54 @@ test('the quote waits for a confirmed locked cloud snapshot without relaxing MAS
     await assert.rejects(clipHttp(store,blobs,ws,request),{code:'BAD_REQUEST'})
   }
   assert.equal(await store.getJobByIdempotencyKey(),undefined)
+})
+
+test('12: the approval is bound to the server model, adapter and price version, not just the amount',async()=>{
+  const terms=currentClipTerms()
+  assert.match(terms.priceVersion,/^clip-rates\/[0-9a-f]{12}$/)
+  const {blobs,store}=await fixture()
+  let approval:any
+  await assert.rejects(clipHttp(store,blobs,ws,input,undefined,terms),(e:any)=>{approval=e.extra;return e.code==='COST_APPROVAL_REQUIRED'})
+  assert.deepEqual(approval.estimate.terms,terms,'the quote shows the version the user is approving')
+  const approved={...input,costApproved:true,approvedUsd:approval.estimate.usd,approvalId:approval.approval.approvalId}
+  // same amount, different model / adapter / price table => a different offer: re-approval, no Job
+  for(const other of [{...terms,modelId:'other-model'},{...terms,adapterVersion:'adapter/2'},{...terms,priceVersion:'clip-rates/000000000000'}])
+    await assert.rejects(clipHttp(store,blobs,ws,approved,undefined,other),{code:'APPROVAL_MISMATCH'})
+  assert.equal(await store.getJobByIdempotencyKey(),undefined,'no Job without a matching approval')
+  await clipHttp(store,blobs,ws,approved,undefined,terms)
+  const job=await store.getJobByIdempotencyKey()
+  assert.deepEqual((await blobs.getJson<any>(job.planRef)).terms,terms,'the plan keeps the approved version')
+})
+test('12: the worker never submits under a version other than the approved one, but still recovers stored output',async()=>{
+  const {blobs,job}=await setup()
+  const ctx:any={job,blobs,signal:new AbortController().signal}
+  const swapped=clipExecutor(async()=>assert.fail('a changed model/price version must not call the provider'),'mock',()=>({...currentClipTerms(),priceVersion:'clip-rates/changed00000'}))
+  await assert.rejects(swapped.run(ctx),{code:'CLIP_TERMS'})
+  const key='scene-clips/w/job1.mp4'
+  await blobs.putBytes(key,fakeMp4,'video/mp4')
+  assert.equal((await swapped.run(ctx)).outputRef,key,'a stored result is still readable')
+})
+test('12: an older approval whose model is no longer current is look-up only: stored output and operation stay readable, no new submission',async()=>{
+  const {blobs,job}=await setup()
+  const plan=await blobs.getJson<any>(job.planRef)
+  await blobs.putJson(job.planRef,{...plan,terms:undefined,spec:{...plan.spec,model:'retired-video-model'}},{overwrite:true})
+  const ctx:any={job,blobs,signal:new AbortController().signal}
+  const none=clipExecutor(async()=>assert.fail('no provider call for a retired-model approval'),'mock')
+  await assert.rejects(none.run(ctx),{code:'CLIP_BUDGET'})
+})
+test('12: an older approval whose model is no longer current can still look up an existing operation and stored result',async()=>{
+  const {blobs,job}=await setup()
+  const plan=await blobs.getJson<any>(job.planRef)
+  await blobs.putJson(job.planRef,{...plan,terms:undefined,spec:{...plan.spec,model:'retired-video-model'}},{overwrite:true})
+  const ctx:any={job,blobs,signal:new AbortController().signal}
+  // an operation that was already submitted can still be looked up (GET only, never a new POST)
+  await blobs.putJson('scene-clips/w/job1.operation','op-old')
+  const seen:string[]=[]
+  const lookup=clipExecutor(async(url,opts)=>{seen.push((opts?.method||'GET')+' '+String(url));return Response.json({steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:fakeMp4.toString('base64')}]}]})},'mock')
+  const done=await lookup.run(ctx)
+  assert.deepEqual(seen,['GET https://generativelanguage.googleapis.com/v1beta/interactions/op-old'])
+  assert.ok(done.outputRef)
+  // a stored result is returned with zero calls
+  const stored=clipExecutor(async()=>assert.fail('stored output needs no call'),'mock')
+  assert.equal((await stored.run(ctx)).outputRef,done.outputRef)
 })
