@@ -103,3 +103,26 @@ test('rejects another video and prevents CDN redirects to an arbitrary server', 
     registerSourceAsset: async () => { assert.equal(uploaded, true); throw new Error('registry unavailable') }
   }), /registry unavailable/)
 })
+
+const noaa = 'https://oceanexplorer.noaa.gov/wp-content/uploads/2025/04/ex1402-dumbo-640x360-2.mp4'
+test('NOAA official MP4 is fetched directly (no Cobalt); other hosts, paths, schemes and redirects stay refused', async () => {
+  const requests: string[] = []
+  let saved: Buffer | undefined
+  const base = { ...assetDeps, env: {}, resolveDouyin: async () => assert.fail('no resolver'),
+    put: async (_p: string, body: any) => { saved = body; return { url: 'https://example.invalid/blob' } as any } }
+  const result = await collectSource({ sourceUrl: noaa }, { ...base, fetch: async (url: any) => { requests.push(String(url)); return new Response(mp4) } })
+  assert.deepEqual(requests, [noaa]); assert.deepEqual(saved, mp4)
+  assert.equal(result.source?.originalUrl, noaa); assert.equal(result.source?.platform, 'oceanexplorer.noaa.gov')
+  for (const bad of ['https://oceanexplorer.noaa.gov/page.html', 'http://oceanexplorer.noaa.gov/a.mp4', 'https://noaa.gov/a.mp4', 'https://evil.example/a.mp4',
+    'https://oceanexplorer.noaa.gov.evil.example/a.mp4', 'https://oceanexplorer.noaa.gov:8443/a.mp4', 'https://user@oceanexplorer.noaa.gov/a.mp4']) {
+    await assert.rejects(collectSource({ sourceUrl: bad }, { ...base, fetch: async () => assert.fail('must not fetch') }), /unsupported source host/, bad)
+  }
+  await assert.rejects(collectSource({ sourceUrl: noaa }, { ...base, fetch: async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/a.mp4' } }) }), /unsupported source host/)
+  await assert.rejects(collectSource({ sourceUrl: noaa }, { ...base, fetch: async () => new Response(Buffer.from('<html>not a video</html>')) }), /not an MP4/)
+})
+
+test('an empty media body is a coded failure, never a registered source', async () => {
+  await assert.rejects(readSourceBytes(new Response(new Uint8Array(0)), 100), (e: any) => e.code === 'SOURCE_MEDIA_EMPTY')
+  await assert.rejects(collectSource({ sourceUrl: noaa }, { ...assetDeps, env: {}, resolveDouyin: async () => assert.fail('x'),
+    fetch: async () => new Response(new Uint8Array(0)), put: async () => assert.fail('nothing to store') }), /empty/)
+})

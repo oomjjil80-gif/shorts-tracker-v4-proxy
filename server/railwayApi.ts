@@ -8,6 +8,7 @@ import { storageBackend } from '../lib/objectStorage.js'
 import { createMaterials, createMaterialsHttp } from '../lib/materials/intake.js'
 import { createVercelJobBlobStore } from '../lib/jobs/blobs.js'
 import { localSourceImport } from '../lib/localSourceImport.js'
+import { sourceUpload } from '../lib/sourceUpload.js'
 
 const app = express()
 
@@ -50,6 +51,14 @@ app.use('/api/source-file', (req, res, next) => {
   if (req.method === 'OPTIONS') { res.sendStatus(204); return }
   next()
 })
+// 원본 MP4 직접 등록(휴대폰 파일): 기존 Source Asset Registry·R2 저장 경로를 그대로 쓴다.
+app.use('/api/source-upload', (req, res, next) => {
+  setCors(req, res)
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sync-Key')
+  if (req.method === 'OPTIONS') { res.sendStatus(204); return }
+  next()
+})
+app.post('/api/source-upload', route(sourceUpload))
 app.get('/api/source-file/:episodeId', route(localSourceImport))
 app.post('/api/source-file/:episodeId', route(localSourceImport))
 // 소재 보관함 auto intake (scheduled GPT -> R2 materials/v1/production/) and the browser's read

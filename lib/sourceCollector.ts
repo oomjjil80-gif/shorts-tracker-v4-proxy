@@ -5,6 +5,8 @@ import { probeSourceMedia } from './sourceMediaMetadata.js'
 import { registerSourceAsset } from './sourceAssetRegistry.js'
 
 const SOURCE_HOSTS = new Set(['instagram.com','www.instagram.com','tiktok.com','www.tiktok.com','vm.tiktok.com','reddit.com','www.reddit.com','v.redd.it','x.com','www.x.com','twitter.com','www.twitter.com','youtube.com','www.youtube.com','youtu.be','facebook.com','www.facebook.com','fb.watch','bilibili.com','www.bilibili.com','xiaohongshu.com','www.xiaohongshu.com','douyin.com','www.douyin.com','v.douyin.com'])
+// Official public MP4 files fetched directly (no Cobalt): exact hosts, https, a .mp4 path. Never a general allowlist entry.
+const DIRECT_MP4_HOSTS = new Set(['oceanexplorer.noaa.gov'])
 const defaults = { fetch, put, resolveDouyin, probeSourceMedia, registerSourceAsset, env: process.env }
 type Dependencies = typeof defaults
 
@@ -14,7 +16,7 @@ export async function readSourceBytes(response: globalThis.Response, max: number
     await response.body?.cancel()
     throw new Error('source media exceeds size limit')
   }
-  if (!response.body) throw new Error('source media is empty')
+  if (!response.body) throw Object.assign(new Error('source media is empty'), { code: 'SOURCE_MEDIA_EMPTY' })
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let bytes = 0
@@ -27,7 +29,7 @@ export async function readSourceBytes(response: globalThis.Response, max: number
       chunks.push(value)
     }
   } finally { reader.releaseLock() }
-  if (!bytes) throw new Error('source media is empty')
+  if (!bytes) throw Object.assign(new Error('source media is empty'), { code: 'SOURCE_MEDIA_EMPTY' })
   return Buffer.concat(chunks, bytes)
 }
 
@@ -35,7 +37,8 @@ export async function collectSource(body: any, deps: Dependencies = defaults) {
   const raw = String(body?.sourceUrl || '').trim()
   if (!raw) throw new Error('sourceUrl is required')
   const src = new URL(raw)
-  if (src.protocol !== 'https:' || src.username || src.password || src.port || !SOURCE_HOSTS.has(src.hostname.toLowerCase())) {
+  const direct = DIRECT_MP4_HOSTS.has(src.hostname.toLowerCase()) && /\.mp4$/i.test(src.pathname)
+  if (src.protocol !== 'https:' || src.username || src.password || src.port || (!direct && !SOURCE_HOSTS.has(src.hostname.toLowerCase()))) {
     throw new Error('unsupported source host')
   }
   const douyin = src.hostname === 'douyin.com' || src.hostname.endsWith('.douyin.com')
@@ -43,7 +46,12 @@ export async function collectSource(body: any, deps: Dependencies = defaults) {
   let resolver = '', resolveMs = 0, sourceTitle = ''
   let mediaHeaders: Record<string, string>
 
-  if (douyin) {
+  if (direct) {
+    if (src.protocol !== 'https:' || src.username || src.password || src.port || src.hash) throw new Error('unsupported source host')
+    mediaUrl = src.toString()
+    mediaTitle = decodeURIComponent(src.pathname.split('/').pop() || '')
+    mediaHeaders = { Accept: 'video/mp4,*/*' }
+  } else if (douyin) {
     const result = await deps.resolveDouyin(src.href)
     mediaUrl = result.mediaUrl
     mediaTitle = result.filename
@@ -93,19 +101,31 @@ export async function collectSource(body: any, deps: Dependencies = defaults) {
       if (!location) throw new Error('invalid Douyin media redirect')
       mediaUrl = new URL(location, mediaUrl).href
     }
+  } else if (direct) {
+    // A redirect may only stay on the same official host.
+    const signal = AbortSignal.timeout(60_000)
+    for (let redirects = 0; ; redirects++) {
+      response = await deps.fetch(mediaUrl, { headers: mediaHeaders, redirect: 'manual', signal })
+      if (![301, 302, 303, 307, 308].includes(response.status)) break
+      await response.body?.cancel()
+      const next = new URL(response.headers.get('location') || '', mediaUrl)
+      if (redirects >= 3 || next.protocol !== 'https:' || next.hostname.toLowerCase() !== src.hostname.toLowerCase()) throw new Error('unsupported source host')
+      mediaUrl = next.href
+    }
   } else {
     response = await deps.fetch(mediaUrl, { headers: mediaHeaders, redirect: 'follow' })
   }
   const limit = Number(deps.env.SOURCE_COLLECTOR_MAX_BYTES || 150 * 1024 * 1024)
   const max = Number.isFinite(limit) && limit > 0 ? limit : 150 * 1024 * 1024
   const buf = await readSourceBytes(response, max)
+  if (direct && (buf.length < 12 || buf.toString('ascii', 4, 8) !== 'ftyp')) throw new Error('Official media response is not an MP4 file')
   if (douyin && (buf.length < 12 || buf.toString('ascii', 4, 8) !== 'ftyp')) {
     throw new Error('Douyin media response is not an MP4 file')
   }
   const id = randomUUID()
   const filename = String(mediaTitle || ('source-' + id + '.mp4')).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 160)
   const path = 'source-collector/' + new Date().toISOString().slice(0, 10) + '/' + id + '-' + filename
-  const contentType = douyin ? 'video/mp4' : response.headers.get('content-type') || 'video/mp4'
+  const contentType = douyin || direct ? 'video/mp4' : response.headers.get('content-type') || 'video/mp4'
   const metadata = await deps.probeSourceMedia(buf)
   const blob = await deps.put(path, buf, { access: 'private', addRandomSuffix: false, contentType })
   const source = await deps.registerSourceAsset({
