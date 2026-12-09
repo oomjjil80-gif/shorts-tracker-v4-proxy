@@ -7,11 +7,15 @@ import { join } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { open } from 'node:fs/promises'
-import { putFile } from './objectStorage.js'
+import { createHash as sha, } from 'node:crypto'
+import { list, putFile } from './objectStorage.js'
 import { registerSourceAsset } from './sourceAssetRegistry.js'
 import { probeSourceFile } from './sourceMediaMetadata.js'
 
-const defaults = { putFile, registerSourceAsset, probeSourceFile, env: process.env }
+// The same workspace identity as episode sync and the Jobs API: sha256(X-Sync-Key). A key is accepted only when that workspace already
+// holds synced data (tracker-sync/<hash>/...), exactly the proof the existing source-file import requires; a made-up key is refused.
+const workspaceExists = async (key: string) => (await list({ prefix: `tracker-sync/${sha('sha256').update(key).digest('hex')}/`, limit: 1 })).blobs.length > 0
+const defaults = { putFile, registerSourceAsset, probeSourceFile, workspaceExists, env: process.env }
 type Dependencies = typeof defaults
 
 // The browser sends the MP4 the user downloaded (phone storage). The official page it came from is only recorded as
@@ -21,7 +25,11 @@ export async function sourceUpload(req: Request, res: Response, deps: Dependenci
   res.setHeader('Cache-Control', 'private, no-store')
   const fail = (status: number, code: string, message: string) => res.status(status).json({ ok: false, error: { code, message } })
   if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'POST만 지원합니다.')
-  if ((req.get('x-sync-key')?.trim() || '').length < 24) return fail(401, 'UNAUTHORIZED', '유효한 X-Sync-Key가 필요합니다.')
+  const key = req.get('x-sync-key')?.trim() || ''
+  if (key.length < 24) return fail(401, 'UNAUTHORIZED', '유효한 X-Sync-Key가 필요합니다.')
+  let known = false
+  try { known = await deps.workspaceExists(key) } catch { return fail(503, 'AUTH_UNAVAILABLE', '인증을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.') }
+  if (!known) return fail(403, 'WORKSPACE_NOT_SYNCED', '이 기기의 클라우드 동기화 작업공간을 찾지 못했어요. 클라우드 동기화를 켠 뒤 다시 등록해 주세요.')
   const limit = Number(deps.env.SOURCE_COLLECTOR_MAX_BYTES || 150 * 1024 * 1024)
   const max = Number.isFinite(limit) && limit > 0 ? limit : 150 * 1024 * 1024
   const length = Number(req.get('content-length'))

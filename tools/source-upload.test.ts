@@ -14,7 +14,7 @@ function call(body: Buffer, { headers = {}, query = { filename: 'dumbo.mp4', off
   const out: any = { code: 200, body: null, headers: {} }
   const res: any = { setHeader: (k: string, v: string) => { out.headers[k] = v }, status(c: number) { out.code = c; return res }, json(b: any) { out.body = b; return res } }
   const saved: any[] = []
-  const d = { env, probeSourceFile: async () => ({ duration: 30, width: 640, height: 360, videoCodec: 'AVC', audioCodec: null }),
+  const d = { env, workspaceExists: async () => true, probeSourceFile: async () => ({ duration: 30, width: 640, height: 360, videoCodec: 'AVC', audioCodec: null }),
     putFile: async (path: string) => { saved.push(path); return { url: 'https://example.invalid/b' } },
     registerSourceAsset: async (s: SourceAssetInput) => ({ ...s, sourceAssetId: createSourceAssetId(), createdAt: new Date().toISOString(), schemaVersion: 1 as const }), ...deps }
   return sourceUpload(req, res, d as any).then(() => ({ ...out, saved }))
@@ -43,4 +43,13 @@ test('refuses without a key, a non-MP4, a missing or non-https official URL, an 
 test('a registry failure is reported, never a success', async () => {
   const r = await call(mp4, { deps: { registerSourceAsset: async () => { throw Object.assign(new Error('Source Asset Registry could not be saved'), { code: 'SOURCE_REGISTRY_WRITE_FAILED', status: 503 }) } } })
   assert.equal(r.code, 503); assert.equal(r.body.ok, false)
+})
+
+test('an unknown workspace key is refused before anything is read or stored; a failing auth lookup is not a pass', async () => {
+  let consumed = false
+  const never = { putFile: async () => assert.fail('stored'), registerSourceAsset: async () => assert.fail('registered'), probeSourceFile: async () => assert.fail('probed') }
+  const unknown = await call(mp4, { deps: { ...never, workspaceExists: async () => { consumed = true; return false } } })
+  assert.equal(unknown.code, 403); assert.equal(unknown.body.error.code, 'WORKSPACE_NOT_SYNCED'); assert.ok(consumed)
+  const down = await call(mp4, { deps: { ...never, workspaceExists: async () => { throw new Error('r2 down') } } })
+  assert.equal(down.code, 503)
 })
