@@ -200,12 +200,39 @@ export function sanitizeRefs(v: any, ws: string) {
   const list = (a: any, n: number) => (Array.isArray(a) ? a.filter(ok).slice(0, n).map(one) : [])
   return { panels: list(v?.panels, 12), storyboard, character: list(v?.character, 2), style: list(v?.style, 1), fixedTraits: String(v?.fixedTraits ?? '').slice(0, 600), forbid: String(v?.forbid ?? '').slice(0, 600), revealCardId: String(v?.revealCardId ?? '').slice(0, 20), hideRule: String(v?.hideRule ?? '').slice(0, 600) }
 }
+function sanitizeToon(value: any) {
+  if (value == null) return undefined
+  const text = (part: unknown): string => {
+    if (typeof part !== 'string') throw new CardnewsError('BAD_REQUEST', '인스타툰 대본 형식이 올바르지 않습니다.')
+    return part
+  }
+  if (typeof value !== 'object' || !Array.isArray(value.lines) || !Array.isArray(value.effects) || !Array.isArray(value.profiles)) {
+    throw new CardnewsError('BAD_REQUEST', '인스타툰 대본 형식이 올바르지 않습니다.')
+  }
+  return {
+    scene: text(value.scene),
+    direction: text(value.direction),
+    lines: value.lines.map((line: any) => {
+      const { kind, side } = line ?? {}
+      if (!['speech', 'thought', 'caption'].includes(kind) || !['L', 'R', 'C'].includes(side)) {
+        throw new CardnewsError('BAD_REQUEST', '인스타툰 대사 형식이 올바르지 않습니다.')
+      }
+      return { text: text(line.text), who: text(line.who), kind, side }
+    }),
+    effects: value.effects.map(text),
+    profiles: value.profiles.map((profile: any) => ({ name: text(profile?.name), text: text(profile?.text) }))
+  }
+}
+
 export function sanitizeState(s: any, ws = '') {
   if (!s || typeof s !== 'object') throw new CardnewsError('BAD_REQUEST', 'state가 필요합니다.')
+  const hasToon = Array.isArray(s.cards) && s.cards.some((card: any) => card?.toon != null)
+  if (hasToon && Buffer.byteLength(JSON.stringify(s)) > MAX_STATE_BYTES) throw new CardnewsError('STATE_TOO_LARGE', '저장할 카드뉴스가 너무 큽니다.')
+  const material = String(s.material ?? '')
   const out: any = {
-    material: String(s.material ?? '').slice(0, 6000), count: Math.min(CARD_LIMITS.max, Math.max(CARD_LIMITS.min, Math.round(Number(s.count) || 8))),
+    material: hasToon ? material : material.slice(0, 6000), count: Math.min(CARD_LIMITS.max, Math.max(CARD_LIMITS.min, Math.round(Number(s.count) || 8))),
     form: { title: String(s.form?.title ?? '').slice(0, 120), coverLine: String(s.form?.coverLine ?? '').slice(0, 80), promise: String(s.form?.promise ?? '').slice(0, 400) },
-    cover: s.cover ? normalizeCover(s.cover) : null, cards: Array.isArray(s.cards) ? s.cards.slice(0, CARD_LIMITS.max).map((c: any, i: number) => ({ id: clean(c?.id) || `c${i + 1}`, role: ['hook', 'body', 'ending'].includes(c?.role) ? c.role : 'body', headline: String(c?.headline ?? '').slice(0, 200), body: String(c?.body ?? '').slice(0, 800), ...(cleanPlan(c?.visualPlan) ? { visualPlan: cleanPlan(c?.visualPlan)! } : {}) })) : [],
+    cover: s.cover ? normalizeCover(s.cover) : null, cards: Array.isArray(s.cards) ? s.cards.slice(0, CARD_LIMITS.max).map((c: any, i: number) => ({ id: clean(c?.id) || `c${i + 1}`, role: ['hook', 'body', 'ending'].includes(c?.role) ? c.role : 'body', headline: c?.toon == null ? String(c?.headline ?? '').slice(0, 200) : String(c.headline ?? ''), body: String(c?.body ?? '').slice(0, 800), ...(c?.toon == null ? {} : { toon: sanitizeToon(c.toon) }), ...(cleanPlan(c?.visualPlan) ? { visualPlan: cleanPlan(c?.visualPlan)! } : {}) })) : [],
     review: s.review && typeof s.review === 'object' ? s.review : null, theme: String(s.theme ?? 'night').slice(0, 20), style: String(s.style ?? '').slice(0, 40), images: sanitizeImages(s.images, ws), refs: sanitizeRefs(s.refs, ws), scriptConfirmedAt: typeof s.scriptConfirmedAt === 'string' && s.cover ? s.scriptConfirmedAt.slice(0, 40) : null, pendingAiIds: Array.isArray(s.pendingAiIds) ? s.pendingAiIds.map((x: any) => String(x).slice(0, 20)).slice(0, CARD_LIMITS.max) : null
   }
   try { out.productionPlan = planForCardnewsState(out) } catch (e: any) { throw new CardnewsError('BAD_REQUEST', e.message) }
