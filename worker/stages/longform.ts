@@ -23,7 +23,7 @@ import { VISUAL_STYLE_PROFILES } from '../../lib/generative/visualStyle.js'
 import { VIDEO_ENCODER_THREADS } from '../../lib/media/render.js'
 import { openAiLongformResearcher, researchPath, researchErrors, sectionFragments, RESEARCH_MODEL, type LongformResearcher, type ResearchBundle } from '../../lib/generative/longformResearch.js'
 import {
-  LONGFORM, isLongformProfile, longformMode, validateLongformScript, cardErrors, sentencesOf, narrationOf, longformImagePrompt, ttsChunks, cardTimeline, sectionPlan, longformFigure,
+  LONGFORM, VERBATIM_BRIEF_DIR, makeVerbatimLongformScript, isLongformProfile, longformMode, validateLongformScript, cardErrors, sentencesOf, narrationOf, longformImagePrompt, ttsChunks, cardTimeline, sectionPlan, longformFigure,
   longformCardsAss, yasaCaptionsAss, sleepClassicAss, longformBackgroundArgv, longformVideoArgv, longformPackageMetadata, type LongformBrief, type LongformScript, type LongformSentence
 } from '../../lib/generative/longform.js'
 import { thumbnailArgv, thumbnailCopyErrors, LONGFORM_THUMB } from '../../lib/generative/wisdomThumbnail.js'
@@ -125,12 +125,24 @@ export function createLongformPlanExecutor(deps: { apiKey?: string; planner?: Lo
   const apiKey = deps.apiKey ?? process.env.OPENAI_API_KEY ?? '', researcher = deps.research ?? openAiLongformResearcher(), derive = deps.derive ?? openAiDeriveShorts
   const log = deps.log ?? ((line: string) => console.log(line))
   return {
-    stage: 'PLAN', estimateUsd: () => 0.3,
+    stage: 'PLAN', estimateUsd: (job) => job.planRef?.startsWith(VERBATIM_BRIEF_DIR + '/') ? 0 : 0.3,
     inputHash: (job) => sha256(`longform-plan|${job.planRef}|wisdom_longform/1`),
     async run({ job, blobs, signal, costSoFar }) {
       if (!isLongform(job)) throw new StageError('PROFILE_UNSUPPORTED', 'longform PLAN only handles longform profiles')
       const brief = (job.planRef ? await blobs.getJson(job.planRef) : null) as LongformBrief | null
       if (!brief || brief.schema !== 'generative-brief/1' || brief.profile !== job.profile) throw new StageError('BRIEF_INVALID', `invalid ${job.profile} brief`)
+      if (brief.verbatimScript) {
+        let script: LongformScript
+        try { script = makeVerbatimLongformScript(brief) }
+        catch (e: any) { throw new StageError('BRIEF_INVALID', e.message, false) }
+        const stored = await putAddressed(blobs, 'generative-scripts', script)
+        const estimate = seniorCostEstimate({ pictures: 1, narrationChars: [...brief.text].length, budgetUsd: job.budgetUsd })
+        return { outputRef: stored.path, outputHash: stored.sha256, costUsd: 0, result: {
+          profile: job.profile, provider: 'fixed-script', scriptRef: stored.path,
+          estimate: { ...estimate, durationSeconds: brief.targetSeconds },
+          targetSeconds: brief.targetSeconds, creative: brief.creative ?? null, research: { cache: 'OFF' }
+        } }
+      }
       if (brief.productionPlan) {
         let prepared: ReturnType<typeof executableTrackerPlan>
         try { prepared = executableTrackerPlan(brief.productionPlan, brief, (brief as any).recipe) }
@@ -408,7 +420,7 @@ export function createLongformAssetExecutor(deps: { apiKey?: string; imageKey?: 
   const imageKey = deps.imageKey ?? process.env.GEMINI_API_KEY ?? ''
   const imageRef = deps.imageRef ?? geminiImageWithReference, yadamDraw = deps.yadam ?? geminiYadamImage()
   return {
-    stage: 'ASSET', estimateUsd: () => 1.0,
+    stage: 'ASSET', estimateUsd: (job) => job.planRef?.startsWith(VERBATIM_BRIEF_DIR + '/') ? 0 : 1.0,
     inputHash: (job) => sha256(`longform-asset|${job.id}|${job.planRev}|wisdom_longform/1`),
     // a BUDGET stop thrown before any paid call (paid() below) ends the run as the BUDGET wait it carries
     run: (ctx: StageContext) => assetRun(ctx).catch((e: any) => { if (e?.budgetStop) return e.budgetStop; throw e })
@@ -422,6 +434,8 @@ export function createLongformAssetExecutor(deps: { apiKey?: string; imageKey?: 
       const script = (scriptRef ? await blobs.getJson(scriptRef) : null) as LongformScript | null
       if (!script || script.schema !== mode.script) throw new StageError('SCRIPT_MISSING', 'ASSET requires the longform PLAN script')
       const brief = (job.planRef ? await blobs.getJson(job.planRef) : null) as LongformBrief | null
+      if (brief?.verbatimScript && (script.verbatimNarration !== brief.text || ttsChunks(script).map(chunk => chunk.text).join('') !== brief.text))
+        throw new StageError('SCRIPT_MISMATCH', '저장된 제작 대본이 원문과 일치하지 않습니다.', false)
       const production = brief?.productionPlan ? executableTrackerPlan(brief.productionPlan, brief, (brief as any).recipe) : null
       if (production && (!executeScene || sha256(JSON.stringify(production.script)) !== sha256(JSON.stringify(script)))) throw new StageError('PRODUCTION_PLAN_INVALID', 'stored script or gated scene executor does not match productionPlan', false)
       // Reuse the Longform cache and providers, with an atomic provider claim for planned scenes.
@@ -492,7 +506,7 @@ export function createLongformAssetExecutor(deps: { apiKey?: string; imageKey?: 
       // made so far stored (cache), and job_resume goes on paying only for what is missing.
       const before = (await costSoFar?.()) ?? { confirmed: 0, unconfirmed: 0 }
       const budgetUsd = Math.min(job.budgetUsd, production?.plan.constraints?.maxCostUsd ?? job.budgetUsd)
-      const guard = (senior || !!production) && Number.isFinite(job.budgetUsd) ? budgetGuard({ budgetUsd, spentBefore: before.confirmed + before.unconfirmed, unconfirmedBefore: before.unconfirmed }) : null
+      const guard = (senior || !!production || brief?.verbatimScript) && Number.isFinite(job.budgetUsd) ? budgetGuard({ budgetUsd, spentBefore: before.confirmed + before.unconfirmed, unconfirmedBefore: before.unconfirmed }) : null
       let leftNow = () => ({ images: new Set(scenePrompts).size || 1, chars: chunks.reduce((a, c) => a + [...c.text].length, 0) })
       let madeOf = (_l: { images: number; chars: number }) => ({ pictures: 0, narration: 0 })
       const budgetWait = (l: { images: number; chars: number }) => ({ result: { budget: { ...seniorCostEstimate({ pictures: l.images, narrationChars: l.chars, spentUsd: guard!.spent(), unconfirmedUsd: guard!.unconfirmed(), budgetUsd }), stopped: 'before the next paid call', made: madeOf(l) } }, wait: 'BUDGET' as const })
@@ -607,7 +621,7 @@ export function createLongformAssetExecutor(deps: { apiKey?: string; imageKey?: 
         sceneImages.push({ sceneId: sc.id, ref, sha256: h, prompt: scenePrompts[i], bytes: x.bytes })
       }
       if (scenes) im = { ...sceneImages[0], bytes: sceneImages[0].bytes }
-      else if (im) reused++; else { im = await draw(prompt); generated++ }
+      else if (im) reused++; else { im = await paid(IMG, () => draw(prompt)); generated++ }
       const work = await mkdtemp(join(tmpdir(), 'longform-asset-'))
       try {
         // the single picture: the figure is kept on the RIGHT (mirrored when the model drew it on the left); scene pictures
@@ -791,7 +805,7 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       if (withThumbnail) {
         // the thumbnail the user approved (style lock) is THE thumbnail; otherwise it is composed here as before
         // every Longform: the background (the approved one, else the video's own picture) + the video's FINAL title, exactly
-        await writeFile(thumb, await longformTitleThumbnail({ jobId: job.id, blobs, assets, title: script.title, picture: () => readFile(image) }))
+        await writeFile(thumb, await longformTitleThumbnail({ jobId: job.id, blobs, assets, title: script.verbatimNarration !== undefined ? script.thumbnail.lines.map(line => line.text).join(' ') : script.title, picture: () => readFile(image) }))
         void thumbAss
       }
       // fatal-only output checks (broken file / wrong canvas / missing narration / wrong length)

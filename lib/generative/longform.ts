@@ -14,6 +14,7 @@ import { composeImagePrompt, type VisualStyleProfile } from './visualStyle.js'
 import { characterBibleErrors, seniorActErrors, SENIOR } from './seniorLongform.js'
 import { yasaScriptErrors } from './yasaLongform.js'
 import { styleApprovalOn } from './styleApproval.js'
+import type { TitlePromise } from '../story/titlePromise.js'
 import { validateYasaStoryDna } from '../story/yasaStoryDna.js'
 
 export const LONGFORM_PROFILE_ID = 'wisdom_longform'
@@ -61,10 +62,11 @@ export type LongformRemaster = {
   sourceScriptRef: string
   changes: LongformRemasterChanges
 }
-export type LongformBrief = { productionPlan?: import('../productionPlan.js').ProductionPlan; schema: 'generative-brief/1'; sleepClassic?: 'odyssey-cyclops-v1'; profile: LongformProfileId; kind: 'topic' | 'text'; text: string; language: 'ko'; aspectRatio: '16:9'; targetSeconds: number; sample?: true; creative?: CreativeProfile; yasaStoryDNA?: any; deriveShorts?: false; remaster?: LongformRemaster; voice?: { choice: LongformVoiceChoice; key: LongformVoiceKey; profileId: string } }
+export type LongformBrief = { verbatimScript?: true; scriptTitle?: string; scriptThumbnailLines?: string[]; productionPlan?: import('../productionPlan.js').ProductionPlan; schema: 'generative-brief/1'; sleepClassic?: 'odyssey-cyclops-v1'; profile: LongformProfileId; kind: 'topic' | 'text'; text: string; language: 'ko'; aspectRatio: '16:9'; targetSeconds: number; sample?: true; creative?: CreativeProfile; yasaStoryDNA?: any; deriveShorts?: false; remaster?: LongformRemaster; voice?: { choice: LongformVoiceChoice; key: LongformVoiceKey; profileId: string } }
 // one narration sentence and the card shown while it is spoken
 export type LongformSentence = { say: string; show: string[]; accent: string; color: AccentColor }
 export type LongformScript = {
+  verbatimNarration?: string
   sleepClassic?: 'odyssey-cyclops-v1'
   schema: 'wisdom-longform-script/1'
   title: string; hook: string
@@ -76,11 +78,15 @@ export type LongformScript = {
   coldOpen?: { sentences: LongformSentence[] }
 }
 
-export function normalizeLongformBrief(input: any, profile: LongformProfileId = 'wisdom_longform'): LongformBrief {
+export function normalizeLongformBrief(input: any, profile: LongformProfileId = 'wisdom_longform', approved?: TitlePromise): LongformBrief {
   const kind = String(input?.kind || '')
   if (kind !== 'topic' && kind !== 'text') throw new Error('input.kind must be topic or text')
-  const text = String(input?.text || '').replace(/\s+/g, ' ').trim()
-  if (text.length < 4 || text.length > 30000) throw new Error('input.text must be 4..30000 characters')
+  const verbatim = input?.verbatimScript === true
+  if (verbatim && (profile !== 'wisdom_longform' || kind !== 'text' || input?.sleepClassic || input?.sample || input?.productionPlan || input?.remasterOf)) throw new Error('대본 그대로는 지혜 롱폼에서만 지원합니다.')
+  if (verbatim && typeof input.text !== 'string') throw new Error('완성 대본을 문자열로 입력해 주세요.')
+  const rawText = String(input?.text || '')
+  const text = verbatim ? rawText : rawText.replace(/\s+/g, ' ').trim()
+  if (text.trim().length < 4 || text.length > 30000) throw new Error('input.text must be 4..30000 characters')
   const sleepClassic = input?.sleepClassic === undefined ? undefined : String(input.sleepClassic)
   if (sleepClassic !== undefined && (profile !== 'wisdom_longform' || sleepClassic !== 'odyssey-cyclops-v1')) throw new Error('unsupported sleepClassic preset or profile')
   const sample = input?.sample === true
@@ -96,6 +102,13 @@ export function normalizeLongformBrief(input: any, profile: LongformProfileId = 
     yasaStoryDNA = input.yasaStoryDNA
   }
   // Wisdom Longform recommends derived Shorts by default; only an explicit "off" is stored (other briefs stay byte-identical)
+  if (verbatim) {
+    const targetSeconds = Math.max(1, Math.round([...text].length / (LONGFORM.charsPerSecond * (Number(creative.resolved.voiceSpeed) || 1))))
+    const textLine = text.split(/\r?\n/u).find(line => line.trim())!.trim()
+    return { schema: 'generative-brief/1', profile, kind, text, language: 'ko', aspectRatio: '16:9', targetSeconds, creative,
+      verbatimScript: true, deriveShorts: false, scriptTitle: approved?.title ?? [...textLine].slice(0, 65).join(''),
+      ...(approved ? { scriptThumbnailLines: [...approved.thumbnail.lines] } : {}) }
+  }
   const noDerive = profile === 'wisdom_longform' && input?.deriveShorts === false
   return { schema: 'generative-brief/1', ...(sleepClassic ? { sleepClassic: sleepClassic as 'odyssey-cyclops-v1' } : {}), profile, kind, text, language: 'ko', aspectRatio: '16:9', targetSeconds: Math.round(targetSeconds), ...(sample ? { sample: true as const } : {}), creative, ...(yasaStoryDNA ? { yasaStoryDNA } : {}), ...(noDerive ? { deriveShorts: false as const } : {}), ...(input?.thumbnailFirst === true && styleApprovalOn(profile) ? { thumbnailFirst: true as const } : {}) }
 }
@@ -148,7 +161,7 @@ export function longformRemasterBrief(source: LongformBrief | null | undefined, 
 export const longformBriefHash = (b: LongformBrief) => createHash('sha256').update(canonicalize(b)).digest('hex')
 
 export const sentencesOf = (s: LongformScript) => [...(s.coldOpen?.sentences ?? []), ...s.sections.flatMap((x) => x.sentences)]
-export const narrationOf = (s: LongformScript) => sentencesOf(s).map((x) => x.say.trim()).join(' ')
+export const narrationOf = (s: LongformScript) => s.verbatimNarration ?? sentencesOf(s).map((x) => x.say.trim()).join(' ')
 export const estimatedSeconds = (s: LongformScript) => [...narrationOf(s)].length / LONGFORM.charsPerSecond
 // The running time only sizes the script: how many sections the planner writes and how long each one is.
 // The finished video may come out shorter or longer than the target; that is never a failure.
@@ -249,8 +262,46 @@ export function ttsSpokenText(text: string): string {
     .replace(/\[(?:지문|효과음|장면|연출|음악|BGM)\s*[:：].*?\]/giu, ' ')
     .replace(/\s+/g, ' ').trim()
 }
+export const VERBATIM_BRIEF_DIR = 'verbatim-longform-briefs'
+
+export function makeVerbatimLongformScript(brief: LongformBrief): LongformScript {
+  if (!brief.verbatimScript || brief.profile !== 'wisdom_longform' || !brief.scriptTitle) throw new Error('invalid verbatim brief')
+  const title = brief.scriptTitle
+  const sections: LongformScript['sections'] = []
+  const segments = new Intl.Segmenter('ko', { granularity: 'sentence' }).segment(brief.text)
+  let chunk = ''
+  const append = () => {
+    if (!chunk.trim()) {
+      if (chunk && sections.length) {
+        const previous = sections.at(-1)!.sentences[0]
+        if (previous.say.length + chunk.length > LONGFORM.ttsChunkChars) throw new Error('대본의 연속 공백을 줄여 주세요.')
+        previous.say += chunk
+      } else if (chunk) throw new Error('대본 앞의 연속 공백을 줄여 주세요.')
+    } else {
+      const card = [...chunk.replace(/\s+/gu, ' ').trim()].slice(0, 20).join('')
+      const first = [...card].slice(0, 10).join('').trim()
+      const second = [...card].slice(10).join('').trim() || '이야기'
+      sections.push({ id: String(sections.length + 1), sentences: [{ say: chunk, show: [first, second], accent: first, color: 'yellow' }] })
+    }
+    chunk = ''
+  }
+  for (const { segment } of segments) {
+    if (chunk.length && chunk.length + segment.length > 420 && chunk.trim()) append()
+    for (const char of segment) {
+      if (chunk.length + char.length > LONGFORM.ttsChunkChars) append()
+      chunk += char
+    }
+  }
+  append()
+  if (!sections.length || sections.map(section => section.sentences[0].say).join('') !== brief.text) throw new Error('대본 분할 결과가 원문과 일치하지 않습니다.')
+  return { schema: 'wisdom-longform-script/1', title, hook: sections[0].sentences[0].say.trim(), verbatimNarration: brief.text,
+    figure: { name: '', imagePrompt: longformFigure(title, 'Peaceful reading corner with a chair by a window, soft daylight, warm neutral colours') },
+    thumbnail: { lines: (brief.scriptThumbnailLines ?? [title]).map((text, i) => ({ text, color: i ? 'yellow' : 'white' })) },
+    metadata: { description: title, tags: [], hashtags: [], pinnedComment: '' }, sections }
+}
+
 export function ttsChunks(s: LongformScript): Array<{ text: string; sentences: number[] }> {
-  return sentencesOf(s).map((x, k) => ({ text: ttsSpokenText(x.say), sentences: [k] }))
+  return sentencesOf(s).map((x, k) => ({ text: s.verbatimNarration !== undefined ? x.say : ttsSpokenText(x.say), sentences: [k] }))
 }
 export function cardTimeline(s: LongformScript, chunks: Array<{ sentences: number[] }>, chunkSeconds: number[]): Array<{ start: number; end: number; k: number }> {
   const n = sentencesOf(s).length
@@ -375,7 +426,7 @@ export function longformVideoArgv(o: { background: string; audio: string; ass: s
 export function longformPackageMetadata(s: LongformScript) {
   // null when the text does not pass the upload rules (e.g. the no-model text path): nothing made-up is shown
   const m = { title: s.title, ...s.metadata }
-  if (uploadMetadataErrors(m, { narration: narrationOf(s), format: 'longform' }).length) return null
+  if (s.verbatimNarration === undefined && uploadMetadataErrors(m, { narration: narrationOf(s), format: 'longform' }).length) return null
   const t = uploadPackageText(m)
   return { title: t.title, description: t.descriptionWithHashtags, tags: t.tags, hashtags: t.hashtags, pinnedComment: t.pinnedComment }
 }

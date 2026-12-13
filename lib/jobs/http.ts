@@ -35,7 +35,7 @@ import { validateReferenceProfile, stableHash } from '../reference/contracts.js'
 import { analyzeRegisteredReference } from '../reference/serverPipeline.js'
 import { buildReferenceProductionBrief } from '../reference/profile.js'
 import { normalizeGenerativeBrief, generativeBriefHash } from '../generative/contracts.js'
-import { normalizeLongformBrief, longformBriefHash, longformRemasterBrief } from '../generative/longform.js'
+import { normalizeLongformBrief, longformBriefHash, longformRemasterBrief, VERBATIM_BRIEF_DIR } from '../generative/longform.js'
 import { derivedSourceText, type DerivedShortsDoc } from '../generative/derivedShorts.js'
 import { createVoicePreview, PreviewError } from '../generative/voicePreview.js'
 import { createTrackerTts, TrackerTtsError, type TrackerTtsExecution } from '../generative/trackerTts.js'
@@ -708,12 +708,17 @@ export function createJobsHttp(deps: JobsDeps) {
         const generative = getProfile(profile).input !== 'source_asset'
         // Optional signed title/thumbnail approval. Never trust an unsigned client-side object.
         // Once approved, the promise is included in the server-owned brief BEFORE any paid PLAN call.
+        const verbatim = body.input?.verbatimScript === true
+        if (verbatim) {
+          need(profile === 'wisdom_longform' && body.input?.recipe === 'longform_script_approval', '대본 그대로는 지혜 롱폼 대본 승인 경로가 필요합니다.')
+          need(!body.input?.remasterOf && !body.input?.derivedFrom && !body.input?.productionPlan, '대본 그대로에는 새 원문을 입력해 주세요.')
+        }
         const approvedPromise = body.input?.approvedPromise
         if (approvedPromise !== undefined) {
           need(generative, 'title promise is supported for generative jobs only')
           need(verifyPromise(approvedPromise), 'title/thumbnail approval is missing or invalid')
           need(!body.input?.remasterOf && !body.input?.derivedFrom, 'title promise is not supported for derived/remaster jobs')
-          body.input = { ...body.input, text: [promiseBrief(approvedPromise), String(body.input.text || '')].join('\n') }
+          if (!verbatim) body.input = { ...body.input, text: [promiseBrief(approvedPromise), String(body.input.text || '')].join('\n') }
         }
         let generativeBriefRef: string | null = null
         let reuseActive = false // a new (non-remaster) brief: the same one still running is handed back, never paid twice
@@ -743,7 +748,7 @@ export function createJobsHttp(deps: JobsDeps) {
             if (!scriptRef) throw new JobError('PREREQUISITE_MISSING', 'the source job has no finished script (PLAN)')
             try { brief = longformRemasterBrief(src.planRef ? await deps.blobs.getJson(src.planRef) : null, { sourceJobId: src.id, sourceScriptRef: scriptRef, changes: body.input.changes }) } catch (e: any) { throw new JobError('BAD_REQUEST', String(e?.message || e)) }
           } else
-          try { brief = longform ? normalizeLongformBrief(body.input, profile as any) : normalizeGenerativeBrief(body.input, profile === 'yasa_shorts' ? 'yasa_shorts' : 'wisdom') } catch (e:any) { throw new JobError('BAD_REQUEST', String(e?.message||e)) }
+          try { brief = longform ? normalizeLongformBrief(body.input, profile as any, verbatim ? approvedPromise : undefined) : normalizeGenerativeBrief(body.input, profile === 'yasa_shorts' ? 'yasa_shorts' : 'wisdom') } catch (e:any) { throw new JobError('BAD_REQUEST', String(e?.message||e)) }
           if (body.input?.productionPlan !== undefined) {
             try {
               const prepared = executableTrackerPlan(body.input.productionPlan, brief as any, String(body.input.recipe))
@@ -759,7 +764,7 @@ export function createJobsHttp(deps: JobsDeps) {
           // a Recipe is part of what the job IS: the same brief with and without approvals are two different jobs (never handed to each other)
           if (body.input?.recipe !== undefined) (brief as any).recipe = String(body.input.recipe)
           generativeHash = longform ? longformBriefHash(brief as any) : generativeBriefHash(brief as any)
-          const storedBrief = await putAddressed(deps.blobs, 'generative-briefs', brief)
+          const storedBrief = await putAddressed(deps.blobs, verbatim ? VERBATIM_BRIEF_DIR : 'generative-briefs', brief)
           generativeBriefRef = storedBrief.path
           reuseActive = !(brief as any).remaster
           sourceAssetId = `${longform ? 'src_genlf_' : 'src_gen_'}${generativeHash.slice(0,32)}`
@@ -1001,7 +1006,7 @@ export const defaultJobsHttp = createJobsHttp({
 
 // Both Shorts (beats) and Longform (coldOpen/sections/sentences) must show the actual
 // narration before approval. Never show an empty script with an enabled approve button.
-export function scriptApprovalPreview(script: any): { title: string; beats: Array<{ id: string; narration: string }> } | null {
+export function scriptApprovalPreview(script: any): { title: string; beats: Array<{ id: string; narration: string }>; verbatimNarration?: string } | null {
   if (!script || typeof script !== 'object') return null
   const sentences = Array.isArray(script.beats) ? script.beats
     : [...(Array.isArray(script.coldOpen?.sentences) ? script.coldOpen.sentences : []),
@@ -1010,5 +1015,7 @@ export function scriptApprovalPreview(script: any): { title: string; beats: Arra
     id: String(s?.id ?? i + 1),
     narration: String(s?.narration ?? s?.say ?? '').trim()
   })).filter((s: { narration: string }) => s.narration.length > 0)
-  return beats.length ? { title: String(script.title ?? ''), beats } : null
+  const raw = script.verbatimNarration
+  if (raw !== undefined && (typeof raw !== 'string' || sentences.map((part: any) => part.say).join('') !== raw)) return null
+  return beats.length ? { title: String(script.title ?? ''), beats, ...(raw !== undefined ? { verbatimNarration: raw } : {}) } : null
 }
