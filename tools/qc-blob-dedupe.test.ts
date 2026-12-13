@@ -11,5 +11,5 @@ test('QC gates stay in stage results without duplicate qc/* blob copies', async 
   assert.doesNotMatch(autoQc, /qc\/content\//)
 
   assert.match(compile, /result: \{ manifestHash: lead\.manifestHash, identity: lead\.identity, gate: lead\.gate/)
-  assert.match(autoQc, /results\.push\(\{[^\n]*gate, contentGate, referenceGate, publishable \}\)/)
+  assert.match(autoQc, /results\.push\(\{[^\n]*gate, contentGate, referenceGate, publishable(?=,| \})/)
 })
