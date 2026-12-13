@@ -45,11 +45,12 @@ export function sameTitle(lines: string[], title: string): boolean {
 }
 export type TitleLayout = { lines: string[]; fs: number; width: number; lineH: number; x: number; y0: number }
 // every layout from the biggest to the smallest that passes the estimate (the pixel check picks the first that truly fits)
-export function titleLayouts(title: string): TitleLayout[] {
+export function titleLayouts(title: string, lockedLines?: readonly string[]): TitleLayout[] {
   const T = TITLE_THUMB, out: TitleLayout[] = [], usableH = T.h - T.safe.top - T.safe.bottom
   for (const width of T.widths) {
     for (let fs = T.maxPx; fs >= T.minPx; fs -= 4) {
-      const lines = wrapTitle(title, fs, width), lineH = Math.round(fs * T.lineGap)
+      const lines = lockedLines ? [...lockedLines] : wrapTitle(title, fs, width), lineH = Math.round(fs * T.lineGap)
+      if (lockedLines && lines.some(line => headAdvanceEm(line) * fs / 1.448 > width)) continue
       if (lines.length > T.maxLines || lines.length * lineH > usableH * 0.92 || !sameTitle(lines, title)) continue
       // the narrow (left) block only while the type stays big; otherwise the full width reads better
       if (width === T.widths[0] && fs < 76) continue
@@ -98,13 +99,13 @@ function pictureFilter(b: { x0: number; y0: number; x1: number; y1: number }) {
 }
 export type TitleThumbnail = { bytes: Buffer; title: string; lines: string[]; fs: number; ink: { x0: number; y0: number; x1: number; y1: number } }
 // background picture + the exact title -> 1280x720 JPEG; verified (text identical, ink inside the safe area)
-export async function composeTitleThumbnail(o: { background: Buffer; title: string }): Promise<TitleThumbnail> {
+export async function composeTitleThumbnail(o: { background: Buffer; title: string; lines?: readonly string[] }): Promise<TitleThumbnail> {
   const title = normTitle(o.title)
   if (!title) throw new TitleThumbnailError('the video has no title to put on the thumbnail')
   const work = await mkdtemp(join(tmpdir(), 'title-thumb-'))
   try {
     const env = await fontEnv(work)
-    for (const l of titleLayouts(title)) {
+    for (const l of titleLayouts(title, o.lines)) {
       const ink = await inkBox(titleAss(l, { inkOnly: true }), work, env)
       if (!ink || !insideSafe(ink)) continue
       const bg = join(work, 'bg.img'), ass = join(work, 'title.ass'), out = join(work, 'thumb.jpg')

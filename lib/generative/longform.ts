@@ -67,6 +67,7 @@ export type LongformBrief = { verbatimScript?: true; scriptTitle?: string; scrip
 export type LongformSentence = { say: string; show: string[]; accent: string; color: AccentColor }
 export type LongformScript = {
   verbatimNarration?: string
+  lockedThumbnailLines?: true
   sleepClassic?: 'odyssey-cyclops-v1'
   schema: 'wisdom-longform-script/1'
   title: string; hook: string
@@ -78,11 +79,26 @@ export type LongformScript = {
   coldOpen?: { sentences: LongformSentence[] }
 }
 
+export type VerbatimPresentation = { title: string; thumbnailLines: string[] }
+
+export function normalizeVerbatimPresentation(input: unknown): VerbatimPresentation {
+  const data = input as Partial<VerbatimPresentation> | undefined
+  const title = typeof data?.title === 'string' ? data.title.trim() : ''
+  const thumbnailLines = Array.isArray(data?.thumbnailLines)
+    ? data.thumbnailLines.map(line => typeof line === 'string' ? line.trim() : '')
+    : []
+  if (title.length < 4 || title.length > 80 || /[\r\n]/u.test(title)) throw new Error('확정 제목을 4~80자로 입력해 주세요.')
+  if (thumbnailLines.length < 1 || thumbnailLines.length > 3 || thumbnailLines.some(line => !line || line.length > 24 || /[\r\n{}\\]/u.test(line)))
+    throw new Error('썸네일 문구는 한 줄에 24자까지, 1~3줄로 입력해 주세요.')
+  return { title, thumbnailLines }
+}
+
 export function normalizeLongformBrief(input: any, profile: LongformProfileId = 'wisdom_longform', approved?: TitlePromise): LongformBrief {
   const kind = String(input?.kind || '')
   if (kind !== 'topic' && kind !== 'text') throw new Error('input.kind must be topic or text')
   const verbatim = input?.verbatimScript === true
   if (verbatim && (profile !== 'wisdom_longform' || kind !== 'text' || input?.sleepClassic || input?.sample || input?.productionPlan || input?.remasterOf)) throw new Error('대본 그대로는 지혜 롱폼에서만 지원합니다.')
+  if (!verbatim && input?.verbatimPresentation !== undefined) throw new Error('확정 문구는 지혜 롱폼 대본 그대로에서 지원합니다.')
   if (verbatim && typeof input.text !== 'string') throw new Error('완성 대본을 문자열로 입력해 주세요.')
   const rawText = String(input?.text || '')
   const text = verbatim ? rawText : rawText.replace(/\s+/g, ' ').trim()
@@ -104,10 +120,12 @@ export function normalizeLongformBrief(input: any, profile: LongformProfileId = 
   // Wisdom Longform recommends derived Shorts by default; only an explicit "off" is stored (other briefs stay byte-identical)
   if (verbatim) {
     const targetSeconds = Math.max(1, Math.round([...text].length / (LONGFORM.charsPerSecond * (Number(creative.resolved.voiceSpeed) || 1))))
+    const presentation = approved ? { title: approved.title, thumbnailLines: approved.thumbnail.lines }
+      : input.verbatimPresentation === undefined ? null : normalizeVerbatimPresentation(input.verbatimPresentation)
     const textLine = text.split(/\r?\n/u).find(line => line.trim())!.trim()
     return { schema: 'generative-brief/1', profile, kind, text, language: 'ko', aspectRatio: '16:9', targetSeconds, creative,
-      verbatimScript: true, deriveShorts: false, scriptTitle: approved?.title ?? [...textLine].slice(0, 65).join(''),
-      ...(approved ? { scriptThumbnailLines: [...approved.thumbnail.lines] } : {}) }
+      verbatimScript: true, deriveShorts: false, scriptTitle: presentation?.title ?? [...textLine].slice(0, 65).join(''),
+      ...(presentation ? { scriptThumbnailLines: [...presentation.thumbnailLines] } : {}) }
   }
   const noDerive = profile === 'wisdom_longform' && input?.deriveShorts === false
   return { schema: 'generative-brief/1', ...(sleepClassic ? { sleepClassic: sleepClassic as 'odyssey-cyclops-v1' } : {}), profile, kind, text, language: 'ko', aspectRatio: '16:9', targetSeconds: Math.round(targetSeconds), ...(sample ? { sample: true as const } : {}), creative, ...(yasaStoryDNA ? { yasaStoryDNA } : {}), ...(noDerive ? { deriveShorts: false as const } : {}), ...(input?.thumbnailFirst === true && styleApprovalOn(profile) ? { thumbnailFirst: true as const } : {}) }
@@ -262,6 +280,7 @@ export function ttsSpokenText(text: string): string {
     .replace(/\[(?:지문|효과음|장면|연출|음악|BGM)\s*[:：].*?\]/giu, ' ')
     .replace(/\s+/g, ' ').trim()
 }
+export const verbatimPresentationRef = (jobId: string) => `verbatim-longform-presentation/${jobId}.json`
 export const VERBATIM_BRIEF_DIR = 'verbatim-longform-briefs'
 
 export function makeVerbatimLongformScript(brief: LongformBrief): LongformScript {
@@ -296,6 +315,7 @@ export function makeVerbatimLongformScript(brief: LongformBrief): LongformScript
   if (!sections.length || sections.map(section => section.sentences[0].say).join('') !== brief.text) throw new Error('대본 분할 결과가 원문과 일치하지 않습니다.')
   return { schema: 'wisdom-longform-script/1', title, hook: sections[0].sentences[0].say.trim(), verbatimNarration: brief.text,
     figure: { name: '', imagePrompt: longformFigure(title, 'Peaceful reading corner with a chair by a window, soft daylight, warm neutral colours') },
+    ...(brief.scriptThumbnailLines ? { lockedThumbnailLines: true } : {}),
     thumbnail: { lines: (brief.scriptThumbnailLines ?? [title]).map((text, i) => ({ text, color: i ? 'yellow' : 'white' })) },
     metadata: { description: title, tags: [], hashtags: [], pinnedComment: '' }, sections }
 }
