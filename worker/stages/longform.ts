@@ -400,7 +400,7 @@ export async function subjectSide(imagePath: string): Promise<{ left: number; ri
 export const LONGFORM_LOUDNORM = NARRATION_LOUDNORM // the one narration engine's loudness pass
 export const longformConcatTimeoutMs = narrationConcatTimeoutMs
 // every Longform's delivered thumbnail: the approved background (style lock) or the video's own picture + the FINAL title
-export async function longformTitleThumbnail(o: { jobId: string; blobs: any; assets: any; title: string; picture: () => Promise<Buffer> }): Promise<Buffer> {
+export async function longformTitleThumbnail(o: { jobId: string; blobs: any; assets: any; title: string; lines?: string[]; picture: () => Promise<Buffer> }): Promise<Buffer> {
   // 썸네일만 다시 생성 / 문구 수정: the replacement the user made after approval IS the thumbnail (already composed)
   if (o.assets?.approvedThumbnail) {
     const ov = await readThumbnailOverride(o.blobs, o.jobId), b = ov ? await o.blobs.getBytes(ov.current.thumbnailRef) : null
@@ -411,7 +411,7 @@ export async function longformTitleThumbnail(o: { jobId: string; blobs: any; ass
   if (o.assets?.approvedThumbnail?.ref && !bgRef) bgRef = (((await o.blobs.getJson(styleApprovalRef(o.jobId)).catch(() => null)) as any)?.approved?.backgroundRef) ?? null
   const bg = bgRef ? await o.blobs.getBytes(bgRef) : await o.picture()
   if (!bg) throw new StageError('THUMB_BACKGROUND_MISSING', `the approved thumbnail background ${bgRef} is missing`, false)
-  try { return (await composeTitleThumbnail({ background: bg, title: o.title })).bytes }
+  try { return (await composeTitleThumbnail({ background: bg, title: o.title, lines: o.lines })).bytes }
   catch (e: any) { throw new StageError(e?.code || 'THUMB_TITLE_OVERFLOW', `${e?.code || 'THUMB_TITLE_OVERFLOW'}: ${String(e?.message || e)}`, false) }
 }
 export function createLongformAssetExecutor(deps: { apiKey?: string; imageKey?: string; imageFetch?: typeof fetch; image?: typeof geminiLongformImage; tts?: typeof openAiTts; features?: FeatureResolver; imageRef?: DrawRefFn; copyWriter?: CopyWriter; styleJudge?: StyleJudge; yadam?: YadamDraw } = {}): StageExecutor {
@@ -805,7 +805,10 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       if (withThumbnail) {
         // the thumbnail the user approved (style lock) is THE thumbnail; otherwise it is composed here as before
         // every Longform: the background (the approved one, else the video's own picture) + the video's FINAL title, exactly
-        await writeFile(thumb, await longformTitleThumbnail({ jobId: job.id, blobs, assets, title: script.verbatimNarration !== undefined ? script.thumbnail.lines.map(line => line.text).join(' ') : script.title, picture: () => readFile(image) }))
+        const copy = script.verbatimNarration === undefined ? undefined : script.thumbnail.lines.map(line => line.text)
+        const lockedLines = script.lockedThumbnailLines || (copy && (copy.length > 1 || copy[0] !== script.title)) ? copy : undefined
+        await writeFile(thumb, await longformTitleThumbnail({ jobId: job.id, blobs, assets,
+          title: copy?.join(' ') ?? script.title, lines: lockedLines, picture: () => readFile(image) }))
         void thumbAss
       }
       // fatal-only output checks (broken file / wrong canvas / missing narration / wrong length)
