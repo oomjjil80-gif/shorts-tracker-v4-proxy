@@ -428,19 +428,21 @@ const leftShade = (w: number, h: number) => `[sh];color=c=black:s=${w}x${h},form
 export const longformPictureFilter = (w: number, h: number) => `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},format=rgba${leftShade(w, h)},format=yuv420p`
 // The picture is composed ONCE into a still (scale/crop + left shade) and then held for the whole narration by -loop:
 // per-frame work is only libass + the encoder, so a 25-minute video renders in minutes.
-export function longformBackgroundArgv(o: { image: string; out: string }): string[] {
+export function longformBackgroundArgv(o: { image: string; out: string; imageOnly?: boolean }): string[] {
   const { w, h } = LONGFORM.canvas
-  return ['-y', '-i', o.image, '-filter_complex', `[0:v]${longformPictureFilter(w, h)}[v]`, '-map', '[v]', '-frames:v', '1', o.out]
+  const filter = o.imageOnly ? `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},format=yuv420p` : longformPictureFilter(w, h)
+  return ['-y', '-i', o.image, '-filter_complex', `[0:v]${filter}[v]`, '-map', '[v]', '-frames:v', '1', o.out]
 }
-export function longformVideoArgv(o: { background: string; audio: string; ass: string; fontsDir: string; out: string; seconds: number }): string[] {
+export function longformVideoArgv(o: { background: string; audio: string; ass: string | null; fontsDir: string; out: string; seconds: number }): string[] {
   const e = (p: string) => p.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'")
   return ['-y', '-loop', '1', '-framerate', String(LONGFORM.fps), '-i', o.background, '-i', o.audio,
-    '-vf', `ass=filename='${e(o.ass)}':fontsdir='${e(o.fontsDir)}',format=yuv420p`,
+    '-vf', o.ass === null ? 'format=yuv420p' : `ass=filename='${e(o.ass)}':fontsdir='${e(o.fontsDir)}',format=yuv420p`,
     '-map', '0:v', '-map', '1:a', '-t', o.seconds.toFixed(3),
     // bounded like the Shorts renderer: libx264 auto-threads scale with the HOST cpu count (60 on Railway), ~4x the
     // memory of a 1080p encode, and the worker's ffmpeg was killed at frame 0 (reported as exit 1)
     '-c:v', 'libx264', '-threads:v', String(VIDEO_ENCODER_THREADS), '-tune', 'stillimage', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(LONGFORM.fps), '-g', String(LONGFORM.fps * 4),
-    '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2', '-movflags', '+faststart', o.out]
+    ...(o.ass === null ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2']),
+    '-movflags', '+faststart', o.out]
 }
 // ---------------- upload package text ----------------
 export function longformPackageMetadata(s: LongformScript) {

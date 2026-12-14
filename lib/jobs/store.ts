@@ -334,12 +334,19 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
       return db.transaction(async (tx) => {
         const job = await lockedJob(tx, input.jobId)
         if (job.workspaceId !== input.workspaceId) throw new JobError('NOT_FOUND', 'job not found')
-        if (!['wisdom_longform', 'senior_longform', 'yasa_longform'].includes(job.profile) || job.status !== 'FAILED' || job.stage !== 'RENDER') throw new JobError('NOT_RENDER_RETRYABLE', `job is ${job.profile} ${job.status}/${job.stage}`)
+        const failedRender = ['wisdom_longform', 'senior_longform', 'yasa_longform'].includes(job.profile) && job.status === 'FAILED' && job.stage === 'RENDER'
+        const completedWisdom = job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && job.stage === 'PACKAGE'
+        if (!failedRender && !completedWisdom) throw new JobError('NOT_RENDER_RETRYABLE', `job is ${job.profile} ${job.status}/${job.stage}`)
+        if (completedWisdom) {
+          const last = await tx.query(`SELECT result_json FROM job_stage_runs WHERE job_id=$1 AND stage='RENDER' AND status='SUCCEEDED' ORDER BY id DESC LIMIT 1`, [job.id])
+          const old = last.rows[0]?.result_json
+          if (!(old?.cards > 0) || old?.imageOnly) throw new JobError('NOT_RENDER_RETRYABLE', '본편에 화면 문구가 있는 지혜 롱폼만 다시 합성할 수 있습니다.')
+        }
         for (const st of ['PLAN', 'ASSET']) {
           const ok = await tx.query(`SELECT 1 FROM job_stage_runs WHERE job_id=$1 AND stage=$2 AND status='SUCCEEDED' LIMIT 1`, [job.id, st])
           if (!ok.rows[0]) throw new JobError('PREREQUISITE_MISSING', `RENDER retry requires a successful ${st}`)
         }
-        const r = await tx.query(`UPDATE production_jobs SET status='QUEUED', wait_reason=NULL, run_after=NULL, updated_at=$2::timestamptz WHERE id=$1 RETURNING *`, [job.id, iso(now)])
+        const r = await tx.query(`UPDATE production_jobs SET stage='RENDER', status='QUEUED', wait_reason=NULL, run_after=NULL, updated_at=$2::timestamptz WHERE id=$1 RETURNING *`, [job.id, iso(now)])
         return mapJob(r.rows[0])
       })
     },

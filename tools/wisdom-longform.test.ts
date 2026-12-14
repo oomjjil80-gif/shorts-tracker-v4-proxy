@@ -272,7 +272,7 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   const assets: any = await blobs.getJson((runs.find((r: any) => r.stage === 'ASSET' && r.status === 'SUCCEEDED')!.result as any).assetSpecRef)
   const script: any = SAMPLE
   const tl = cardTimeline(script, assets.chunks, assets.chunks.map((c: any) => c.seconds))
-  // sample frames: the middle of every card
+  // Sample the middle of each narration span across the static body.
   const shots: any[] = []
   for (const t of tl) { const f = await frameRgb(mp4, (t.start + t.end) / 2, W, H); shots.push({ t: Number(((t.start + t.end) / 2).toFixed(2)), text: sentencesOf(script)[t.k].show.join(' / '), f }) }
   const first = shots[0].f
@@ -295,7 +295,7 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
     accentPixelsPerCard: accents.map((a) => Object.fromEntries(Object.entries(a).filter(([k, v]) => k !== 'white' && v > 200))),
     cards: tl.map((t) => [t.start, t.end]), thumbnail: { w: tinfo.width, h: tinfo.height, ...thumbM }
   }
-  // audio-video sync measured on the MP4: every sentence onset (after the 0.25s lead-in) has a card change at its start
+  // Voice onsets still follow the existing narration timing; the body has no card changes.
   const onsets = await audioOnsets(mp4), changes = await cardChanges(mp4)
   const sync = tl.slice(1).map((t) => { const onset = onsets.find((o) => Math.abs(o - (t.start + 0.25)) < 0.2) ?? null; const change = changes.find((c) => Math.abs(c - t.start) < 0.15) ?? null; return { cardStart: t.start, voiceOnset: onset, cardChange: change } })
   ;(report as any).sync = sync
@@ -307,11 +307,8 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   assert.ok(info.hasAudio && Math.abs(Number(info.duration) - assets.narration.seconds) < 1.0, 'narration only, full length')
   assert.equal(assets.image.mirrored, true, 'a figure on the left is mirrored to the right')
   assert.ok(Math.max(...imageStill) < 1.5, `image fixed for the whole video: ${imageStill}`)
-  assert.ok(textChange.every((m) => m > 2), `left text changes card to card: ${textChange}`)
-  assert.ok(lines.every((l) => l.length >= 1 && l.length <= 3), `1-3 text lines per card: ${lines.map((l) => l.length)}`)
-  assert.ok(lines.every((l) => l.every(([a, b]) => b - a + 1 >= 60)), `large text: ${JSON.stringify(report.lineHeights)}`)
-  assert.ok(accents.every((a) => Object.entries(a).some(([k, v]) => k !== 'white' && v > 400)), `every card has a coloured key phrase: ${JSON.stringify(report.accentPixelsPerCard)}`)
-  assert.ok(accents.every((a) => a.white > 2000), 'the rest of the card is white')
+  assert.ok(textChange.every(m => m < 1.5), `left side stays fixed throughout the narration: ${textChange}`)
+  assert.ok(lines.every(l => l.length === 0), `body has no text lines: ${lines.map(l => l.length)}`)
   assert.deepEqual([tinfo.width, tinfo.height], [1280, 720])
   // the Longform thumbnail IS the video title (exact words, wrapped, inside the frame) on the video's own picture
   const { composeTitleThumbnail } = await import('../lib/generative/titleThumbnail.js')
@@ -319,8 +316,7 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   assert.equal(expected.lines.join(' '), SAMPLE.title, 'the title, word for word'); assert.ok(expected.ink.x0 >= 32 && expected.ink.x1 <= 1248 && expected.ink.y0 >= 28 && expected.ink.y1 <= 692, JSON.stringify(expected.ink))
   assert.ok((await (await import('node:fs/promises')).readFile(thumb)).equals(expected.bytes), 'the delivered thumbnail is exactly that composition')
   void thumbM; void assertThumbnail; void thumbAccents; void thumbLines
-  assert.ok(sync.every((x) => x.voiceOnset !== null && x.cardChange !== null), `every card changes where its sentence is voiced: ${JSON.stringify(sync)}`)
-  assert.ok(lines.every((l) => l.length >= 2 && l.length <= 3), 'every card 2-3 lines')
+  assert.ok(sync.every(x => x.voiceOnset !== null && x.cardChange === null), `voice onsets are preserved with no corresponding card changes: ${JSON.stringify(sync)}`)
 })
 
 // ======================= running time / Voice Profile / long-run stability =======================
