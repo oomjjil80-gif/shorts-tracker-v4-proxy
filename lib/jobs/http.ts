@@ -21,7 +21,7 @@ import { ApprovalError, requireApproval, recordSpend, type Approval } from '../g
 import { recoverSleepDraft } from './sleepDraftRecovery.js'
 import { makeSavedOdysseyScript, offlineOdysseyFingerprint } from './sleepDraftImport.js'
 import { PIPELINES } from './pipeline.js'
-import { isProfileId, getProfile, profileOf, isWisdomShorts } from './profiles.js'
+import { isProfileId, getProfile, profileOf, isWisdomShorts, wisdomCaptionsCurrent } from './profiles.js'
 import { createBlockStore, toProgress, type BlockStore } from './blockStore.js'
 import { BLOCK_IDS, BLOCKS, type BlockId } from './recipe.js'
 import { nextBlockDecision } from './blockScheduler.js'
@@ -164,7 +164,7 @@ function view(job: Job, runs: StageRun[], publicationAllowed = !isSourceShort(jo
   return {
     id: job.id, profile: job.profile, ...(isSourceShort(job) ? { channelKey: SOURCE_CHANNEL_KEY, sourceRightsReady: publicationAllowed } : {}), sourceAssetId: job.sourceAssetId, status: job.status, stage: job.stage, waitReason: job.waitReason,
     budgetUsd: job.budgetUsd, spentUsd: job.spentUsd, planRev: job.planRev, approvedManifestHash: job.approvedManifestHash,
-    ...(job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && (render?.result as any)?.imageRef && (!(render?.result as any)?.wisdomIntegrated || !((render?.result as any)?.cards > 0 && ['synced', 'estimated'].includes((render?.result as any)?.captionStatus))) && ((render?.result as any)?.imageOnly || (render?.result as any)?.cards > 0 || (render?.result as any)?.wisdomIntegrated)
+    ...(job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && (render?.result as any)?.imageRef && !wisdomCaptionsCurrent(render?.result) && ((render?.result as any)?.imageOnly || (render?.result as any)?.cards > 0 || (render?.result as any)?.wisdomIntegrated)
       ? { imageOnlyRenderAvailable: true } : {}),
     ...(job.profile === 'wisdom_longform' && (render?.result as any)?.captionStatus ? { captionStatus: (render?.result as any).captionStatus } : {}),
     cancelRequested: job.cancelRequested, createdAt: job.createdAt, updatedAt: job.updatedAt,
