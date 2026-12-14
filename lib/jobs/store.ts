@@ -340,7 +340,7 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
         if (completedWisdom) {
           const last = await tx.query(`SELECT result_json FROM job_stage_runs WHERE job_id=$1 AND stage='RENDER' AND status='SUCCEEDED' ORDER BY id DESC LIMIT 1`, [job.id])
           const old = last.rows[0]?.result_json
-          if (!(old?.cards > 0) || old?.imageOnly) throw new JobError('NOT_RENDER_RETRYABLE', '본편에 화면 문구가 있는 지혜 롱폼만 다시 합성할 수 있습니다.')
+          if (typeof old?.imageRef !== 'string' || !(old?.imageOnly || old?.cards > 0) || old?.wisdomIntegrated) throw new JobError('NOT_RENDER_RETRYABLE', '기존 제작 에셋이 있고 아직 개선본이 없는 지혜 롱폼만 다시 합성할 수 있습니다.')
         }
         for (const st of ['PLAN', 'ASSET']) {
           const ok = await tx.query(`SELECT 1 FROM job_stage_runs WHERE job_id=$1 AND stage=$2 AND status='SUCCEEDED' LIMIT 1`, [job.id, st])

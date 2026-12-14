@@ -36,7 +36,7 @@ import { analyzeRegisteredReference } from '../reference/serverPipeline.js'
 import { buildReferenceProductionBrief } from '../reference/profile.js'
 import { normalizeGenerativeBrief, generativeBriefHash } from '../generative/contracts.js'
 import { composeTitleThumbnail } from '../generative/titleThumbnail.js'
-import { normalizeLongformBrief, longformBriefHash, longformRemasterBrief, normalizeVerbatimPresentation, verbatimPresentationRef, VERBATIM_BRIEF_DIR, type VerbatimPresentation } from '../generative/longform.js'
+import { normalizeLongformBrief, longformBriefHash, longformRemasterBrief, normalizeVerbatimPresentation, wisdomDescription, isWisdomEp01, WISDOM_EP01_COPY, verbatimPresentationRef, VERBATIM_BRIEF_DIR, type VerbatimPresentation } from '../generative/longform.js'
 import { derivedSourceText, type DerivedShortsDoc } from '../generative/derivedShorts.js'
 import { createVoicePreview, PreviewError, VOICE_PREVIEW_TEXT, type PreviewContext, type VoicePreviewResult } from '../generative/voicePreview.js'
 import { createTrackerTts, TrackerTtsError, type TrackerTtsExecution } from '../generative/trackerTts.js'
@@ -116,7 +116,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   VOICE_PREVIEW_UNAVAILABLE: 403, PREVIEW_IN_PROGRESS: 409, PREVIEW_STATE_UNKNOWN: 409, PROVIDER_BILLING: 503, PROVIDER_STOP: 503, PROVIDER_DOWN: 503, PREVIEW_FAILED: 502, TTS_FAILED: 502, TTS_IN_PROGRESS: 409, TTS_STATE_UNKNOWN: 409, TTS_APPROVAL_EXCEEDED: 402, NOT_RENDER_RETRYABLE: 409, NOT_AWAITING_THUMBNAIL: 409, NO_THUMBNAIL: 409, PREREQUISITE_MISSING: 409, THUMBNAIL_BUSY: 409, THUMBNAIL_LOCKED: 409, NOT_RESUMABLE: 409, ASSET_OUTCOME_UNKNOWN: 409, BUDGET_TOO_LOW: 409, NOT_UPLOAD_RECOVERABLE: 409, NOT_SLEEP_RECOVERABLE: 409, RECOVERY_ALREADY_IMPORTED: 409, NOT_ASSET_BILLING_RECOVERABLE: 409, UPLOAD_TEXT_REFUSED: 502
 }
 
-type RecoveredPresentation = VerbatimPresentation & { thumbnailRef: string }
+type RecoveredPresentation = VerbatimPresentation & { thumbnailRef: string; wisdomThumbnail?: true }
 const isVerbatimJob = (job: Job) => job.profile === 'wisdom_longform' && job.planRef?.startsWith(VERBATIM_BRIEF_DIR + '/')
 
 const latest = (runs: StageRun[], stage: string) => [...runs].reverse().find((r) => r.stage === stage && r.status === 'SUCCEEDED')
@@ -164,8 +164,9 @@ function view(job: Job, runs: StageRun[], publicationAllowed = !isSourceShort(jo
   return {
     id: job.id, profile: job.profile, ...(isSourceShort(job) ? { channelKey: SOURCE_CHANNEL_KEY, sourceRightsReady: publicationAllowed } : {}), sourceAssetId: job.sourceAssetId, status: job.status, stage: job.stage, waitReason: job.waitReason,
     budgetUsd: job.budgetUsd, spentUsd: job.spentUsd, planRev: job.planRev, approvedManifestHash: job.approvedManifestHash,
-    ...(job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && (render?.result as any)?.cards > 0 && !(render?.result as any)?.imageOnly
+    ...(job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && (render?.result as any)?.imageRef && !(render?.result as any)?.wisdomIntegrated && ((render?.result as any)?.imageOnly || (render?.result as any)?.cards > 0)
       ? { imageOnlyRenderAvailable: true } : {}),
+    ...(job.profile === 'wisdom_longform' && (render?.result as any)?.captionStatus ? { captionStatus: (render?.result as any).captionStatus } : {}),
     cancelRequested: job.cancelRequested, createdAt: job.createdAt, updatedAt: job.updatedAt,
     stages, variants, planner: plan ? { provider: (plan.result as any)?.provider ?? null, semantic: (plan.result as any)?.semantic?.status ?? null, fallback: (plan.result as any)?.fallback ?? null } : null,
     manifest: compile ? { hash: compile.outputHash, ref: compile.outputRef, gate: (compile.result as any)?.gate ?? null } : null,
@@ -339,7 +340,7 @@ export function createJobsHttp(deps: JobsDeps) {
       // routing/validation errors never need the database
       const store = await deps.getStore()
 
-      const presentationFor = (job: Job) => isVerbatimJob(job) && job.status === 'COMPLETE'
+      const presentationFor = (job: Job) => job.profile === 'wisdom_longform' && job.status === 'COMPLETE'
         ? deps.blobs.getJson<RecoveredPresentation>(verbatimPresentationRef(job.id))
         : null
 
@@ -403,18 +404,24 @@ export function createJobsHttp(deps: JobsDeps) {
         const script:any = scriptRef ? await deps.blobs.getJson(scriptRef) : null
         if (profileOf(job.profile)?.packageView === 'longform') {
           const presentation = await presentationFor(job)
-          if (presentation) {
-            const metadata = packageJson.metadata
-            packageJson = { ...packageJson, thumbnailRef: presentation.thumbnailRef,
-              thumbnailLines: presentation.thumbnailLines.map((text, index) => ({ text, color: index ? 'yellow' : 'white' })),
-              metadata: { ...metadata, title: presentation.title,
-                description: metadata.description === metadata.title ? presentation.title : metadata.description } }
+          const editable = job.profile === 'wisdom_longform' && !!script && !script.sleepClassic
+          if (editable) {
+            const metadata = packageJson.metadata ?? {}
+            const title = presentation?.title ?? metadata.title ?? script.title
+            const currentThumb = presentation?.wisdomThumbnail || !packageJson.wisdomThumbnail ? presentation : null
+            const published = presentation?.publication ?? metadata
+            const description = typeof published.description === 'string' ? published.description : ''
+            packageJson = { ...packageJson,
+              ...(currentThumb ? { thumbnailRef: currentThumb.thumbnailRef,
+                thumbnailLines: currentThumb.thumbnailLines.map((text, index) => ({
+                  text, color: index > 0 && index === currentThumb.thumbnailLines.length - 1 ? 'red' : 'white',
+                })) } : {}),
+              metadata: { ...metadata, ...published, title,
+                description: presentation?.publication ? description : wisdomDescription(description, title, metadata.title, script.title) } }
           }
-          const editablePresentation = isVerbatimJob(job) && typeof script?.verbatimNarration === 'string'
-            ? { title: presentation?.title ?? script.title,
-              thumbnailLines: presentation?.thumbnailLines ?? (script.lockedThumbnailLines || script.thumbnail?.lines?.length > 1
-                ? script.thumbnail.lines.map((line: { text: string }) => line.text) : []) }
-            : null
+          const editablePresentation = editable ? { title: packageJson.metadata.title,
+            thumbnailLines: isWisdomEp01(packageJson.metadata.title) && !presentation?.wisdomThumbnail && !packageJson.wisdomThumbnail
+              ? WISDOM_EP01_COPY : (packageJson.thumbnailLines ?? (script.verbatimNarration !== undefined && !script.lockedThumbnailLines ? [] : script.thumbnail?.lines) ?? []).map((line: { text: string }) => line.text) } : null
           const thumb = typeof packageJson?.thumbnailRef === 'string' && packageJson.thumbnailRef.startsWith('renders/') ? await deps.blobs.presign?.(packageJson.thumbnailRef) : null
           const video = typeof packageJson?.finalRenderRef === 'string' && packageJson.finalRenderRef.startsWith('renders/') ? await deps.blobs.presign?.(packageJson.finalRenderRef) : null
           return res.status(200).json({ ok:true, jobId:job.id, package:packageJson, upload: packageJson?.metadata ?? null, thumbnailUrl: thumb?.url ?? null, videoUrl: video?.url ?? null, script: script ? { title:presentation?.title ?? script.title, hook:script.hook } : null, ...(editablePresentation ? { verbatimPresentation: editablePresentation } : {}) })
@@ -500,7 +507,7 @@ export function createJobsHttp(deps: JobsDeps) {
         const derived = isDerivedWisdomBrief(sourceBrief)
         const assetRecovery = assetStop && (derived || job.idempotencyKey.startsWith('derived-'))
           ? { available: derived && !!derivedBillingStop(job, runs) } : null
-        return res.status(200).json({ ok: true, job: { ...view(job, runs, !isSourceShort(job) || rightsAllowPublication(await loadSourceRights(deps.blobs, workspaceId, job.sourceAssetId))), assetRecovery, ...(isVerbatimJob(job) ? { confirmedTitle: presentation?.title ?? brief?.scriptTitle } : {}), remasterOf: brief?.remaster?.sourceJobId ?? null } })
+        return res.status(200).json({ ok: true, job: { ...view(job, runs, !isSourceShort(job) || rightsAllowPublication(await loadSourceRights(deps.blobs, workspaceId, job.sourceAssetId))), assetRecovery, ...(presentation?.title || isVerbatimJob(job) ? { confirmedTitle: presentation?.title ?? brief?.scriptTitle } : {}), remasterOf: brief?.remaster?.sourceJobId ?? null } })
       }
 
       // THUMBNAIL FIRST: the thumbnail waiting for approval (or the approved one) and the representative check, for the phone
@@ -556,7 +563,7 @@ export function createJobsHttp(deps: JobsDeps) {
         const out = await Promise.all(jobs.map(async (j) => {
           const brief: any = getProfile(j.profile).input !== 'source_asset' ? (j.planRef ? await deps.blobs.getJson(j.planRef).catch(() => null) : null) : null
           const presentation = await presentationFor(j)
-          const confirmedTitle = isVerbatimJob(j) ? presentation?.title ?? brief?.scriptTitle : undefined
+          const confirmedTitle = presentation?.title ?? (isVerbatimJob(j) ? brief?.scriptTitle : undefined)
           return { id: j.id, profile: j.profile, ...(isSourceShort(j) ? { channelKey: SOURCE_CHANNEL_KEY } : {}), status: j.status, stage: j.stage, sourceAssetId: j.sourceAssetId, createdAt: j.createdAt, updatedAt: j.updatedAt, title: confirmedTitle || (typeof brief?.text === 'string' ? brief.text.slice(0, 80) : null), ...(confirmedTitle ? { confirmedTitle } : {}), remasterOf: brief?.remaster?.sourceJobId ?? null }
         }))
         return res.status(200).json({ ok: true, jobs: out })
@@ -601,24 +608,30 @@ export function createJobsHttp(deps: JobsDeps) {
         if (!job) throw new JobError('NOT_FOUND', 'job not found')
         // 문구만 바꾸기: the current thumbnail picture + the user's words (no AI call, no job state change). Allowed until the
         // video is rendered (RENDER reads the thumbnail when it composes the package); never while a redraw is on its way.
-        if (action === 'thumbnail_text' && isVerbatimJob(job) && job.status === 'COMPLETE') {
+        if (action === 'thumbnail_text' && job.profile === 'wisdom_longform' && job.status === 'COMPLETE') {
           let presentation: VerbatimPresentation
-          try { presentation = normalizeVerbatimPresentation({ title: body.title, thumbnailLines: body.thumbnailLines }) }
+          try { presentation = normalizeVerbatimPresentation({ title: body.title, thumbnailLines: body.thumbnailLines, publication: body.publication }) }
           catch (e: any) { throw new JobError('BAD_REQUEST', String(e?.message || e)) }
           const runs = await store.listStageRuns(job.id)
           const render = latest(runs, 'RENDER'), pkg = latest(runs, 'PACKAGE')
+          const brief: any = job.planRef ? await deps.blobs.getJson(job.planRef) : null
+          if (brief?.sleepClassic) throw new JobError('THUMBNAIL_LOCKED', '고전 수면 작품에는 이 편집을 적용할 수 없습니다.')
           const imageRef = (render?.result as any)?.imageRef
           if (!pkg?.outputRef || typeof imageRef !== 'string' || !imageRef.startsWith('generative-assets/images/'))
             throw new JobError('NOT_FOUND', '완료된 영상의 대표 이미지를 찾을 수 없습니다.')
           const prior = await presentationFor(job)
-          if (prior?.title === presentation.title && JSON.stringify(prior.thumbnailLines) === JSON.stringify(presentation.thumbnailLines))
+          if (prior?.wisdomThumbnail && prior.title === presentation.title && JSON.stringify(prior.thumbnailLines) === JSON.stringify(presentation.thumbnailLines) && JSON.stringify(prior.publication) === JSON.stringify(presentation.publication ?? prior.publication))
             return res.status(200).json({ ok: true, verbatimPresentation: presentation })
-          const background = await deps.blobs.getBytes(imageRef)
+          const assetRun = latest(runs, 'ASSET')
+          const assetRef = (assetRun?.result as any)?.assetSpecRef
+          const assets: any = typeof assetRef === 'string' ? await deps.blobs.getJson(assetRef) : null
+          const approvedRef = assets?.approvedThumbnail?.backgroundRef
+          const background = (typeof approvedRef === 'string' ? await deps.blobs.getBytes(approvedRef) : null) ?? await deps.blobs.getBytes(imageRef)
           if (!background) throw new JobError('NOT_FOUND', '저장된 대표 이미지를 찾을 수 없습니다.')
-          const thumbnail = await composeTitleThumbnail({ background, title: presentation.thumbnailLines.join(' '), lines: presentation.thumbnailLines })
+          const thumbnail = await composeTitleThumbnail({ background, title: presentation.thumbnailLines.join(' '), lines: presentation.thumbnailLines, wisdom: true })
           const thumbnailRef = `renders/${sha256(thumbnail.bytes)}.jpg`
           await deps.blobs.putBytes(thumbnailRef, thumbnail.bytes, 'image/jpeg')
-          await deps.blobs.putJson(verbatimPresentationRef(job.id), { ...presentation, thumbnailRef }, { overwrite: true })
+          await deps.blobs.putJson(verbatimPresentationRef(job.id), { ...presentation, publication: presentation.publication ?? prior?.publication, thumbnailRef, wisdomThumbnail: true }, { overwrite: true })
           return res.status(200).json({ ok: true, verbatimPresentation: presentation })
         }
         if (action === 'thumbnail_text') {
