@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sha256, sha256File, putAddressed, type JobBlobStore } from '../../lib/jobs/blobs.js'
+import { WISDOM_CAPTION_DESIGN } from '../../lib/jobs/profiles.js'
 import { runOk, probe, detectSilence } from '../../lib/media/ffmpeg.js'
 import { FONTS_DIR } from '../../lib/media/ass.js'
 import { geminiLongformImage, geminiImageWithReference, openAiTts } from '../../lib/generative/providers.js'
@@ -713,7 +714,7 @@ export const longformRenderTimeoutMs = (seconds: number) => Math.max(90 * 60_000
 // segmentRunner / segment: test seams (the ffmpeg call of one segment, the segment limits)
 export const createLongformRenderExecutor = (deps: { features?: FeatureResolver; segment?: { maxRuns: number; maxSeconds: number }; segmentRunner?: (argv: string[], opts: any, index: number) => Promise<unknown> } = {}): StageExecutor => ({
   stage: 'RENDER', estimateUsd: () => 0,
-  inputHash: (job) => sha256(`longform-render|${job.id}|${job.planRev}|${job.profile === 'wisdom_longform' ? 'wisdom-ep-render/3' : 'wisdom_longform/1'}`),
+  inputHash: (job) => sha256(`longform-render|${job.id}|${job.planRev}|${job.profile === 'wisdom_longform' ? `wisdom-ep-render/${WISDOM_CAPTION_DESIGN}` : 'wisdom_longform/1'}`),
   async run({ job, blobs, previous, signal }) {
     if (!isLongform(job)) throw new StageError('PROFILE_UNSUPPORTED', 'longform RENDER only handles longform profiles')
     const features = featuresOf(deps, job); needFeatures(features, ['LONGFORM_RENDER', 'CAPTION'], 'Longform RENDER')
@@ -853,7 +854,7 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       const thumbRef = thumbStored?.path ?? null
       const v = { variantId: 'v1', label: '롱폼', manifestHash: renderHash, renderRef: stored.path, renderHash, bytes: stored.bytes, duration: info.duration, posterRef: imageOnly ? assets.image.ref : thumbRef, thumbnailRef: thumbRef, gate: { decision: 'PASS', reasons: [], checks: [] }, publishable: true }
       return { outputRef: stored.path, outputHash: renderHash, result: { variants: [v], cards: wisdomCaptions?.count ?? cards.length, imageRef: assets.image.ref, ...(imageOnly ? { imageOnly: !wisdomCaptions,
-        wisdomIntegrated: true, captionStatus: !wisdomCaptions ? 'missing' : wisdomCaptions.estimated ? 'estimated' : 'synced', ...(wisdomCaptions ? { captionSentences: wisdomCaptions.sentences, captionEstimated: wisdomCaptions.estimated } : {}), audioTempo: tempo,
+        wisdomIntegrated: true, captionDesign: WISDOM_CAPTION_DESIGN, captionStatus: !wisdomCaptions ? 'missing' : wisdomCaptions.estimated ? 'estimated' : 'synced', ...(wisdomCaptions ? { captionSentences: wisdomCaptions.sentences, captionEstimated: wisdomCaptions.estimated } : {}), audioTempo: tempo,
         ...(wisdomCopy ? { wisdomCopy } : {}) } : {}), ...(scenes ? { scenePictures: (assets.images ?? []).length, segments: segmentLog } : {}), ...(pacing ? { pacing } : {}), thumbnailRef: thumbRef, canvas: `${info.width}x${info.height}`, durationSec: info.duration }, provider: 'ffmpeg', model: 'libx264+libass' }
     } finally { await rm(work, { recursive: true, force: true }) }
   }

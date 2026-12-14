@@ -81,3 +81,8 @@ export function getProfile(id: string): ProfileSpec {
   if (!p) throw new Error(`unknown job profile: ${id}`)
   return p
 }
+
+// Version of the Wisdom longform caption LOOK (position/size/font). A completed render whose captionDesign differs is offered
+// "영상 제작 다시 시도" again, and the RENDER cache key carries it, so an older design is never reused.
+export const WISDOM_CAPTION_DESIGN = 'left-serif-150/1'
+export const wisdomCaptionsCurrent = (r: any) => !!r && r.wisdomIntegrated === true && r.cards > 0 && ['synced', 'estimated'].includes(r.captionStatus) && r.captionDesign === WISDOM_CAPTION_DESIGN

@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { createMemoryBlobStore, putAddressed, sha256 } from '../lib/jobs/blobs.js'
 import { nextBlockDecision } from '../lib/jobs/blockScheduler.js'
 import { recipeFor } from '../lib/jobs/recipes.js'
+import { WISDOM_CAPTION_DESIGN } from '../lib/jobs/profiles.js'
 import { longformBackgroundArgv, makeVerbatimLongformScript, normalizeLongformBrief, longformPackageMetadata, wisdomMeasuredCaptions, WISDOM_EP01_TITLE, WISDOM_EP01_COPY, ttsChunks, cardErrors, VERBATIM_BRIEF_DIR } from '../lib/generative/longform.js'
 import { titleLayouts } from '../lib/generative/titleThumbnail.js'
 import { runOk, probe } from '../lib/media/ffmpeg.js'
@@ -187,6 +188,7 @@ test('EP01 uses RENDER only, preserves the old assets and publication, and makes
     const ctx = { job: queued, blobs, previous: (stage: any) => store.getLatestSucceeded(job.id, stage), signal: new AbortController().signal } as any
     // a RENDER cached before captions were mandatory (hash .../2) must never be reused for this job
     assert.notEqual(longformRenderExecutor.inputHash(queued as any), sha256(`longform-render|${job.id}|${queued.planRev}|wisdom-ep-render/2`))
+    assert.notEqual(longformRenderExecutor.inputHash(queued as any), sha256(`longform-render|${job.id}|${queued.planRev}|wisdom-ep-render/3`))
     const rendered = await longformRenderExecutor.run(ctx)
     assert.equal((rendered.result as any).imageOnly, false)
     assert.ok((rendered.result as any).cards > 0)
@@ -271,5 +273,27 @@ test('a Wisdom job FAILED at PACKAGE is retried as the SAME job from RENDER (no 
     }
     const queued = await store.retryLongformRender({ jobId: job.id, workspaceId })
     assert.equal(queued.id, job.id); assert.equal(queued.stage, 'RENDER'); assert.equal(queued.status, 'QUEUED')
+  } finally { await db.close?.() }
+})
+
+test('a completed Wisdom render with captions of an OLDER design is recomposable; the current design is not', async () => {
+  const db = await createTestDb()
+  try {
+    const store = createJobStore(db), workspaceId = sha256('design-retry-workspace')
+    const make = async (key: string, captionDesign?: string) => {
+      const { job } = await store.createJob({ workspaceId, profile: 'wisdom_longform', sourceAssetId: key, idempotencyKey: key, planRef: 'plan/x', budgetUsd: 5, requestFingerprint: key })
+      for (const stage of ['PLAN', 'ASSET', 'RENDER', 'PACKAGE'] as const) {
+        assert.equal((await store.claimJob({ workerId: 'w', stages: [stage] }))?.stage, stage)
+        const { attempt } = await store.startStageRun({ jobId: job.id, workerId: 'w', inputHash: 'h' })
+        const result = stage === 'RENDER' ? { imageRef: 'i', cards: 5, wisdomIntegrated: true, captionStatus: 'synced', ...(captionDesign ? { captionDesign } : {}) } : {}
+        await store.completeStage({ jobId: job.id, workerId: 'w', attempt, outputRef: 'o/' + stage, result })
+      }
+      return job
+    }
+    const current = await make('current-design', WISDOM_CAPTION_DESIGN)
+    const old = await make('old-design')
+    const queued = await store.retryLongformRender({ jobId: old.id, workspaceId })
+    assert.equal(queued.id, old.id); assert.equal(queued.stage, 'RENDER'); assert.equal(queued.status, 'QUEUED')
+    await assert.rejects(store.retryLongformRender({ jobId: current.id, workspaceId }), /NOT_RENDER_RETRYABLE|다시 합성/)
   } finally { await db.close?.() }
 })
