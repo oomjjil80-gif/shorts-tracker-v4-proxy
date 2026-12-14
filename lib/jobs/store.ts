@@ -334,7 +334,7 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
       return db.transaction(async (tx) => {
         const job = await lockedJob(tx, input.jobId)
         if (job.workspaceId !== input.workspaceId) throw new JobError('NOT_FOUND', 'job not found')
-        const failedRender = ['wisdom_longform', 'senior_longform', 'yasa_longform'].includes(job.profile) && job.status === 'FAILED' && job.stage === 'RENDER'
+        const failedRender = ['wisdom_longform', 'senior_longform', 'yasa_longform'].includes(job.profile) && job.status === 'FAILED' && job.stage === 'RENDER' || (job.profile === 'wisdom_longform' && job.status === 'FAILED' && job.stage === 'PACKAGE')
         const completedWisdom = job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && job.stage === 'PACKAGE'
         if (!failedRender && !completedWisdom) throw new JobError('NOT_RENDER_RETRYABLE', `job is ${job.profile} ${job.status}/${job.stage}`)
         if (completedWisdom) {

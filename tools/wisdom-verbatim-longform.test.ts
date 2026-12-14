@@ -254,3 +254,20 @@ test('Wisdom captions use measured nonuniform sentence positions and decline amb
   const synchronized = wisdomMeasuredCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, [{ start: 1, end: 1.4 }])
   assert.match(synchronized!.ass, /0:00:01.40,0:00:05.00/)
 })
+
+test('a Wisdom job FAILED at PACKAGE is retried as the SAME job from RENDER (no new job)', async () => {
+  const db = await createTestDb()
+  try {
+    const store = createJobStore(db), workspaceId = sha256('package-retry-workspace')
+    const { job } = await store.createJob({ workspaceId, profile: 'wisdom_longform', sourceAssetId: 'pkg-fixture', idempotencyKey: 'wisdom-package-retry', planRef: 'plan/x', budgetUsd: 5, requestFingerprint: 'pkg-fixture' })
+    for (const stage of ['PLAN', 'ASSET', 'RENDER', 'PACKAGE'] as const) {
+      const claim = await store.claimJob({ workerId: 'w', stages: [stage] })
+      assert.equal(claim?.stage, stage)
+      const { attempt } = await store.startStageRun({ jobId: job.id, workerId: 'w', inputHash: 'h' })
+      if (stage === 'PACKAGE') await store.failStage({ jobId: job.id, workerId: 'w', attempt, error: { code: 'CAPTION_MISSING', message: 'x' }, retryable: false })
+      else await store.completeStage({ jobId: job.id, workerId: 'w', attempt, outputRef: 'o/' + stage, result: {} })
+    }
+    const queued = await store.retryLongformRender({ jobId: job.id, workspaceId })
+    assert.equal(queued.id, job.id); assert.equal(queued.stage, 'RENDER'); assert.equal(queued.status, 'QUEUED')
+  } finally { await db.close?.() }
+})
