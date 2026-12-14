@@ -185,6 +185,8 @@ test('EP01 uses RENDER only, preserves the old assets and publication, and makes
     assert.equal(queued.status, 'QUEUED')
     await assert.rejects(store.retryLongformRender({ jobId: job.id, workspaceId }), /QUEUED/)
     const ctx = { job: queued, blobs, previous: (stage: any) => store.getLatestSucceeded(job.id, stage), signal: new AbortController().signal } as any
+    // a RENDER cached before captions were mandatory (hash .../2) must never be reused for this job
+    assert.notEqual(longformRenderExecutor.inputHash(queued as any), sha256(`longform-render|${job.id}|${queued.planRev}|wisdom-ep-render/2`))
     const rendered = await longformRenderExecutor.run(ctx)
     assert.equal((rendered.result as any).imageOnly, false)
     assert.ok((rendered.result as any).cards > 0)

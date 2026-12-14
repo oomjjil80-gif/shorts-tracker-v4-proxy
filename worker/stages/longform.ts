@@ -713,7 +713,7 @@ export const longformRenderTimeoutMs = (seconds: number) => Math.max(90 * 60_000
 // segmentRunner / segment: test seams (the ffmpeg call of one segment, the segment limits)
 export const createLongformRenderExecutor = (deps: { features?: FeatureResolver; segment?: { maxRuns: number; maxSeconds: number }; segmentRunner?: (argv: string[], opts: any, index: number) => Promise<unknown> } = {}): StageExecutor => ({
   stage: 'RENDER', estimateUsd: () => 0,
-  inputHash: (job) => sha256(`longform-render|${job.id}|${job.planRev}|${job.profile === 'wisdom_longform' ? 'wisdom-ep-render/2' : 'wisdom_longform/1'}`),
+  inputHash: (job) => sha256(`longform-render|${job.id}|${job.planRev}|${job.profile === 'wisdom_longform' ? 'wisdom-ep-render/3' : 'wisdom_longform/1'}`),
   async run({ job, blobs, previous, signal }) {
     if (!isLongform(job)) throw new StageError('PROFILE_UNSUPPORTED', 'longform RENDER only handles longform profiles')
     const features = featuresOf(deps, job); needFeatures(features, ['LONGFORM_RENDER', 'CAPTION'], 'Longform RENDER')
