@@ -446,6 +446,10 @@ export function yasaCaptionsAss(s: LongformScript, timeline: Array<{ start: numb
   }
   return { ass: [...out, ''].join('\n'), cards, sentences: done.size }
 }
+// Wisdom caption look: big white bold Myeongjo-style (Noto Serif KR Bold) text, centred in the LEFT 65% of the frame (the
+// figure is on the right), at most two lines; the size is 150px and only shrinks when a single line would overrun the column.
+export const WISDOM_CAPTION = { font: 'Noto Serif KR', cx: 624, cy: 540, width: 1120, basePx: 150, minPx: 100, lineEm: 7.1 } as const
+export const wisdomCaptionSize = (lines: string[]) => Math.max(WISDOM_CAPTION.minPx, Math.min(WISDOM_CAPTION.basePx, Math.floor(WISDOM_CAPTION.width / Math.max(1, ...lines.map(l => headAdvanceEm(l) * 1.08)))))
 // Wisdom narration captions: ONE sentence at a time, and a sentence whose timing cannot be proven never removes the rest.
 // - sentence span: the measured chunk seconds (rescaled to the real audio length when they drift); when the measurement is
 //   missing/unusable, a share of the audio length in proportion to the text length;
@@ -464,7 +468,7 @@ export function wisdomMeasuredCaptions(s: LongformScript, measured: { sentences:
   for (const [k, chunk] of chunks.entries()) {
     const part = { start: clock, end: k === n - 1 ? totalSeconds : clock + weights[k] * scale }
     clock = part.end
-    const pages = [...seg.segment(chunk.text)].flatMap(({ segment }) => yasaCaptionChunks(segment, { lineEm: 26, lines: 2 }))
+    const pages = [...seg.segment(chunk.text)].flatMap(({ segment }) => yasaCaptionChunks(segment, { lineEm: WISDOM_CAPTION.lineEm, lines: 2 }))
     if (!pages.length || !(part.end > part.start)) continue
     const inside = pauses.filter(p => p.start > part.start + .26 && p.end < part.end - .26)
     const leading = pauses.find(p => p.start <= part.start + .045 && p.end > part.start && p.end < part.end)
@@ -481,7 +485,7 @@ export function wisdomMeasuredCaptions(s: LongformScript, measured: { sentences:
       spans = yasaCaptionTimes(pages, to - from >= .22 * pages.length ? from : part.start, to - from >= .22 * pages.length ? to : part.end); estimated++
     }
     for (const [i, page] of pages.entries()) {
-      out.push(`Dialogue: 1,${assTime(spans[i].start / tempo)},${assTime(spans[i].end / tempo)},Card,,0,0,0,,{\\an2\\pos(960,998)\\fs60}${page.lines.map(esc).join('\\N')}`)
+      out.push(`Dialogue: 1,${assTime(spans[i].start / tempo)},${assTime(spans[i].end / tempo)},Card,,0,0,0,,{\\an5\\pos(${WISDOM_CAPTION.cx},${WISDOM_CAPTION.cy})\\fn${WISDOM_CAPTION.font}\\b0\\bord5\\fs${wisdomCaptionSize(page.lines)}}${page.lines.map(esc).join('\\N')}`)
       count++
     }
   }
