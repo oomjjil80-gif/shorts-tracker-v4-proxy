@@ -13,7 +13,11 @@ export const VOICE_PREVIEW_VERSION = 'longform-voice-preview/1'
 export const VOICE_PREVIEW_TEXT = '오늘도 편안한 마음으로, 천천히 이야기를 시작해보겠습니다.'
 export type PreviewTts = (text: string, apiKey: string, profile: VoiceProfile) => Promise<{ bytes: Buffer; contentType: string }>
 // beforeProvider: 캐시 미스일 때만, 공급자를 부르기 전에 실행된다(서버 견적·승인). 던지면 호출하지 않는다.
-export type PreviewContext = { beforeProvider?: () => Promise<void> }
+export type PreviewContext = {
+  cachedFallback?: (voice: VoiceProfile) => Promise<VoicePreviewResult | null>
+  beforeProvider?: (voice: VoiceProfile) => Promise<void>
+  onProviderAttempt?: () => void
+}
 export type VoicePreviewResult = { playbackUrl: string; validUntil: number; cache: 'HIT' | 'MISS' }
 
 export const voicePreviewPath = (p: VoiceProfile) =>
@@ -51,7 +55,9 @@ export function createVoicePreview(deps: { blobs: JobBlobStore; tts: PreviewTts;
     try { existing = await deps.blobs.getBytes(path) } catch { throw new PreviewError('PREVIEW_FAILED', '미리듣기 저장소를 확인하지 못해 호출하지 않았습니다. 잠시 후 다시 눌러주세요.') }
     if (existing?.length) { await deps.blobs.putJson(marker, { ref: path, profile: profile.id, bytes: existing.length, version: VOICE_PREVIEW_VERSION }); return hit() }
     // 캐시 미스의 유료 생성: 호출 경로가 허용하지 않으면(beforeProvider가 던지면) 키 확인·기록·승인·공급자 호출 어느 것도 하지 않는다.
-    await ctx.beforeProvider?.()
+    const alternate = await ctx.cachedFallback?.(profile)
+    if (alternate) return alternate
+    await ctx.beforeProvider?.(profile)
     const apiKey = deps.apiKey?.() ?? process.env.OPENAI_API_KEY ?? ''
     if (!apiKey) throw new PreviewError('PROVIDER_DOWN', 'OPENAI_API_KEY is not configured')
     // 같은 미리듣기의 이전 호출 기록(공유 저장소의 원자적 claim): 진행 중이면 대기, 처리 여부가 불명확하면 자동으로 다시 호출하지 않는다.
@@ -61,7 +67,10 @@ export function createVoicePreview(deps: { blobs: JobBlobStore; tts: PreviewTts;
     if (prior.state !== 'free') throw new PreviewError('PREVIEW_STATE_UNKNOWN', '이전 미리듣기 요청의 처리 여부를 확인할 수 없습니다(이미 호출·과금되었을 수 있음). 자동으로 다시 호출하지 않았습니다.')
     if (!(await claimFlight(deps.blobs, flightBase, prior.gen))) throw new PreviewError('PREVIEW_IN_PROGRESS', '같은 미리듣기를 만들고 있습니다. 잠시 뒤 다시 확인해 주세요(중복 호출하지 않았습니다).')
     let audio: { bytes: Buffer; contentType: string }
-    try { audio = await deps.tts(VOICE_PREVIEW_TEXT, apiKey, profile) }
+    try {
+      ctx.onProviderAttempt?.()
+      audio = await deps.tts(VOICE_PREVIEW_TEXT, apiKey, profile)
+    }
     catch (e: any) {
       const m = /failed (\d{3}): ([\s\S]*)$/.exec(String(e?.message || ''))
       const c = m ? classifyOpenAiError(Number(m[1]), m[2]) : null
@@ -84,6 +93,9 @@ export function createVoicePreview(deps: { blobs: JobBlobStore; tts: PreviewTts;
   }
   return async function preview(input: any, ctx: PreviewContext = {}): Promise<VoicePreviewResult> {
     const profile = previewVoice(input), path = voicePreviewPath(profile)
+    // HTTP requests carry their own workspace and approval. Only the shared atomic provider claim
+    // may coalesce paid work; a pending promise must not expose a private fallback across workspaces.
+    if (ctx.beforeProvider || ctx.cachedFallback) return make(profile, path, ctx)
     const running = inflight.get(path)
     if (running) return running
     const p = make(profile, path, ctx).finally(() => inflight.delete(path))
