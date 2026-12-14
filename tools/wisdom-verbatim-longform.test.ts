@@ -8,9 +8,9 @@ import { test } from 'node:test'
 import { createMemoryBlobStore, putAddressed, sha256 } from '../lib/jobs/blobs.js'
 import { nextBlockDecision } from '../lib/jobs/blockScheduler.js'
 import { recipeFor } from '../lib/jobs/recipes.js'
-import { longformBackgroundArgv, makeVerbatimLongformScript, normalizeLongformBrief, longformPackageMetadata, ttsChunks, cardErrors, VERBATIM_BRIEF_DIR } from '../lib/generative/longform.js'
+import { longformBackgroundArgv, makeVerbatimLongformScript, normalizeLongformBrief, longformPackageMetadata, wisdomMeasuredCaptions, WISDOM_EP01_TITLE, WISDOM_EP01_COPY, ttsChunks, cardErrors, VERBATIM_BRIEF_DIR } from '../lib/generative/longform.js'
 import { titleLayouts } from '../lib/generative/titleThumbnail.js'
-import { runOk } from '../lib/media/ffmpeg.js'
+import { runOk, probe } from '../lib/media/ffmpeg.js'
 import { briefVoice } from '../lib/generative/creativeProfile.js'
 import { lockTitlePromise } from '../lib/story/titlePromise.js'
 import { createLongformPlanExecutor, longformPackageExecutor, longformRenderExecutor } from '../worker/stages/longform.js'
@@ -117,7 +117,9 @@ test('confirmed presentation is stored separately and can repair a completed job
   assert.deepEqual((await request('job_package')).json.verbatimPresentation.thumbnailLines, [])
   assert.equal((await request('job_style_decision', { ...edit, thumbnailLines: [] })).status, 400)
   const original = new Map(blobs.binaries)
-  assert.equal((await request('job_style_decision', edit)).status, 200)
+  const publication = { description: '첫 문단\n\n둘째 문단', tags: ['삶', '관계'], hashtags: ['#지혜'], pinnedComment: '첫 줄\n둘째 줄' }
+  assert.equal((await request('job_style_decision', { ...edit, publication })).status, 200)
+  assert.deepEqual((await request('job_package')).json.upload, { title: edit.title, ...publication })
   const repaired = (await request('job_package')).json
   assert.equal(repaired.upload.title, title)
   assert.deepEqual(repaired.verbatimPresentation.thumbnailLines, thumbnailLines)
@@ -134,7 +136,7 @@ test('confirmed presentation is stored separately and can repair a completed job
   assert.deepEqual(titleLayouts(thumbnailLines.join(' '), thumbnailLines)[0].lines, thumbnailLines)
 })
 
-test('a completed Wisdom job is recovered from RENDER only, with a clean still and the existing AAC audio and publication package', async () => {
+test('EP01 uses RENDER only, preserves the old assets and publication, and makes a 1.0x MP4 with a separate thumbnail', async () => {
   const db = await createTestDb()
   const folder = await mkdtemp(join(tmpdir(), 'wisdom-clean-body-'))
   try {
@@ -149,6 +151,7 @@ test('a completed Wisdom job is recovered from RENDER only, with a clean still a
     const image = (await runOk(['-f', 'lavfi', '-i', 'color=blue:s=320x180', '-frames:v', '1', '-threads', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', '-'])).stdout as Buffer
     const audioFile = join(folder, 'narration.m4a')
     await runOk(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:a', 'aac', audioFile])
+    const originalAudio = await readFile(audioFile)
     const narrationRef = 'generative-assets/audio/narration-fixture.m4a'
     const thumbnailRef = 'renders/saved-thumbnail.jpg'
     const oldVideoRef = 'renders/old-body.mp4'
@@ -159,9 +162,9 @@ test('a completed Wisdom job is recovered from RENDER only, with a clean still a
     const oldVideo = Buffer.from('old MP4 fixture')
     await blobs.putBytes(oldVideoRef, oldVideo, 'video/mp4')
     const { path: assetSpecRef } = await putAddressed(blobs, 'generative-assets', {
-      scriptRef, image: { ref: imageRef }, narration: { ref: narrationRef },
+      scriptRef, image: { ref: imageRef }, narration: { ref: narrationRef }, voiceProfileId: 'wisdom-male-senior-calm-0.9-v2',
     })
-    const metadata = { title: '저장된 발행 제목', description: '원래 발행 설명', tags: ['기존'], hashtags: ['#기존'], pinnedComment: '이미 저장한 고정댓글' }
+    const metadata = { title: WISDOM_EP01_TITLE, description: '원래 발행 설명', tags: ['기존'], hashtags: ['#기존'], pinnedComment: '이미 저장한 고정댓글' }
     const { path: packageRef } = await putAddressed(blobs, 'packages', { metadata, finalRenderRef: oldVideoRef, thumbnailRef })
     const { job } = await store.createJob({ workspaceId, profile: 'wisdom_longform', sourceAssetId: 'body-fixture',
       idempotencyKey: 'wisdom-image-only-recovery', planRef, budgetUsd: 5, requestFingerprint: 'body-fixture' })
@@ -186,7 +189,9 @@ test('a completed Wisdom job is recovered from RENDER only, with a clean still a
     assert.equal((rendered.result as any).imageOnly, true)
     assert.equal((rendered.result as any).cards, 0)
     assert.equal((rendered.result as any).variants[0].posterRef, imageRef)
-    assert.equal((rendered.result as any).thumbnailRef, thumbnailRef)
+    assert.notEqual((rendered.result as any).thumbnailRef, thumbnailRef)
+    assert.equal((rendered.result as any).audioTempo, 1 / .9)
+    assert.equal((rendered.result as any).captionStatus, 'timing_unconfirmed')
 
     const newVideo = join(folder, 'recovered.mp4')
     assert.ok(await blobs.getFile!(rendered.outputRef!, newVideo))
@@ -200,8 +205,13 @@ test('a completed Wisdom job is recovered from RENDER only, with a clean still a
       assert.equal(actual.length, baseline.length)
       assert.ok(actual.every((value, index) => Math.abs(value - baseline[index]) <= 6), 'frame has only the representative still')
     }
-    const audioHash = async (file: string) => (await runOk(['-i', file, '-map', '0:a:0', '-c', 'copy', '-f', 'md5', '-'])).stdout.toString().trim()
-    assert.equal(await audioHash(newVideo), await audioHash(audioFile))
+    assert.ok(Math.abs(Number((await probe(newVideo)).duration) - 1.8) < .08)
+    const pcm = (await runOk(['-i', newVideo, '-vn', '-ar', '44100', '-ac', '1', '-f', 's16le', '-'])).stdout
+    let crossings = 0
+    for (let i = 8822; i < 52920; i += 2) if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) crossings++
+    assert.ok(Math.abs(crossings * 2 - 440) < 5, 'atempo keeps the pitch of the stored 440Hz audio')
+    assert.deepEqual(await blobs.getBytes(narrationRef), originalAudio)
+    assert.deepEqual(await blobs.getBytes(thumbnailRef), savedThumbnail)
 
     const claim = await store.claimJob({ workerId: 'render-worker', stages: ['RENDER'] })
     assert.equal(claim?.id, job.id)
@@ -210,7 +220,8 @@ test('a completed Wisdom job is recovered from RENDER only, with a clean still a
     const packaged = await longformPackageExecutor.run(ctx)
     const repaired = await blobs.getJson<any>(packaged.outputRef!)
     assert.deepEqual(repaired.metadata, metadata)
-    assert.equal(repaired.thumbnailRef, thumbnailRef)
+    assert.equal(repaired.thumbnailRef, (rendered.result as any).thumbnailRef)
+    assert.deepEqual(repaired.thumbnailLines, WISDOM_EP01_COPY.map((text, i) => ({ text, color: i === 2 ? 'red' : 'white' })))
     assert.equal(repaired.finalRenderRef, rendered.outputRef)
     assert.deepEqual(await blobs.getBytes(oldVideoRef), oldVideo)
     assert.equal((await store.listStageRuns(job.id)).filter(run => ['PLAN', 'ASSET'].includes(run.stage) && run.status === 'SUCCEEDED').length, 2)
@@ -218,4 +229,18 @@ test('a completed Wisdom job is recovered from RENDER only, with a clean still a
     await db.close?.()
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+test('Wisdom captions use measured nonuniform sentence positions and decline ambiguous legacy audio', () => {
+  const brief = normalizeLongformBrief({ ...input, text: '첫 문장입니다. 상세한 두 번째 문장을 조금 더 길게 말합니다.' })
+  const script = makeVerbatimLongformScript(brief)
+  const measured = [{ seconds: 1, sentences: [0] }, { seconds: 4, sentences: [1] }]
+  const current = wisdomMeasuredCaptions(script, measured, 5, [], 1 / .9)
+  assert.equal(current?.count, 2)
+  assert.match(current!.ass, /0:00:00.00,0:00:00.90/)
+  assert.match(current!.ass, /0:00:00.90,0:00:04.50/)
+  const legacy = { ...script, sections: [{ id: '1', sentences: [{ ...script.sections[0].sentences[0], say: brief.text }] }] }
+  assert.equal(wisdomMeasuredCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, []), null)
+  const synchronized = wisdomMeasuredCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, [{ start: 1, end: 1.4 }])
+  assert.match(synchronized!.ass, /0:00:01.40,0:00:05.00/)
 })

@@ -62,12 +62,13 @@ export type LongformRemaster = {
   sourceScriptRef: string
   changes: LongformRemasterChanges
 }
-export type LongformBrief = { verbatimScript?: true; scriptTitle?: string; scriptThumbnailLines?: string[]; productionPlan?: import('../productionPlan.js').ProductionPlan; schema: 'generative-brief/1'; sleepClassic?: 'odyssey-cyclops-v1'; profile: LongformProfileId; kind: 'topic' | 'text'; text: string; language: 'ko'; aspectRatio: '16:9'; targetSeconds: number; sample?: true; creative?: CreativeProfile; yasaStoryDNA?: any; deriveShorts?: false; remaster?: LongformRemaster; voice?: { choice: LongformVoiceChoice; key: LongformVoiceKey; profileId: string } }
+export type LongformBrief = { verbatimScript?: true; scriptTitle?: string; scriptThumbnailLines?: string[]; publication?: WisdomPublication; productionPlan?: import('../productionPlan.js').ProductionPlan; schema: 'generative-brief/1'; sleepClassic?: 'odyssey-cyclops-v1'; profile: LongformProfileId; kind: 'topic' | 'text'; text: string; language: 'ko'; aspectRatio: '16:9'; targetSeconds: number; sample?: true; creative?: CreativeProfile; yasaStoryDNA?: any; deriveShorts?: false; remaster?: LongformRemaster; voice?: { choice: LongformVoiceChoice; key: LongformVoiceKey; profileId: string } }
 // one narration sentence and the card shown while it is spoken
 export type LongformSentence = { say: string; show: string[]; accent: string; color: AccentColor }
 export type LongformScript = {
   verbatimNarration?: string
   lockedThumbnailLines?: true
+  publication?: WisdomPublication
   sleepClassic?: 'odyssey-cyclops-v1'
   schema: 'wisdom-longform-script/1'
   title: string; hook: string
@@ -79,7 +80,29 @@ export type LongformScript = {
   coldOpen?: { sentences: LongformSentence[] }
 }
 
-export type VerbatimPresentation = { title: string; thumbnailLines: string[] }
+export type WisdomPublication = { description: string; tags: string[]; hashtags: string[]; pinnedComment: string }
+export function wisdomPublication(value: unknown): WisdomPublication {
+  const input = value as Partial<WisdomPublication> | undefined
+  const text = (field: unknown, max: number) => {
+    if (typeof field !== 'string' || field.length > max) throw new Error('발행 정보의 글자 수나 형식이 올바르지 않습니다.')
+    return field
+  }
+  const items = (field: unknown) => {
+    if (!Array.isArray(field) || field.length > 100) throw new Error('태그 형식이 올바르지 않습니다.')
+    return field.map(item => text(item, 120))
+  }
+  return { description: text(input?.description, 5000), tags: items(input?.tags),
+    hashtags: items(input?.hashtags), pinnedComment: text(input?.pinnedComment, 5000) }
+}
+export function wisdomDescription(description: string, ...titles: unknown[]) {
+  const first = description.split(/\r?\n/u, 1)[0]
+  if (!titles.some(title => typeof title === 'string' && title.trim() && title.trim() === first.trim())) return description
+  return description.slice(first.length).replace(/^(?:\r?\n[ \t]*)+/u, '')
+}
+export const WISDOM_EP01_TITLE = '착하게만 살면 이용당한다. 이렇게 대응해라 | 쇼펜하우어의 인생론과 처세술'
+export const WISDOM_EP01_COPY = ['착하게만 살면', '이용당한다', '이렇게 대응해라']
+export const isWisdomEp01 = (title: unknown) => typeof title === 'string' && title.replace(/[\s.]+/gu, '') === WISDOM_EP01_TITLE.replace(/[\s.]+/gu, '')
+export type VerbatimPresentation = { title: string; thumbnailLines: string[]; publication?: WisdomPublication }
 
 export function normalizeVerbatimPresentation(input: unknown): VerbatimPresentation {
   const data = input as Partial<VerbatimPresentation> | undefined
@@ -90,7 +113,7 @@ export function normalizeVerbatimPresentation(input: unknown): VerbatimPresentat
   if (title.length < 4 || title.length > 80 || /[\r\n]/u.test(title)) throw new Error('확정 제목을 4~80자로 입력해 주세요.')
   if (thumbnailLines.length < 1 || thumbnailLines.length > 3 || thumbnailLines.some(line => !line || line.length > 24 || /[\r\n{}\\]/u.test(line)))
     throw new Error('썸네일 문구는 한 줄에 24자까지, 1~3줄로 입력해 주세요.')
-  return { title, thumbnailLines }
+  return { title, thumbnailLines, ...(data?.publication !== undefined ? { publication: wisdomPublication(data.publication) } : {}) }
 }
 
 export function normalizeLongformBrief(input: any, profile: LongformProfileId = 'wisdom_longform', approved?: TitlePromise): LongformBrief {
@@ -109,7 +132,7 @@ export function normalizeLongformBrief(input: any, profile: LongformProfileId = 
   // any running time the user picks (no min/max); only a non-number, zero or negative value is refused
   const targetSeconds = Number(input?.targetSeconds ?? LONGFORM.targetSeconds.default)
   if (!Number.isFinite(targetSeconds) || targetSeconds <= 0) throw new Error('targetSeconds must be a positive number of seconds')
-  const creative = resolveCreativeProfile(profile, input, text)
+  const creative = resolveCreativeProfile(profile, profile === 'wisdom_longform' && !sleepClassic && !input.productionPlan && !input.sample && input.voiceProfile == null ? { ...input, voiceProfile: 'male-senior' } : input, text)
   // 숨은야담: a STORY DNA the browser already made may come along (checked here); otherwise the PLAN makes it
   let yasaStoryDNA: any
   if (profile === 'yasa_longform' && input?.yasaStoryDNA !== undefined) {
@@ -120,12 +143,12 @@ export function normalizeLongformBrief(input: any, profile: LongformProfileId = 
   // Wisdom Longform recommends derived Shorts by default; only an explicit "off" is stored (other briefs stay byte-identical)
   if (verbatim) {
     const targetSeconds = Math.max(1, Math.round([...text].length / (LONGFORM.charsPerSecond * (Number(creative.resolved.voiceSpeed) || 1))))
-    const presentation = approved ? { title: approved.title, thumbnailLines: approved.thumbnail.lines }
+    const presentation: VerbatimPresentation | null = approved ? { title: approved.title, thumbnailLines: approved.thumbnail.lines, ...(input.verbatimPresentation?.publication ? { publication: wisdomPublication(input.verbatimPresentation.publication) } : {}) }
       : input.verbatimPresentation === undefined ? null : normalizeVerbatimPresentation(input.verbatimPresentation)
     const textLine = text.split(/\r?\n/u).find(line => line.trim())!.trim()
     return { schema: 'generative-brief/1', profile, kind, text, language: 'ko', aspectRatio: '16:9', targetSeconds, creative,
       verbatimScript: true, deriveShorts: false, scriptTitle: presentation?.title ?? [...textLine].slice(0, 65).join(''),
-      ...(presentation ? { scriptThumbnailLines: [...presentation.thumbnailLines] } : {}) }
+      ...(presentation ? { scriptThumbnailLines: [...presentation.thumbnailLines], ...(presentation.publication ? { publication: presentation.publication } : {}) } : {}) }
   }
   const noDerive = profile === 'wisdom_longform' && input?.deriveShorts === false
   return { schema: 'generative-brief/1', ...(sleepClassic ? { sleepClassic: sleepClassic as 'odyssey-cyclops-v1' } : {}), profile, kind, text, language: 'ko', aspectRatio: '16:9', targetSeconds: Math.round(targetSeconds), ...(sample ? { sample: true as const } : {}), creative, ...(yasaStoryDNA ? { yasaStoryDNA } : {}), ...(noDerive ? { deriveShorts: false as const } : {}), ...(input?.thumbnailFirst === true && styleApprovalOn(profile) ? { thumbnailFirst: true as const } : {}) }
@@ -305,7 +328,7 @@ export function makeVerbatimLongformScript(brief: LongformBrief): LongformScript
     chunk = ''
   }
   for (const { segment } of segments) {
-    if (chunk.length && chunk.length + segment.length > 420 && chunk.trim()) append()
+    if (chunk.trim() && segment.trim()) append()
     for (const char of segment) {
       if (chunk.length + char.length > LONGFORM.ttsChunkChars) append()
       chunk += char
@@ -317,7 +340,8 @@ export function makeVerbatimLongformScript(brief: LongformBrief): LongformScript
     figure: { name: '', imagePrompt: longformFigure(title, 'Peaceful reading corner with a chair by a window, soft daylight, warm neutral colours') },
     ...(brief.scriptThumbnailLines ? { lockedThumbnailLines: true } : {}),
     thumbnail: { lines: (brief.scriptThumbnailLines ?? [title]).map((text, i) => ({ text, color: i ? 'yellow' : 'white' })) },
-    metadata: { description: title, tags: [], hashtags: [], pinnedComment: '' }, sections }
+    ...(brief.publication ? { publication: brief.publication } : {}),
+    metadata: { description: '', tags: [], hashtags: [], pinnedComment: '' }, sections }
 }
 
 export function ttsChunks(s: LongformScript): Array<{ text: string; sentences: number[] }> {
@@ -422,6 +446,32 @@ export function yasaCaptionsAss(s: LongformScript, timeline: Array<{ start: numb
   }
   return { ass: [...out, ''].join('\n'), cards, sentences: done.size }
 }
+export function wisdomMeasuredCaptions(s: LongformScript, measured: { sentences: number[]; seconds: number }[], totalSeconds: number, pauses: { start: number; end: number }[], tempo = 1) {
+  const chunks = ttsChunks(s)
+  if (!Array.isArray(measured) || measured.length !== chunks.length || measured.some(c => !(c.seconds > 0))) return null
+  if (Math.abs(measured.reduce((sum, c) => sum + c.seconds, 0) - totalSeconds) > .26) return null
+  let timeline: ReturnType<typeof cardTimeline>
+  try { timeline = cardTimeline(s, measured, measured.map(c => c.seconds)) } catch { return null }
+  const out = header(LONGFORM.canvas.w, LONGFORM.canvas.h, 7, 0)
+  let count = 0
+  for (const part of timeline) {
+    const ss = [...new Intl.Segmenter('ko', { granularity: 'sentence' }).segment(chunks[part.k].text)]
+    const pages = ss.flatMap(({ segment }) => yasaCaptionChunks(segment, { lineEm: 26, lines: 2 }))
+    if (!pages.length || pages.some(page => page.lines.some(line => headAdvanceEm(line) > 26))) return null
+    const inside = pauses.filter(p => p.start > part.start + .26 && p.end < part.end - .26)
+    if (pages.length > 1 && inside.length !== pages.length - 1) return null
+    const leading = pauses.find(p => p.start <= part.start + .045 && p.end > part.start && p.end < part.end)
+    const trailing = pauses.find(p => p.end >= part.end - .045 && p.start > part.start && p.start < part.end)
+    for (const [i, page] of pages.entries()) {
+      const start = (i ? inside[i - 1].end : leading?.end ?? part.start) / tempo
+      const end = (i < pages.length - 1 ? inside[i].start : trailing?.start ?? part.end) / tempo
+      if (end - start < .22) return null
+      out.push(`Dialogue: 1,${assTime(start)},${assTime(end)},Card,,0,0,0,,{\\an2\\pos(960,998)\\fs60}${page.lines.map(esc).join('\\N')}`)
+      count++
+    }
+  }
+  return count ? { ass: [...out, ''].join('\n'), count } : null
+}
 // ---------------- ffmpeg: static picture + left darkening + text (no zoom, pan, motion or transition) ----------------
 // The left column is darkened with a fixed horizontal gradient so the text always reads, whatever the image.
 const leftShade = (w: number, h: number) => `[sh];color=c=black:s=${w}x${h},format=rgba,geq=r=0:g=0:b=0:a='clip(200*(1-X/(${w}*0.62)),0,200)'[g];[sh][g]overlay=0:0`
@@ -433,7 +483,7 @@ export function longformBackgroundArgv(o: { image: string; out: string; imageOnl
   const filter = o.imageOnly ? `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},format=yuv420p` : longformPictureFilter(w, h)
   return ['-y', '-i', o.image, '-filter_complex', `[0:v]${filter}[v]`, '-map', '[v]', '-frames:v', '1', o.out]
 }
-export function longformVideoArgv(o: { background: string; audio: string; ass: string | null; fontsDir: string; out: string; seconds: number }): string[] {
+export function longformVideoArgv(o: { background: string; audio: string; ass: string | null; fontsDir: string; out: string; seconds: number; audioCopy?: boolean }): string[] {
   const e = (p: string) => p.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'")
   return ['-y', '-loop', '1', '-framerate', String(LONGFORM.fps), '-i', o.background, '-i', o.audio,
     '-vf', o.ass === null ? 'format=yuv420p' : `ass=filename='${e(o.ass)}':fontsdir='${e(o.fontsDir)}',format=yuv420p`,
@@ -441,11 +491,15 @@ export function longformVideoArgv(o: { background: string; audio: string; ass: s
     // bounded like the Shorts renderer: libx264 auto-threads scale with the HOST cpu count (60 on Railway), ~4x the
     // memory of a 1080p encode, and the worker's ffmpeg was killed at frame 0 (reported as exit 1)
     '-c:v', 'libx264', '-threads:v', String(VIDEO_ENCODER_THREADS), '-tune', 'stillimage', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(LONGFORM.fps), '-g', String(LONGFORM.fps * 4),
-    ...(o.ass === null ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2']),
+    ...(o.audioCopy || o.ass === null ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2']),
     '-movflags', '+faststart', o.out]
 }
 // ---------------- upload package text ----------------
 export function longformPackageMetadata(s: LongformScript) {
+  if (s.verbatimNarration !== undefined) {
+    const metadata = s.publication ?? s.metadata
+    return { title: s.title, ...metadata, description: s.publication ? metadata.description : wisdomDescription(metadata.description, s.title) }
+  }
   // null when the text does not pass the upload rules (e.g. the no-model text path): nothing made-up is shown
   const m = { title: s.title, ...s.metadata }
   if (s.verbatimNarration === undefined && uploadMetadataErrors(m, { narration: narrationOf(s), format: 'longform' }).length) return null

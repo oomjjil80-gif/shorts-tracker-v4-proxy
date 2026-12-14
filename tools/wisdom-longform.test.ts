@@ -312,7 +312,7 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   assert.deepEqual([tinfo.width, tinfo.height], [1280, 720])
   // the Longform thumbnail IS the video title (exact words, wrapped, inside the frame) on the video's own picture
   const { composeTitleThumbnail } = await import('../lib/generative/titleThumbnail.js')
-  const expected = await composeTitleThumbnail({ background: blobs.binaries.get(assets.image.ref)!, title: SAMPLE.title })
+  const expected = await composeTitleThumbnail({ background: blobs.binaries.get(assets.image.ref)!, title: SAMPLE.title, wisdom: true })
   assert.equal(expected.lines.join(' '), SAMPLE.title, 'the title, word for word'); assert.ok(expected.ink.x0 >= 32 && expected.ink.x1 <= 1248 && expected.ink.y0 >= 28 && expected.ink.y1 <= 692, JSON.stringify(expected.ink))
   assert.ok((await (await import('node:fs/promises')).readFile(thumb)).equals(expected.bytes), 'the delivered thumbnail is exactly that composition')
   void thumbM; void assertThumbnail; void thumbAccents; void thumbLines

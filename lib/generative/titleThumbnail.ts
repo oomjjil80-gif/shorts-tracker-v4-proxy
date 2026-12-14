@@ -45,29 +45,29 @@ export function sameTitle(lines: string[], title: string): boolean {
 }
 export type TitleLayout = { lines: string[]; fs: number; width: number; lineH: number; x: number; y0: number }
 // every layout from the biggest to the smallest that passes the estimate (the pixel check picks the first that truly fits)
-export function titleLayouts(title: string, lockedLines?: readonly string[]): TitleLayout[] {
+export function titleLayouts(title: string, lockedLines?: readonly string[], wisdom = false): TitleLayout[] {
   const T = TITLE_THUMB, out: TitleLayout[] = [], usableH = T.h - T.safe.top - T.safe.bottom
-  for (const width of T.widths) {
-    for (let fs = T.maxPx; fs >= T.minPx; fs -= 4) {
+  for (const width of wisdom ? [785] : T.widths) {
+    for (let fs = wisdom ? 156 : T.maxPx; fs >= (wisdom && !lockedLines ? 40 : T.minPx); fs -= 4) {
       const lines = lockedLines ? [...lockedLines] : wrapTitle(title, fs, width), lineH = Math.round(fs * T.lineGap)
       if (lockedLines && lines.some(line => headAdvanceEm(line) * fs / 1.448 > width)) continue
       if (lines.length > T.maxLines || lines.length * lineH > usableH * 0.92 || !sameTitle(lines, title)) continue
       // the narrow (left) block only while the type stays big; otherwise the full width reads better
       if (width === T.widths[0] && fs < 76) continue
-      out.push({ lines, fs, width, lineH, x: T.x, y0: Math.round((T.h - lines.length * lineH) / 2) })
+      out.push({ lines, fs, width, lineH, x: wisdom ? 39 : T.x, y0: Math.round((T.h - lines.length * lineH) / 2) })
     }
   }
   return out
 }
-// white title, the last line yellow; heavy black outline + shadow (the picture is not boxed)
-export function titleAss(l: TitleLayout, opts: { inkOnly?: boolean } = {}): string {
+// White title with a colored last line, black outline and shadow.
+export function titleAss(l: TitleLayout, opts: { inkOnly?: boolean; wisdom?: boolean } = {}): string {
   const T = TITLE_THUMB, hex = (h: string) => { const m = /^#?([0-9a-f]{6})$/i.exec(h)!; return `&H00${m[1].slice(4, 6)}${m[1].slice(2, 4)}${m[1].slice(0, 2)}&`.toUpperCase() }
   const out = ['[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${T.w}`, `PlayResY: ${T.h}`, 'WrapStyle: 2', 'ScaledBorderAndShadow: yes', '', '[V4+ Styles]',
     'Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding',
     `Style: T,${FONT_FAMILY},${l.fs},&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,10,6,7,0,0,0,1`, '', '[Events]', 'Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text']
   const bord = Math.max(5, Math.round(l.fs / 11)), shad = Math.max(3, Math.round(l.fs / 18))
   l.lines.forEach((line, i) => {
-    const y = l.y0 + i * l.lineH, c = opts.inkOnly ? '&H00FFFFFF&' : hex(i === l.lines.length - 1 && l.lines.length > 1 ? THUMB_COLORS.yellow : THUMB_COLORS.white)
+    const y = l.y0 + i * l.lineH, c = opts.inkOnly ? '&H00FFFFFF&' : hex(i === l.lines.length - 1 && l.lines.length > 1 ? (opts.wisdom ? "#FF303B" : THUMB_COLORS.yellow) : THUMB_COLORS.white)
     // inkOnly: the whole glyph incl. outline + shadow in white on black, to measure where the ink really lands
     out.push(`Dialogue: 0,${assTime(0)},${assTime(5)},T,,0,0,0,,{\\an7\\pos(${l.x},${y})\\fs${l.fs}\\c${c}\\3c${opts.inkOnly ? '&H00FFFFFF&' : '&H00000000&'}\\bord${bord}\\shad${shad}\\4c${opts.inkOnly ? '&H00FFFFFF&' : '&H00000000&'}}${clean(line)}`)
     if (!opts.inkOnly) out.push(`Dialogue: 1,${assTime(0)},${assTime(5)},T,,0,0,0,,{\\an7\\pos(${l.x},${y})\\fs${l.fs}\\c${c}\\3c${c}\\bord2\\shad0}${clean(line)}`)
@@ -92,25 +92,25 @@ export async function inkBox(ass: string, work: string, env: Record<string, stri
 export const insideSafe = (b: { x0: number; y0: number; x1: number; y1: number }) => { const T = TITLE_THUMB; return b.x0 >= T.safe.left && b.y0 >= T.safe.top && b.x1 <= T.w - T.safe.right && b.y1 <= T.h - T.safe.bottom }
 
 // picture: cover-crop, a touch more colour; a feathered shade ONLY behind the title block (no full-frame darkening)
-function pictureFilter(b: { x0: number; y0: number; x1: number; y1: number }) {
+function pictureFilter(b: { x0: number; y0: number; x1: number; y1: number }, wisdom = false) {
   const T = TITLE_THUMB, cx = Math.round((b.x0 + b.x1) / 2), cy = Math.round((b.y0 + b.y1) / 2), rx = Math.round((b.x1 - b.x0) / 2 + 90), ry = Math.round((b.y1 - b.y0) / 2 + 80)
   return `scale=${T.w}:${T.h}:force_original_aspect_ratio=increase,crop=${T.w}:${T.h},eq=saturation=1.08,format=rgba[pic];` +
-    `color=c=black:s=${T.w}x${T.h},format=rgba,geq=r=0:g=0:b=0:a='110*clip((1.15-hypot((X-${cx})/${rx},(Y-${cy})/${ry}))/0.45,0,1)'[shade];[pic][shade]overlay=0:0`
+    `color=c=black:s=${T.w}x${T.h},format=rgba,geq=r=0:g=0:b=0:a='${wisdom ? '225' : '110'}*clip((1.15-hypot((X-${cx})/${rx},(Y-${cy})/${ry}))/0.45,0,1)'[shade];[pic][shade]overlay=0:0`
 }
 export type TitleThumbnail = { bytes: Buffer; title: string; lines: string[]; fs: number; ink: { x0: number; y0: number; x1: number; y1: number } }
 // background picture + the exact title -> 1280x720 JPEG; verified (text identical, ink inside the safe area)
-export async function composeTitleThumbnail(o: { background: Buffer; title: string; lines?: readonly string[] }): Promise<TitleThumbnail> {
+export async function composeTitleThumbnail(o: { background: Buffer; title: string; lines?: readonly string[]; wisdom?: boolean }): Promise<TitleThumbnail> {
   const title = normTitle(o.title)
   if (!title) throw new TitleThumbnailError('the video has no title to put on the thumbnail')
   const work = await mkdtemp(join(tmpdir(), 'title-thumb-'))
   try {
     const env = await fontEnv(work)
-    for (const l of titleLayouts(title, o.lines)) {
+    for (const l of titleLayouts(title, o.lines, o.wisdom)) {
       const ink = await inkBox(titleAss(l, { inkOnly: true }), work, env)
-      if (!ink || !insideSafe(ink)) continue
+      if (!ink || !insideSafe(ink) || (o.wisdom && ink.x1 > 835)) continue
       const bg = join(work, 'bg.img'), ass = join(work, 'title.ass'), out = join(work, 'thumb.jpg')
-      await writeFile(bg, o.background); await writeFile(ass, titleAss(l), 'utf8')
-      await runOk(['-y', '-i', bg, '-filter_complex', `[0:v]${pictureFilter(ink)},ass=filename='${esc(ass)}':fontsdir='${esc(FONTS_DIR)}',format=yuv420p[v]`, '-map', '[v]', '-frames:v', '1', '-q:v', '2', out], { env })
+      await writeFile(bg, o.background); await writeFile(ass, titleAss(l, { wisdom: o.wisdom }), 'utf8')
+      await runOk(['-y', '-i', bg, '-filter_complex', `[0:v]${pictureFilter(ink, o.wisdom)},ass=filename='${esc(ass)}':fontsdir='${esc(FONTS_DIR)}',format=yuv420p[v]`, '-map', '[v]', '-frames:v', '1', '-q:v', '2', out], { env })
       return { bytes: await readFile(out), title, lines: l.lines, fs: l.fs, ink }
     }
     throw new TitleThumbnailError(`the title does not fit the thumbnail even at ${TITLE_THUMB.minPx}px on ${TITLE_THUMB.maxLines} lines (${[...title].length} characters); it is never shortened`)
