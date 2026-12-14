@@ -320,10 +320,21 @@ export function makeVerbatimLongformScript(brief: LongformBrief): LongformScript
         previous.say += chunk
       } else if (chunk) throw new Error('대본 앞의 연속 공백을 줄여 주세요.')
     } else {
-      const card = [...chunk.replace(/\s+/gu, ' ').trim()].slice(0, 20).join('')
-      const first = [...card].slice(0, 10).join('').trim()
-      const second = [...card].slice(10).join('').trim() || '이야기'
-      sections.push({ id: String(sections.length + 1), sentences: [{ say: chunk, show: [first, second], accent: first, color: 'yellow' }] })
+      const save = (say: string) => {
+        const card = [...capNorm(say)].slice(0, 20).join('')
+        const first = [...card].slice(0, 10).join('').trim()
+        const second = [...card].slice(10).join('').trim() || '이야기'
+        sections.push({ id: String(sections.length + 1), sentences: [{ say, show: [first, second], accent: first, color: 'yellow' }] })
+      }
+      if (wisdomCaptionLines(chunk)) save(chunk)
+      else {
+        let page = ''
+        for (const word of chunk.match(/\s*\S+\s*|\s+$/gu) ?? []) {
+          if (page.trim() && word.trim() && !wisdomCaptionLines(page + word)) { save(page); page = '' }
+          page += word
+        }
+        if (page) save(page)
+      }
     }
     chunk = ''
   }
@@ -446,32 +457,67 @@ export function yasaCaptionsAss(s: LongformScript, timeline: Array<{ start: numb
   }
   return { ass: [...out, ''].join('\n'), cards, sentences: done.size }
 }
-export function wisdomMeasuredCaptions(s: LongformScript, measured: { sentences: number[]; seconds: number }[], totalSeconds: number, pauses: { start: number; end: number }[], tempo = 1) {
-  const chunks = ttsChunks(s)
-  if (!Array.isArray(measured) || measured.length !== chunks.length || measured.some(c => !(c.seconds > 0))) return null
-  if (Math.abs(measured.reduce((sum, c) => sum + c.seconds, 0) - totalSeconds) > .26) return null
-  let timeline: ReturnType<typeof cardTimeline>
-  try { timeline = cardTimeline(s, measured, measured.map(c => c.seconds)) } catch { return null }
-  const out = header(LONGFORM.canvas.w, LONGFORM.canvas.h, 7, 0)
-  let count = 0
-  for (const part of timeline) {
-    const ss = [...new Intl.Segmenter('ko', { granularity: 'sentence' }).segment(chunks[part.k].text)]
-    const pages = ss.flatMap(({ segment }) => yasaCaptionChunks(segment, { lineEm: 26, lines: 2 }))
-    if (!pages.length || pages.some(page => page.lines.some(line => headAdvanceEm(line) > 26))) return null
-    const inside = pauses.filter(p => p.start > part.start + .26 && p.end < part.end - .26)
-    if (pages.length > 1 && inside.length !== pages.length - 1) return null
-    const leading = pauses.find(p => p.start <= part.start + .045 && p.end > part.start && p.end < part.end)
-    const trailing = pauses.find(p => p.end >= part.end - .045 && p.start > part.start && p.start < part.end)
-    for (const [i, page] of pages.entries()) {
-      const start = (i ? inside[i - 1].end : leading?.end ?? part.start) / tempo
-      const end = (i < pages.length - 1 ? inside[i].start : trailing?.start ?? part.end) / tempo
-      if (end - start < .22) return null
-      out.push(`Dialogue: 1,${assTime(start)},${assTime(end)},Card,,0,0,0,,{\\an2\\pos(960,998)\\fs60}${page.lines.map(esc).join('\\N')}`)
-      count++
+// Keep a measured narration clip together if its complete text fits two readable lines.
+function wisdomCaptionLines(text: string) {
+  const words = capNorm(text).split(' ')
+  if (!words[0]) return null
+  const whole = words.join(' ')
+  for (const size of [60, 56, 52, 48]) {
+    const lineEm = Math.floor(1560 / size)
+    if (headAdvanceEm(whole) <= lineEm) return { lines: [whole], size }
+    const splits = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')])
+      .filter(lines => lines.every(line => headAdvanceEm(line) <= lineEm))
+    if (splits.length) {
+      splits.sort((a, b) => Math.abs(headAdvanceEm(a[0]) - headAdvanceEm(a[1])) - Math.abs(headAdvanceEm(b[0]) - headAdvanceEm(b[1])))
+      return { lines: splits[0], size }
     }
   }
-  return count ? { ass: [...out, ''].join('\n'), count } : null
+  return null
 }
+type WisdomCaptionResult =
+  | { reason: 'clip_manifest' | 'audio_duration' | 'line_width' | 'missing_pause' | 'cue_duration'; clip?: number }
+  | { ass: string; count: number; cues: { start: number; end: number; lines: string[] }[] }
+
+export function buildWisdomCaptions(s: LongformScript, measured: { sentences: number[]; seconds: number; textSha256?: string }[],
+  totalSeconds: number, pauses: { start: number; end: number }[], tempo = 1): WisdomCaptionResult {
+  const chunks = ttsChunks(s)
+  if (!Array.isArray(measured) || measured.length !== chunks.length || measured.some((c, i) => !Number.isFinite(c.seconds) || c.seconds <= 0 ||
+    (c.textSha256 && c.textSha256 !== createHash('sha256').update(chunks[i].text).digest('hex')))) return { reason: 'clip_manifest' }
+  if (Math.abs(measured.reduce((sum, c) => sum + c.seconds, 0) / tempo - totalSeconds) > .26) return { reason: 'audio_duration' }
+  let timeline: ReturnType<typeof cardTimeline>
+  try { timeline = cardTimeline(s, measured, measured.map(c => c.seconds)) } catch { return { reason: 'clip_manifest' } }
+  const out = header(LONGFORM.canvas.w, LONGFORM.canvas.h, 7, 0)
+  const cues: { start: number; end: number; lines: string[] }[] = []
+  for (const part of timeline) {
+    const text = chunks[part.k].text
+    const segments = [...new Intl.Segmenter('ko', { granularity: 'sentence' }).segment(text)].filter(({ segment }) => segment.trim())
+    const whole = wisdomCaptionLines(text)
+    let pages = whole && segments.length <= 1 ? [whole] : segments.flatMap(({ segment }) => {
+      const fit = wisdomCaptionLines(segment)
+      return fit ? [fit] : yasaCaptionChunks(segment, { lineEm: 32, lines: 2 }).map(page =>
+        page.lines.every(line => headAdvanceEm(line) <= 32) ? { lines: page.lines, size: 48 } : null)
+    })
+    if (!pages.length || pages.some(page => !page)) return { reason: 'line_width', clip: part.k }
+    const clipStart = part.start / tempo, clipEnd = Math.min(part.end / tempo, totalSeconds)
+    const inside = pauses.filter(p => p.start > clipStart + .20 && p.end < clipEnd - .20)
+    if (pages.length > 1 && inside.length !== pages.length - 1) {
+      if (!whole) return { reason: 'missing_pause', clip: part.k }
+      pages = [whole]
+    }
+    const leading = pauses.find(p => p.start <= clipStart + .045 && p.end > clipStart && p.end < clipEnd)
+    const trailing = pauses.find(p => p.end >= clipEnd - .045 && p.start > clipStart && p.start < clipEnd)
+    for (const [i, page] of pages.entries()) {
+      const start = i ? inside[i - 1].end : leading?.end ?? clipStart
+      const end = i < pages.length - 1 ? inside[i].start : trailing?.start ?? clipEnd
+      if (end - start < .08) return { reason: 'cue_duration', clip: part.k }
+      const { lines, size } = page!
+      out.push(`Dialogue: 1,${assTime(start)},${assTime(end)},Card,,0,0,0,,{\\an2\\pos(960,998)\\fs${size}}${lines.map(esc).join('\\N')}`)
+      cues.push({ start, end, lines })
+    }
+  }
+  return cues.length ? { ass: [...out, ''].join('\n'), count: cues.length, cues } : { reason: 'clip_manifest' }
+}
+
 // ---------------- ffmpeg: static picture + left darkening + text (no zoom, pan, motion or transition) ----------------
 // The left column is darkened with a fixed horizontal gradient so the text always reads, whatever the image.
 const leftShade = (w: number, h: number) => `[sh];color=c=black:s=${w}x${h},format=rgba,geq=r=0:g=0:b=0:a='clip(200*(1-X/(${w}*0.62)),0,200)'[g];[sh][g]overlay=0:0`

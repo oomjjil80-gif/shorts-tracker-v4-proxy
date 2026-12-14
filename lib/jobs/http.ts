@@ -120,6 +120,11 @@ type RecoveredPresentation = VerbatimPresentation & { thumbnailRef: string; wisd
 const isVerbatimJob = (job: Job) => job.profile === 'wisdom_longform' && job.planRef?.startsWith(VERBATIM_BRIEF_DIR + '/')
 
 const latest = (runs: StageRun[], stage: string) => [...runs].reverse().find((r) => r.stage === stage && r.status === 'SUCCEEDED')
+const wisdomCaptionsMissing = (job: Job, render: StageRun | undefined) => {
+  const data = render?.result as any
+  return job.profile === 'wisdom_longform' && (data?.imageOnly === true || data?.captionStatus === 'timing_unconfirmed')
+}
+
 // Wisdom Longform -> derived Shorts: the parent's recommendation (written by its PLAN) and the children made from it
 // (parent/child relation kept next to the recommendation; no new table)
 const childrenRef = (parentId: string) => `derived-shorts-children/${parentId}.json`
@@ -164,13 +169,15 @@ function view(job: Job, runs: StageRun[], publicationAllowed = !isSourceShort(jo
   return {
     id: job.id, profile: job.profile, ...(isSourceShort(job) ? { channelKey: SOURCE_CHANNEL_KEY, sourceRightsReady: publicationAllowed } : {}), sourceAssetId: job.sourceAssetId, status: job.status, stage: job.stage, waitReason: job.waitReason,
     budgetUsd: job.budgetUsd, spentUsd: job.spentUsd, planRev: job.planRev, approvedManifestHash: job.approvedManifestHash,
-    ...(job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && (render?.result as any)?.imageRef && !(render?.result as any)?.wisdomIntegrated && ((render?.result as any)?.imageOnly || (render?.result as any)?.cards > 0)
+    ...(job.profile === 'wisdom_longform' && (job.status === 'COMPLETE' || (job.status === 'FAILED' && job.stage === 'PACKAGE')) &&
+      (render?.result as any)?.imageRef && ((render?.result as any)?.imageOnly || (render?.result as any)?.cards > 0) &&
+      (!(render?.result as any)?.wisdomIntegrated || (render?.result as any)?.captionStatus === 'timing_unconfirmed')
       ? { imageOnlyRenderAvailable: true } : {}),
     ...(job.profile === 'wisdom_longform' && (render?.result as any)?.captionStatus ? { captionStatus: (render?.result as any).captionStatus } : {}),
     cancelRequested: job.cancelRequested, createdAt: job.createdAt, updatedAt: job.updatedAt,
     stages, variants, planner: plan ? { provider: (plan.result as any)?.provider ?? null, semantic: (plan.result as any)?.semantic?.status ?? null, fallback: (plan.result as any)?.fallback ?? null } : null,
     manifest: compile ? { hash: compile.outputHash, ref: compile.outputRef, gate: (compile.result as any)?.gate ?? null } : null,
-    final: pkg ? { packageRef: (pkg.result as any)?.packageRef ?? null, renderHash: (pkg.result as any)?.renderHash ?? null, durationSec: (pkg.result as any)?.durationSec ?? null, publishable: publicationAllowed && ((pkg.result as any)?.publishable === true || (isSourceShort(job) && rq.some(v => v.manifestHash === job.approvedManifestHash && v.publishable === true))) } : null,
+    final: pkg ? { packageRef: (pkg.result as any)?.packageRef ?? null, renderHash: (pkg.result as any)?.renderHash ?? null, durationSec: (pkg.result as any)?.durationSec ?? null, publishable: publicationAllowed && !wisdomCaptionsMissing(job, render) && ((pkg.result as any)?.publishable === true || (isSourceShort(job) && rq.some(v => v.manifestHash === job.approvedManifestHash && v.publishable === true))) } : null,
     error: job.status === 'FAILED' ? (lastFail?.error as any)?.message ?? 'failed' : null,
     // paid calls of this job so far (every attempt, failed ones too): estimated USD + call counts per stage / model
     cost: jobCost(runs),
@@ -365,7 +372,7 @@ export function createJobsHttp(deps: JobsDeps) {
           const publicationAllowed = !isSourceShort(job) || (v.publishable === true && !!await verifiedSourcePublication(
             deps.blobs, job, v.manifestHash, sourceManifestRef(render, compile, v.manifestHash, v.renderRef), deps.sourceExists,
           ))
-          previews.push({ variantId: v.variantId, label: v.label, durationSec: v.duration ?? null, qc: v.gate?.decision ?? null, qcReasons: v.gate?.reasons ?? [], contentQc: v.contentGate?.decision ?? null, contentQcReasons: v.contentGate?.reasons ?? [], referenceQc: v.referenceGate?.decision ?? null, referenceQcReasons: referenceReasons(v.referenceGate), referenceQcChecks: v.referenceGate?.checks ?? [], publishable: publicationAllowed && v.publishable === true, recommended: v.variantId === recommended, approved: !!job.approvedManifestHash && v.manifestHash === job.approvedManifestHash, url: signed.url, validUntil: signed.validUntil, posterUrl: sheet?.url ?? null })
+          previews.push({ variantId: v.variantId, label: v.label, durationSec: v.duration ?? null, qc: v.gate?.decision ?? null, qcReasons: v.gate?.reasons ?? [], contentQc: v.contentGate?.decision ?? null, contentQcReasons: v.contentGate?.reasons ?? [], referenceQc: v.referenceGate?.decision ?? null, referenceQcReasons: referenceReasons(v.referenceGate), referenceQcChecks: v.referenceGate?.checks ?? [], publishable: publicationAllowed && !wisdomCaptionsMissing(job, render) && v.publishable === true, recommended: v.variantId === recommended, approved: !!job.approvedManifestHash && v.manifestHash === job.approvedManifestHash, url: signed.url, validUntil: signed.validUntil, posterUrl: sheet?.url ?? null })
         }
         return res.status(200).json({ ok: true, jobId: job.id, status: job.status, stage: job.stage, previews })
       }
@@ -387,6 +394,7 @@ export function createJobsHttp(deps: JobsDeps) {
         const plan = latest(runs, 'PLAN')
         if (!pkg?.outputRef) throw new JobError('NOT_FOUND', 'package not found')
         let packageJson:any = await deps.blobs.getJson(pkg.outputRef)
+        if (wisdomCaptionsMissing(job, latest(runs, 'RENDER'))) packageJson = { ...packageJson, publishable: false, uploadReady: false }
         if (isSourceShort(job)) {
           const picked = (latest(runs, 'AUTO_QC')?.result as any)?.variants?.find((v: any) => v.manifestHash === job.approvedManifestHash)
           const hash = job.approvedManifestHash || ''

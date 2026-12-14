@@ -334,13 +334,14 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
       return db.transaction(async (tx) => {
         const job = await lockedJob(tx, input.jobId)
         if (job.workspaceId !== input.workspaceId) throw new JobError('NOT_FOUND', 'job not found')
+        const failedCaptionPackage = job.profile === 'wisdom_longform' && job.status === 'FAILED' && job.stage === 'PACKAGE'
         const failedRender = ['wisdom_longform', 'senior_longform', 'yasa_longform'].includes(job.profile) && job.status === 'FAILED' && job.stage === 'RENDER'
         const completedWisdom = job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && job.stage === 'PACKAGE'
-        if (!failedRender && !completedWisdom) throw new JobError('NOT_RENDER_RETRYABLE', `job is ${job.profile} ${job.status}/${job.stage}`)
-        if (completedWisdom) {
+        if (!failedRender && !failedCaptionPackage && !completedWisdom) throw new JobError('NOT_RENDER_RETRYABLE', `job is ${job.profile} ${job.status}/${job.stage}`)
+        if (completedWisdom || failedCaptionPackage) {
           const last = await tx.query(`SELECT result_json FROM job_stage_runs WHERE job_id=$1 AND stage='RENDER' AND status='SUCCEEDED' ORDER BY id DESC LIMIT 1`, [job.id])
           const old = last.rows[0]?.result_json
-          if (typeof old?.imageRef !== 'string' || !(old?.imageOnly || old?.cards > 0) || old?.wisdomIntegrated) throw new JobError('NOT_RENDER_RETRYABLE', '기존 제작 에셋이 있고 아직 개선본이 없는 지혜 롱폼만 다시 합성할 수 있습니다.')
+          if (typeof old?.imageRef !== 'string' || !(old?.imageOnly || old?.cards > 0) || old?.captionVerified || (old?.wisdomIntegrated && old?.captionStatus !== 'timing_unconfirmed')) throw new JobError('NOT_RENDER_RETRYABLE', '기존 제작 에셋이 있고 아직 개선본이 없는 지혜 롱폼만 다시 합성할 수 있습니다.')
         }
         for (const st of ['PLAN', 'ASSET']) {
           const ok = await tx.query(`SELECT 1 FROM job_stage_runs WHERE job_id=$1 AND stage=$2 AND status='SUCCEEDED' LIMIT 1`, [job.id, st])

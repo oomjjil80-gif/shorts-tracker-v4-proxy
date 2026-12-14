@@ -199,7 +199,8 @@ test('one gate for every path: no model -> PROVIDER_DOWN; a broken section never
   assert.equal(calls.section, 2) // the draft and its one repair, both rejected
   // PACKAGE refuses a script whose upload text does not pass
   const bad = await putAddressed(blobs, 'generative-scripts', { ...clone(SAMPLE), metadata: { description: 'x', tags: [], hashtags: [], pinnedComment: '' } })
-  await assert.rejects(() => longformPackageExecutor.run({ job, blobs, signal: new AbortController().signal, previous: async (st: string) => st === 'RENDER' ? { result: { variants: [{ renderRef: 'renders/a.mp4', thumbnailRef: 'renders/t.jpg' }] } } : { result: { scriptRef: bad.path } } } as any), (e: any) => e.code === 'UPLOAD_PACKAGE_INVALID')
+  await blobs.putBytes('renders/caption.ass', Buffer.from('verified fixture'), 'text/plain')
+  await assert.rejects(() => longformPackageExecutor.run({ job, blobs, signal: new AbortController().signal, previous: async (st: string) => st === 'RENDER' ? { result: { captionVerified: true, captionRef: 'renders/caption.ass', variants: [{ renderRef: 'renders/a.mp4', thumbnailRef: 'renders/t.jpg' }] } } : { result: { scriptRef: bad.path } } } as any), (e: any) => e.code === 'UPLOAD_PACKAGE_INVALID')
 })
 
 test('RENDER never fails on the running time (chunk sum or probed narration file); 60-minute target with 53 or 68 minutes passes', async () => {
@@ -276,7 +277,7 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   const shots: any[] = []
   for (const t of tl) { const f = await frameRgb(mp4, (t.start + t.end) / 2, W, H); shots.push({ t: Number(((t.start + t.end) / 2).toFixed(2)), text: sentencesOf(script)[t.k].show.join(' / '), f }) }
   const first = shots[0].f
-  const imageStill = shots.map((s) => Number(madRegion(first, s.f, W, Math.round(W * 0.66), W, 0, H).toFixed(3)))
+  const imageStill = shots.map((s) => Number(madRegion(first, s.f, W, Math.round(W * 0.66), W, 0, 770).toFixed(3)))
   const textChange = shots.slice(1).map((s, k) => Number(madRegion(shots[k].f, s.f, W, 60, Math.round(W * 0.6), 0, H).toFixed(2)))
   const lines = shots.map((s) => textLines(s.f, W, H))
   const accents = shots.map((s) => accentPixels(s.f, W, 60, Math.round(W * 0.6), 0, H))
@@ -307,8 +308,7 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   assert.ok(info.hasAudio && Math.abs(Number(info.duration) - assets.narration.seconds) < 1.0, 'narration only, full length')
   assert.equal(assets.image.mirrored, true, 'a figure on the left is mirrored to the right')
   assert.ok(Math.max(...imageStill) < 1.5, `image fixed for the whole video: ${imageStill}`)
-  assert.ok(textChange.every(m => m < 1.5), `left side stays fixed throughout the narration: ${textChange}`)
-  assert.ok(lines.every(l => l.length === 0), `body has no text lines: ${lines.map(l => l.length)}`)
+  assert.ok(lines.every(l => l.length >= 1 && l.length <= 2 && l.every(([y]) => y > 770)), 'one or two lines in the lower caption zone')
   assert.deepEqual([tinfo.width, tinfo.height], [1280, 720])
   // the Longform thumbnail IS the video title (exact words, wrapped, inside the frame) on the video's own picture
   const { composeTitleThumbnail } = await import('../lib/generative/titleThumbnail.js')
@@ -316,7 +316,11 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   assert.equal(expected.lines.join(' '), SAMPLE.title, 'the title, word for word'); assert.ok(expected.ink.x0 >= 32 && expected.ink.x1 <= 1248 && expected.ink.y0 >= 28 && expected.ink.y1 <= 692, JSON.stringify(expected.ink))
   assert.ok((await (await import('node:fs/promises')).readFile(thumb)).equals(expected.bytes), 'the delivered thumbnail is exactly that composition')
   void thumbM; void assertThumbnail; void thumbAccents; void thumbLines
-  assert.ok(sync.every(x => x.voiceOnset !== null && x.cardChange === null), `voice onsets are preserved with no corresponding card changes: ${JSON.stringify(sync)}`)
+  const storedCaption = blobs.binaries.get(pk.package.captionRef)!.toString()
+  const count = [...storedCaption.matchAll(/^Dialogue: /gm)].length
+  assert.equal(count, tl.length)
+  const captionStarts = [...storedCaption.matchAll(/^Dialogue: 1,(\d+):(\d+):([.\d]+),/gm)].map(m => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]))
+  assert.ok(captionStarts.every(at => onsets.some(onset => Math.abs(at - onset) <= .07)), JSON.stringify({ captionStarts, onsets }))
 })
 
 // ======================= running time / Voice Profile / long-run stability =======================

@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { createMemoryBlobStore, putAddressed, sha256 } from '../lib/jobs/blobs.js'
 import { nextBlockDecision } from '../lib/jobs/blockScheduler.js'
 import { recipeFor } from '../lib/jobs/recipes.js'
-import { longformBackgroundArgv, makeVerbatimLongformScript, normalizeLongformBrief, longformPackageMetadata, wisdomMeasuredCaptions, WISDOM_EP01_TITLE, WISDOM_EP01_COPY, ttsChunks, cardErrors, VERBATIM_BRIEF_DIR } from '../lib/generative/longform.js'
+import { longformBackgroundArgv, makeVerbatimLongformScript, normalizeLongformBrief, longformPackageMetadata, buildWisdomCaptions, WISDOM_EP01_TITLE, WISDOM_EP01_COPY, ttsChunks, cardErrors, VERBATIM_BRIEF_DIR } from '../lib/generative/longform.js'
 import { titleLayouts } from '../lib/generative/titleThumbnail.js'
 import { runOk, probe } from '../lib/media/ffmpeg.js'
 import { briefVoice } from '../lib/generative/creativeProfile.js'
@@ -136,7 +136,7 @@ test('confirmed presentation is stored separately and can repair a completed job
   assert.deepEqual(titleLayouts(thumbnailLines.join(' '), thumbnailLines)[0].lines, thumbnailLines)
 })
 
-test('EP01 uses RENDER only, preserves the old assets and publication, and makes a 1.0x MP4 with a separate thumbnail', async () => {
+test('EP01 caption recovery reuses the published audio, thumbnail and publication', async () => {
   const db = await createTestDb()
   const folder = await mkdtemp(join(tmpdir(), 'wisdom-clean-body-'))
   try {
@@ -159,10 +159,12 @@ test('EP01 uses RENDER only, preserves the old assets and publication, and makes
     await blobs.putBytes(narrationRef, await readFile(audioFile), 'audio/mp4')
     const savedThumbnail = (await runOk(['-f', 'lavfi', '-i', 'color=red:s=1280x720', '-frames:v', '1', '-threads', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', '-'])).stdout as Buffer
     await blobs.putBytes(thumbnailRef, savedThumbnail, 'image/jpeg')
-    const oldVideo = Buffer.from('old MP4 fixture')
+    const oldVideoFile = join(folder, 'old.mp4')
+    await runOk(['-f','lavfi','-i','color=blue:s=320x180:r=30:d=2', '-i', audioFile, '-c:v','libx264', '-c:a','copy',oldVideoFile])
+    const oldVideo = await readFile(oldVideoFile)
     await blobs.putBytes(oldVideoRef, oldVideo, 'video/mp4')
     const { path: assetSpecRef } = await putAddressed(blobs, 'generative-assets', {
-      scriptRef, image: { ref: imageRef }, narration: { ref: narrationRef }, voiceProfileId: 'wisdom-male-senior-calm-0.9-v2',
+      scriptRef, image: { ref: imageRef }, narration: { ref: narrationRef }, chunks: [{ seconds: 2, sentences: [0] }], voiceProfileId: 'wisdom-male-senior-calm-0.9-v2',
     })
     const metadata = { title: WISDOM_EP01_TITLE, description: '원래 발행 설명', tags: ['기존'], hashtags: ['#기존'], pinnedComment: '이미 저장한 고정댓글' }
     const { path: packageRef } = await putAddressed(blobs, 'packages', { metadata, finalRenderRef: oldVideoRef, thumbnailRef })
@@ -171,7 +173,7 @@ test('EP01 uses RENDER only, preserves the old assets and publication, and makes
     for (const [stage, outputRef, result] of [
       ['PLAN', scriptRef, { scriptRef }],
       ['ASSET', assetSpecRef, { assetSpecRef }],
-      ['RENDER', oldVideoRef, { cards: 1, imageRef }],
+      ['RENDER', oldVideoRef, { imageOnly: true, cards: 0, imageRef, wisdomIntegrated: true, captionStatus: 'timing_unconfirmed', audioTempo: 1 }],
       ['PACKAGE', packageRef, { thumbnailRef }],
     ] as const) {
       const claim = await store.claimJob({ workerId: 'fixture-worker', stages: [stage] })
@@ -186,12 +188,13 @@ test('EP01 uses RENDER only, preserves the old assets and publication, and makes
     await assert.rejects(store.retryLongformRender({ jobId: job.id, workspaceId }), /QUEUED/)
     const ctx = { job: queued, blobs, previous: (stage: any) => store.getLatestSucceeded(job.id, stage), signal: new AbortController().signal } as any
     const rendered = await longformRenderExecutor.run(ctx)
-    assert.equal((rendered.result as any).imageOnly, true)
-    assert.equal((rendered.result as any).cards, 0)
+    assert.equal((rendered.result as any).imageOnly, false)
+    assert.equal((rendered.result as any).cards, 1)
     assert.equal((rendered.result as any).variants[0].posterRef, imageRef)
-    assert.notEqual((rendered.result as any).thumbnailRef, thumbnailRef)
-    assert.equal((rendered.result as any).audioTempo, 1 / .9)
-    assert.equal((rendered.result as any).captionStatus, 'timing_unconfirmed')
+    assert.equal((rendered.result as any).thumbnailRef, thumbnailRef)
+    assert.equal((rendered.result as any).audioTempo, 1)
+    assert.equal((rendered.result as any).captionStatus, 'synced')
+    assert.ok(await blobs.getBytes((rendered.result as any).captionRef))
 
     const newVideo = join(folder, 'recovered.mp4')
     assert.ok(await blobs.getFile!(rendered.outputRef!, newVideo))
@@ -199,17 +202,15 @@ test('EP01 uses RENDER only, preserves the old assets and publication, and makes
     await writeFile(expectedImage, image)
     await runOk(longformBackgroundArgv({ image: expectedImage, out: expectedStill, imageOnly: true }))
     const frame = async (file: string, at: string) => (await runOk(['-ss', at, '-i', file, '-vf', 'scale=160:90,format=rgb24', '-frames:v', '1', '-threads', '1', '-f', 'rawvideo', '-'])).stdout as Buffer
+    const upper = 160 * 63 * 3
     const baseline = await frame(expectedStill, '0')
-    for (const at of ['0', '1.5']) {
-      const actual = await frame(newVideo, at)
-      assert.equal(actual.length, baseline.length)
-      assert.ok(actual.every((value, index) => Math.abs(value - baseline[index]) <= 6), 'frame has only the representative still')
-    }
-    assert.ok(Math.abs(Number((await probe(newVideo)).duration) - 1.8) < .08)
-    const pcm = (await runOk(['-i', newVideo, '-vn', '-ar', '44100', '-ac', '1', '-f', 's16le', '-'])).stdout
-    let crossings = 0
-    for (let i = 8822; i < 52920; i += 2) if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) crossings++
-    assert.ok(Math.abs(crossings * 2 - 440) < 5, 'atempo keeps the pitch of the stored 440Hz audio')
+    const actual = await frame(newVideo, '1')
+    assert.equal(actual.length, baseline.length)
+    assert.ok(actual.subarray(0, upper).every((value, index) => Math.abs(value - baseline[index]) <= 6))
+    assert.ok(actual.subarray(upper).some((value, index) => Math.abs(value - baseline[upper + index]) > 45))
+    assert.ok(Math.abs(Number((await probe(newVideo)).duration) - 2) < .08)
+    const audioHash = async (file: string) => (await runOk(['-i', file, '-map','0:a:0','-c','copy','-f','hash','-hash','sha256','-'])).stdout.toString()
+    assert.equal(await audioHash(newVideo), await audioHash(oldVideoFile))
     assert.deepEqual(await blobs.getBytes(narrationRef), originalAudio)
     assert.deepEqual(await blobs.getBytes(thumbnailRef), savedThumbnail)
 
@@ -235,12 +236,17 @@ test('Wisdom captions use measured nonuniform sentence positions and decline amb
   const brief = normalizeLongformBrief({ ...input, text: '첫 문장입니다. 상세한 두 번째 문장을 조금 더 길게 말합니다.' })
   const script = makeVerbatimLongformScript(brief)
   const measured = [{ seconds: 1, sentences: [0] }, { seconds: 4, sentences: [1] }]
-  const current = wisdomMeasuredCaptions(script, measured, 5, [], 1 / .9)
+  const current = buildWisdomCaptions(script, measured, 4.5, [], 1 / .9)
+  assert.ok('ass' in current)
   assert.equal(current?.count, 2)
   assert.match(current!.ass, /0:00:00.00,0:00:00.90/)
   assert.match(current!.ass, /0:00:00.90,0:00:04.50/)
   const legacy = { ...script, sections: [{ id: '1', sentences: [{ ...script.sections[0].sentences[0], say: brief.text }] }] }
-  assert.equal(wisdomMeasuredCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, []), null)
-  const synchronized = wisdomMeasuredCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, [{ start: 1, end: 1.4 }])
-  assert.match(synchronized!.ass, /0:00:01.40,0:00:05.00/)
+  const grouped = buildWisdomCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, [])
+  assert.ok('ass' in grouped)
+  assert.equal(grouped.count, 1)
+  assert.deepEqual(buildWisdomCaptions(script, measured, 6, []), { reason: 'audio_duration' })
+  const synchronized = buildWisdomCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, [{ start: 1, end: 1.4 }])
+  assert.ok('ass' in synchronized)
+  assert.match(synchronized.ass, /0:00:01.40,0:00:05.00/)
 })
