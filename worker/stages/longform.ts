@@ -760,10 +760,12 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       if (!imageOnly && !sleep && drawn !== sents.length) throw new StageError('LONGFORM_CONTRACT', `${drawn} sentences captioned of ${sents.length}`)
       const originalSeconds = Number((await probe(audio)).duration ?? 0)
       let wisdomCaptions: ReturnType<typeof wisdomMeasuredCaptions> = null
-      if (imageOnly && assets.chunks?.length && originalSeconds > 0) {
-        const pauses = await detectSilence(audio, { minDuration: .23, noise: '-37dB' })
-        wisdomCaptions = wisdomMeasuredCaptions(script, assets.chunks, originalSeconds, pauses, tempo)
+      if (imageOnly && originalSeconds > 0) {
+        // captions are REQUIRED here: a sentence whose timing is not provable is placed proportionally, never dropped
+        const pauses = await detectSilence(audio, { minDuration: .23, noise: '-37dB' }).catch(() => [])
+        wisdomCaptions = wisdomMeasuredCaptions(script, Array.isArray(assets.chunks) ? assets.chunks : [], originalSeconds, pauses, tempo)
       }
+      if (imageOnly && (!wisdomCaptions || wisdomCaptions.sentences !== sents.length)) throw new StageError('CAPTION_MISSING', '자막을 만들지 못해 제작을 완료하지 않았습니다. 음성·이미지·대본은 그대로 보관됩니다.', false)
       let track = audio
       if (tempo !== 1) {
         track = join(work, 'narration-1x.m4a')
@@ -851,7 +853,7 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       const thumbRef = thumbStored?.path ?? null
       const v = { variantId: 'v1', label: '롱폼', manifestHash: renderHash, renderRef: stored.path, renderHash, bytes: stored.bytes, duration: info.duration, posterRef: imageOnly ? assets.image.ref : thumbRef, thumbnailRef: thumbRef, gate: { decision: 'PASS', reasons: [], checks: [] }, publishable: true }
       return { outputRef: stored.path, outputHash: renderHash, result: { variants: [v], cards: wisdomCaptions?.count ?? cards.length, imageRef: assets.image.ref, ...(imageOnly ? { imageOnly: !wisdomCaptions,
-        wisdomIntegrated: true, captionStatus: wisdomCaptions ? 'synced' : 'timing_unconfirmed', audioTempo: tempo,
+        wisdomIntegrated: true, captionStatus: !wisdomCaptions ? 'missing' : wisdomCaptions.estimated ? 'estimated' : 'synced', ...(wisdomCaptions ? { captionSentences: wisdomCaptions.sentences, captionEstimated: wisdomCaptions.estimated } : {}), audioTempo: tempo,
         ...(wisdomCopy ? { wisdomCopy } : {}) } : {}), ...(scenes ? { scenePictures: (assets.images ?? []).length, segments: segmentLog } : {}), ...(pacing ? { pacing } : {}), thumbnailRef: thumbRef, canvas: `${info.width}x${info.height}`, durationSec: info.duration }, provider: 'ffmpeg', model: 'libx264+libass' }
     } finally { await rm(work, { recursive: true, force: true }) }
   }
@@ -871,6 +873,7 @@ export const longformPackageExecutor: StageExecutor = {
     const previousPackage: any = prior?.outputRef ? await blobs.getJson(prior.outputRef) : null
     // a Longform job never completes without its upload text and thumbnail
     if (!previousPackage?.metadata && !longformPackageMetadata(script)) throw new StageError('UPLOAD_PACKAGE_INVALID', 'upload text does not pass the upload rules')
+    if ((r?.result as any)?.wisdomIntegrated && job.profile === 'wisdom_longform' && script.sleepClassic !== 'odyssey-cyclops-v1' && !((r?.result as any)?.cards > 0 && ['synced', 'estimated'].includes((r?.result as any)?.captionStatus))) throw new StageError('CAPTION_MISSING', '자막이 없는 영상은 제작 완료로 처리할 수 없습니다.', false)
     if (!v.thumbnailRef || !(await blobs.getBytes(v.thumbnailRef))) throw new StageError('THUMBNAIL_MISSING', 'longform thumbnail is missing')
     // Real measured narration durations, never estimated chapter timestamps.
     let chapters: Array<{ time: string; title: string; seconds: number }> = []
