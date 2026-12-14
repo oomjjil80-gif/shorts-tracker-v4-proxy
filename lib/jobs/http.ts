@@ -145,6 +145,8 @@ function view(job: Job, runs: StageRun[], publicationAllowed = !isSourceShort(jo
   return {
     id: job.id, profile: job.profile, ...(isSourceShort(job) ? { channelKey: SOURCE_CHANNEL_KEY, sourceRightsReady: publicationAllowed } : {}), sourceAssetId: job.sourceAssetId, status: job.status, stage: job.stage, waitReason: job.waitReason,
     budgetUsd: job.budgetUsd, spentUsd: job.spentUsd, planRev: job.planRev, approvedManifestHash: job.approvedManifestHash,
+    ...(job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && (render?.result as any)?.cards > 0 && !(render?.result as any)?.imageOnly
+      ? { imageOnlyRenderAvailable: true } : {}),
     cancelRequested: job.cancelRequested, createdAt: job.createdAt, updatedAt: job.updatedAt,
     stages, variants, planner: plan ? { provider: (plan.result as any)?.provider ?? null, semantic: (plan.result as any)?.semantic?.status ?? null, fallback: (plan.result as any)?.fallback ?? null } : null,
     manifest: compile ? { hash: compile.outputHash, ref: compile.outputRef, gate: (compile.result as any)?.gate ?? null } : null,
@@ -314,8 +316,9 @@ export function createJobsHttp(deps: JobsDeps) {
         for (const v of rows) {
           if (typeof v.renderRef !== 'string' || !v.renderRef.startsWith('renders/')) continue
           const signed = await deps.blobs.presign?.(v.renderRef)
-          const posterRef = isVerbatimJob(job) ? (render?.result as any)?.imageRef : v.posterRef
-          const posterDir = isVerbatimJob(job) ? 'generative-assets/images/' : 'renders/'
+          const isWisdomLongform = job.profile === 'wisdom_longform'
+          const posterRef = isWisdomLongform ? (render?.result as any)?.imageRef : v.posterRef
+          const posterDir = isWisdomLongform ? 'generative-assets/images/' : 'renders/'
           const sheet = typeof posterRef === 'string' && posterRef.startsWith(posterDir) ? await deps.blobs.presign?.(posterRef) : null
           if (!signed) continue
           const publicationAllowed = !isSourceShort(job) || (v.publishable === true && !!await verifiedSourcePublication(
@@ -882,7 +885,7 @@ export function createJobsHttp(deps: JobsDeps) {
       }
 
       if (taskType === 'job_retry_render') {
-        // a Longform that failed at RENDER: the SAME job renders again from its stored assets (no new job, no AI call)
+        // Retry a failed Longform render or replace a completed Wisdom video that still has burned-in cards.
         const job = await store.retryLongformRender({ jobId: need(String(body.jobId || ''), 'jobId is required'), workspaceId })
         await deps.notifyWorker?.()
         return res.status(200).json({ ok: true, job: view(job, await store.listStageRuns(job.id)) })

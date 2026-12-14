@@ -713,7 +713,7 @@ export const longformRenderTimeoutMs = (seconds: number) => Math.max(90 * 60_000
 // segmentRunner / segment: test seams (the ffmpeg call of one segment, the segment limits)
 export const createLongformRenderExecutor = (deps: { features?: FeatureResolver; segment?: { maxRuns: number; maxSeconds: number }; segmentRunner?: (argv: string[], opts: any, index: number) => Promise<unknown> } = {}): StageExecutor => ({
   stage: 'RENDER', estimateUsd: () => 0,
-  inputHash: (job) => sha256(`longform-render|${job.id}|${job.planRev}|wisdom_longform/1`),
+  inputHash: (job) => sha256(`longform-render|${job.id}|${job.planRev}|${job.profile === 'wisdom_longform' ? 'wisdom-image-only/1' : 'wisdom_longform/1'}`),
   async run({ job, blobs, previous, signal }) {
     if (!isLongform(job)) throw new StageError('PROFILE_UNSUPPORTED', 'longform RENDER only handles longform profiles')
     const features = featuresOf(deps, job); needFeatures(features, ['LONGFORM_RENDER', 'CAPTION'], 'Longform RENDER')
@@ -722,6 +722,7 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
     const a = await previous('ASSET'), assets: any = (a?.result as any)?.assetSpecRef ? await blobs.getJson((a!.result as any).assetSpecRef) : null
     const script = (assets?.scriptRef ? await blobs.getJson(assets.scriptRef) : null) as LongformScript | null
     if (!assets || !script) throw new StageError('ASSET_MISSING', 'RENDER requires the longform ASSET manifest')
+    const imageOnly = job.profile === 'wisdom_longform' && !script.sleepClassic
     const img = await blobs.getBytes(assets.image.ref), aud = await blobs.getBytes(assets.narration.ref)
     if (!img || !aud) throw new StageError('ASSET_BYTES_MISSING', 'longform image or narration bytes are missing')
     const work = await mkdtemp(join(tmpdir(), 'longform-render-'))
@@ -738,17 +739,20 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       await writeFile(image, img); await writeFile(audio, aud)
       // contract on what is actually voiced and drawn: one narration chunk per sentence in order (no gap/repeat) and
       // every sentence a 2-3 line card with a coloured accent. The running time is NOT a condition (any length passes).
-      let timeline
-      try { timeline = cardTimeline(script, assets.chunks, assets.chunks.map((c: any) => c.seconds)) } catch (e: any) { throw new StageError('LONGFORM_CONTRACT', String(e?.message || e)) }
+      let timeline: ReturnType<typeof cardTimeline> = []
       const sents = sentencesOf(script)
-      const badCards = sents.flatMap((x, k) => cardErrors(x).map((c) => `card ${k + 1}: ${c}`))
-      if (badCards.length) throw new StageError('LONGFORM_CONTRACT', badCards.slice(0, 20).join('; '))
+      if (!imageOnly) {
+        try { timeline = cardTimeline(script, assets.chunks, assets.chunks.map((c: any) => c.seconds)) }
+        catch (e: any) { throw new StageError('LONGFORM_CONTRACT', String(e?.message || e)) }
+        const badCards = sents.flatMap((x, k) => cardErrors(x).map((c) => `card ${k + 1}: ${c}`))
+        if (badCards.length) throw new StageError('LONGFORM_CONTRACT', badCards.slice(0, 20).join('; '))
+      }
       // 숨은야담: the caption is the narration itself (every letter, chunked); Senior / Wisdom: the sentence cards
       const yasa = job.profile === 'yasa_longform', sleep = script.sleepClassic === 'odyssey-cyclops-v1'
       const subtitles = (tl: Array<{ start: number; end: number; k: number }>) => { if (yasa) { const y = yasaCaptionsAss(script, tl); return { ass: y.ass, cards: y.cards, sentences: y.sentences } } const c = longformCardsAss(script, tl, mode.cards); return { ass: c.ass, cards: c.cards, sentences: c.cards.length } }
-      const { ass, cards, sentences: drawn } = sleep ? { ass: sleepClassicAss(), cards: [], sentences: 0 } : subtitles(timeline)
-      if (!sleep && drawn !== sents.length) throw new StageError('LONGFORM_CONTRACT', `${drawn} sentences captioned of ${sents.length}`)
-      await writeFile(assPath, ass, 'utf8')
+      const { ass, cards, sentences: drawn } = imageOnly || sleep ? { ass: sleepClassicAss(), cards: [], sentences: 0 } : subtitles(timeline)
+      if (!imageOnly && !sleep && drawn !== sents.length) throw new StageError('LONGFORM_CONTRACT', `${drawn} sentences captioned of ${sents.length}`)
+      if (!imageOnly) await writeFile(assPath, ass, 'utf8')
       // the video runs exactly as long as the FINAL narration file (measured); an unreadable/empty narration is a defect
       const seconds = Number((await probe(audio)).duration ?? 0)
       if (!(seconds > 0)) throw new StageError('LONGFORM_OUTPUT_INVALID', 'narration audio has no duration')
@@ -798,11 +802,14 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
         segmentLog = { plan, segments: specs.length, made: segmentsMade, reused: segmentsReused, maxPicturesPerProcess: Math.max(...specs.map((x) => x.segRuns.length)) }
       } else {
         const background = join(work, 'background.png')
-        await runOk(longformBackgroundArgv({ image, out: background }), { signal })
-        await runOk(longformVideoArgv({ background, audio, ass: assPath, fontsDir: FONTS_DIR, out, seconds }), { signal, timeoutMs: longformRenderTimeoutMs(seconds), env: ffmpegEnv })
+        await runOk(longformBackgroundArgv({ image, out: background, imageOnly }), { signal })
+        await runOk(longformVideoArgv({ background, audio, ass: imageOnly ? null : assPath, fontsDir: FONTS_DIR, out, seconds }), { signal, timeoutMs: longformRenderTimeoutMs(seconds), env: ffmpegEnv })
       }
       // click thumbnail: the same single image (figure RIGHT), the planner's re-written punch lines on the LEFT
-      if (withThumbnail) {
+      const previousThumbnailRef = imageOnly ? ((await previous('PACKAGE'))?.result as any)?.thumbnailRef : null
+      const previousThumbnail = withThumbnail && previousThumbnailRef ? await blobs.getBytes(previousThumbnailRef) : null
+      if (withThumbnail && previousThumbnail) await writeFile(thumb, previousThumbnail)
+      else if (withThumbnail) {
         // the thumbnail the user approved (style lock) is THE thumbnail; otherwise it is composed here as before
         // every Longform: the background (the approved one, else the video's own picture) + the video's FINAL title, exactly
         const copy = script.verbatimNarration === undefined ? undefined : script.thumbnail.lines.map(line => line.text)
@@ -824,10 +831,10 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       // same content-addressed renders/<sha256>.mp4; a retry whose render already exists is not uploaded again
       const renderHash = await sha256File(out)
       const stored = await blobs.putFile(`renders/${renderHash}.mp4`, out, 'video/mp4')
-      const tb = withThumbnail ? await readFile(thumb) : null, thumbStored = tb ? await blobs.putBytes(`renders/${sha256(tb)}.jpg`, tb, 'image/jpeg') : null
-      const thumbRef = thumbStored ? thumbStored.path : null
-      const v = { variantId: 'v1', label: '롱폼', manifestHash: renderHash, renderRef: stored.path, renderHash, bytes: stored.bytes, duration: info.duration, posterRef: thumbRef, thumbnailRef: thumbRef, gate: { decision: 'PASS', reasons: [], checks: [] }, publishable: true }
-      return { outputRef: stored.path, outputHash: renderHash, result: { variants: [v], cards: cards.length, imageRef: assets.image.ref, ...(scenes ? { scenePictures: (assets.images ?? []).length, segments: segmentLog } : {}), ...(pacing ? { pacing } : {}), thumbnailRef: thumbRef, canvas: `${info.width}x${info.height}`, durationSec: info.duration }, provider: 'ffmpeg', model: 'libx264+libass' }
+      const tb = withThumbnail && !previousThumbnail ? await readFile(thumb) : null, thumbStored = tb ? await blobs.putBytes(`renders/${sha256(tb)}.jpg`, tb, 'image/jpeg') : null
+      const thumbRef = previousThumbnail ? previousThumbnailRef : thumbStored?.path ?? null
+      const v = { variantId: 'v1', label: '롱폼', manifestHash: renderHash, renderRef: stored.path, renderHash, bytes: stored.bytes, duration: info.duration, posterRef: imageOnly ? assets.image.ref : thumbRef, thumbnailRef: thumbRef, gate: { decision: 'PASS', reasons: [], checks: [] }, publishable: true }
+      return { outputRef: stored.path, outputHash: renderHash, result: { variants: [v], cards: cards.length, imageRef: assets.image.ref, ...(imageOnly ? { imageOnly: true } : {}), ...(scenes ? { scenePictures: (assets.images ?? []).length, segments: segmentLog } : {}), ...(pacing ? { pacing } : {}), thumbnailRef: thumbRef, canvas: `${info.width}x${info.height}`, durationSec: info.duration }, provider: 'ffmpeg', model: 'libx264+libass' }
     } finally { await rm(work, { recursive: true, force: true }) }
   }
 })
@@ -841,8 +848,11 @@ export const longformPackageExecutor: StageExecutor = {
     const r = await previous('RENDER'), v = (r?.result as any)?.variants?.[0]
     const p = await previous('PLAN'), script = ((p?.result as any)?.scriptRef ? await blobs.getJson((p!.result as any).scriptRef) : null) as LongformScript | null
     if (!v || !script) throw new StageError('RENDER_MISSING', 'PACKAGE requires the longform RENDER and PLAN')
+    // Replacing only a completed video's MP4 keeps the exact saved package and its thumbnail.
+    const prior = (r?.result as any)?.imageOnly ? await previous('PACKAGE') : null
+    const previousPackage: any = prior?.outputRef ? await blobs.getJson(prior.outputRef) : null
     // a Longform job never completes without its upload text and thumbnail
-    if (!longformPackageMetadata(script)) throw new StageError('UPLOAD_PACKAGE_INVALID', 'upload text does not pass the upload rules')
+    if (!previousPackage?.metadata && !longformPackageMetadata(script)) throw new StageError('UPLOAD_PACKAGE_INVALID', 'upload text does not pass the upload rules')
     if (!v.thumbnailRef || !(await blobs.getBytes(v.thumbnailRef))) throw new StageError('THUMBNAIL_MISSING', 'longform thumbnail is missing')
     // Real measured narration durations, never estimated chapter timestamps.
     let chapters: Array<{ time: string; title: string; seconds: number }> = []
@@ -857,9 +867,9 @@ export const longformPackageExecutor: StageExecutor = {
       chapters = counts.map((count, i) => { const start = clock; for (let j = 0; j < count; j++) clock += Number(chunks[n++].seconds); return { time: fmt(start), title: SLEEP_CHAPTERS[i].heading, seconds: Number(start.toFixed(3)) } })
       if (chapters.length !== SLEEP_CHAPTERS.length) throw new StageError('SLEEP_CHAPTER_TIMING_INVALID', 'locked chapter count changed', false)
     }
-    const metadata = longformPackageMetadata(script)!
+    const metadata = previousPackage?.metadata ?? longformPackageMetadata(script)!
     if (chapters.length) metadata.description += '\n\n장별 목차\n' + chapters.map((c) => c.time + ' ' + c.title).join('\n')
-    const pkg = { schema: 'longform-package/1', profile: job.profile, finalRenderRef: v.renderRef, renderHash: v.renderHash, thumbnailRef: v.thumbnailRef, durationSec: v.duration, aspectRatio: '16:9', publishable: true, metadata, uploadReady: true, ...(chapters.length ? { chapters } : {}), thumbnailLines: script.thumbnail.lines }
+    const pkg = { ...previousPackage, schema: 'longform-package/1', profile: job.profile, finalRenderRef: v.renderRef, renderHash: v.renderHash, thumbnailRef: v.thumbnailRef, durationSec: v.duration, aspectRatio: '16:9', publishable: true, metadata, uploadReady: true, ...(chapters.length ? { chapters } : {}), thumbnailLines: previousPackage?.thumbnailLines ?? script.thumbnail.lines }
     const stored = await putAddressed(blobs, 'packages', pkg)
     return { outputRef: stored.path, outputHash: sha256(stored.path), result: { packageRef: stored.path, finalRenderRef: v.renderRef, renderHash: v.renderHash, thumbnailRef: v.thumbnailRef, durationSec: v.duration, publishable: true } }
   }

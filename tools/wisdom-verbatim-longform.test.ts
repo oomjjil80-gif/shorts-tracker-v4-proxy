@@ -1,14 +1,19 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createTestDb } from './testDb.js'
+import { createJobStore } from '../lib/jobs/store.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createMemoryBlobStore, putAddressed, sha256 } from '../lib/jobs/blobs.js'
 import { nextBlockDecision } from '../lib/jobs/blockScheduler.js'
 import { recipeFor } from '../lib/jobs/recipes.js'
-import { makeVerbatimLongformScript, normalizeLongformBrief, longformPackageMetadata, ttsChunks, cardErrors, VERBATIM_BRIEF_DIR } from '../lib/generative/longform.js'
+import { longformBackgroundArgv, makeVerbatimLongformScript, normalizeLongformBrief, longformPackageMetadata, ttsChunks, cardErrors, VERBATIM_BRIEF_DIR } from '../lib/generative/longform.js'
 import { titleLayouts } from '../lib/generative/titleThumbnail.js'
 import { runOk } from '../lib/media/ffmpeg.js'
 import { briefVoice } from '../lib/generative/creativeProfile.js'
 import { lockTitlePromise } from '../lib/story/titlePromise.js'
-import { createLongformPlanExecutor } from '../worker/stages/longform.js'
+import { createLongformPlanExecutor, longformPackageExecutor, longformRenderExecutor } from '../worker/stages/longform.js'
 import { createJobsHttp, scriptApprovalPreview } from '../lib/jobs/http.js'
 
 const raw = '\n  ' + Array.from({ length: 240 }, (_, i) =>
@@ -127,4 +132,90 @@ test('confirmed presentation is stored separately and can repair a completed job
   for (const [ref, bytes] of original) assert.deepEqual(await blobs.getBytes(ref), bytes)
   assert.equal((await blobs.getJson<any>(outputRef)).thumbnailRef, thumbnailRef)
   assert.deepEqual(titleLayouts(thumbnailLines.join(' '), thumbnailLines)[0].lines, thumbnailLines)
+})
+
+test('a completed Wisdom job is recovered from RENDER only, with a clean still and the existing AAC audio and publication package', async () => {
+  const db = await createTestDb()
+  const folder = await mkdtemp(join(tmpdir(), 'wisdom-clean-body-'))
+  try {
+    const workspaceId = sha256('body-recovery-workspace')
+    const store = createJobStore(db)
+    const blobs = createMemoryBlobStore()
+    const brief = normalizeLongformBrief({ ...input, text: '이 문장은 화면에 합성하지 않습니다.' })
+    const script = makeVerbatimLongformScript(brief)
+    const { path: planRef } = await putAddressed(blobs, VERBATIM_BRIEF_DIR, brief)
+    const { path: scriptRef } = await putAddressed(blobs, 'generative-scripts', script)
+    const imageRef = 'generative-assets/images/body-fixture.jpg'
+    const image = (await runOk(['-f', 'lavfi', '-i', 'color=blue:s=320x180', '-frames:v', '1', '-threads', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', '-'])).stdout as Buffer
+    const audioFile = join(folder, 'narration.m4a')
+    await runOk(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:a', 'aac', audioFile])
+    const narrationRef = 'generative-assets/audio/narration-fixture.m4a'
+    const thumbnailRef = 'renders/saved-thumbnail.jpg'
+    const oldVideoRef = 'renders/old-body.mp4'
+    await blobs.putBytes(imageRef, image, 'image/jpeg')
+    await blobs.putBytes(narrationRef, await readFile(audioFile), 'audio/mp4')
+    const savedThumbnail = (await runOk(['-f', 'lavfi', '-i', 'color=red:s=1280x720', '-frames:v', '1', '-threads', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', '-'])).stdout as Buffer
+    await blobs.putBytes(thumbnailRef, savedThumbnail, 'image/jpeg')
+    const oldVideo = Buffer.from('old MP4 fixture')
+    await blobs.putBytes(oldVideoRef, oldVideo, 'video/mp4')
+    const { path: assetSpecRef } = await putAddressed(blobs, 'generative-assets', {
+      scriptRef, image: { ref: imageRef }, narration: { ref: narrationRef },
+    })
+    const metadata = { title: '저장된 발행 제목', description: '원래 발행 설명', tags: ['기존'], hashtags: ['#기존'], pinnedComment: '이미 저장한 고정댓글' }
+    const { path: packageRef } = await putAddressed(blobs, 'packages', { metadata, finalRenderRef: oldVideoRef, thumbnailRef })
+    const { job } = await store.createJob({ workspaceId, profile: 'wisdom_longform', sourceAssetId: 'body-fixture',
+      idempotencyKey: 'wisdom-image-only-recovery', planRef, budgetUsd: 5, requestFingerprint: 'body-fixture' })
+    for (const [stage, outputRef, result] of [
+      ['PLAN', scriptRef, { scriptRef }],
+      ['ASSET', assetSpecRef, { assetSpecRef }],
+      ['RENDER', oldVideoRef, { cards: 1, imageRef }],
+      ['PACKAGE', packageRef, { thumbnailRef }],
+    ] as const) {
+      const claim = await store.claimJob({ workerId: 'fixture-worker', stages: [stage] })
+      assert.equal(claim?.stage, stage)
+      const { attempt } = await store.startStageRun({ jobId: job.id, workerId: 'fixture-worker', inputHash: 'legacy-render' })
+      await store.completeStage({ jobId: job.id, workerId: 'fixture-worker', attempt, outputRef, result })
+    }
+    await assert.rejects(store.retryLongformRender({ jobId: job.id, workspaceId: 'different-workspace' }), /job not found/)
+    const queued = await store.retryLongformRender({ jobId: job.id, workspaceId })
+    assert.equal(queued.stage, 'RENDER')
+    assert.equal(queued.status, 'QUEUED')
+    await assert.rejects(store.retryLongformRender({ jobId: job.id, workspaceId }), /QUEUED/)
+    const ctx = { job: queued, blobs, previous: (stage: any) => store.getLatestSucceeded(job.id, stage), signal: new AbortController().signal } as any
+    const rendered = await longformRenderExecutor.run(ctx)
+    assert.equal((rendered.result as any).imageOnly, true)
+    assert.equal((rendered.result as any).cards, 0)
+    assert.equal((rendered.result as any).variants[0].posterRef, imageRef)
+    assert.equal((rendered.result as any).thumbnailRef, thumbnailRef)
+
+    const newVideo = join(folder, 'recovered.mp4')
+    assert.ok(await blobs.getFile!(rendered.outputRef!, newVideo))
+    const expectedImage = join(folder, 'source.jpg'), expectedStill = join(folder, 'expected.png')
+    await writeFile(expectedImage, image)
+    await runOk(longformBackgroundArgv({ image: expectedImage, out: expectedStill, imageOnly: true }))
+    const frame = async (file: string, at: string) => (await runOk(['-ss', at, '-i', file, '-vf', 'scale=160:90,format=rgb24', '-frames:v', '1', '-threads', '1', '-f', 'rawvideo', '-'])).stdout as Buffer
+    const baseline = await frame(expectedStill, '0')
+    for (const at of ['0', '1.5']) {
+      const actual = await frame(newVideo, at)
+      assert.equal(actual.length, baseline.length)
+      assert.ok(actual.every((value, index) => Math.abs(value - baseline[index]) <= 6), 'frame has only the representative still')
+    }
+    const audioHash = async (file: string) => (await runOk(['-i', file, '-map', '0:a:0', '-c', 'copy', '-f', 'md5', '-'])).stdout.toString().trim()
+    assert.equal(await audioHash(newVideo), await audioHash(audioFile))
+
+    const claim = await store.claimJob({ workerId: 'render-worker', stages: ['RENDER'] })
+    assert.equal(claim?.id, job.id)
+    const { attempt } = await store.startStageRun({ jobId: job.id, workerId: 'render-worker', inputHash: 'image-only' })
+    await store.completeStage({ jobId: job.id, workerId: 'render-worker', attempt, outputRef: rendered.outputRef, result: rendered.result })
+    const packaged = await longformPackageExecutor.run(ctx)
+    const repaired = await blobs.getJson<any>(packaged.outputRef!)
+    assert.deepEqual(repaired.metadata, metadata)
+    assert.equal(repaired.thumbnailRef, thumbnailRef)
+    assert.equal(repaired.finalRenderRef, rendered.outputRef)
+    assert.deepEqual(await blobs.getBytes(oldVideoRef), oldVideo)
+    assert.equal((await store.listStageRuns(job.id)).filter(run => ['PLAN', 'ASSET'].includes(run.stage) && run.status === 'SUCCEEDED').length, 2)
+  } finally {
+    await db.close?.()
+    await rm(folder, { recursive: true, force: true })
+  }
 })
