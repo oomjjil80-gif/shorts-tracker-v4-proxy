@@ -276,9 +276,11 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   const shots: any[] = []
   for (const t of tl) { const f = await frameRgb(mp4, (t.start + t.end) / 2, W, H); shots.push({ t: Number(((t.start + t.end) / 2).toFixed(2)), text: sentencesOf(script)[t.k].show.join(' / '), f }) }
   const first = shots[0].f
-  const imageStill = shots.map((s) => Number(madRegion(first, s.f, W, Math.round(W * 0.66), W, 0, H).toFixed(3)))
-  const textChange = shots.slice(1).map((s, k) => Number(madRegion(shots[k].f, s.f, W, 60, Math.round(W * 0.6), 0, H).toFixed(2)))
-  const lines = shots.map((s) => textLines(s.f, W, H))
+  const imageStill = shots.map((s) => Number(madRegion(first, s.f, W, Math.round(W * 0.66), W, 0, 900).toFixed(3)))
+  const textChange = shots.slice(1).map((s, k) => Number(madRegion(shots[k].f, s.f, W, 60, Math.round(W * 0.6), 0, 900).toFixed(2)))
+  const lines = shots.map((s) => textLines(s.f.subarray(0, 900 * W * 3), W, 900))
+  // the narration caption band (bottom centre): white caption pixels must be on screen for every sentence
+  const captionPx = shots.map((s) => { let n = 0; for (let y = 930; y < 1070; y += 2) for (let x = 300; x < 1620; x += 2) { const o = (y * W + x) * 3; if (s.f[o] > 235 && s.f[o + 1] > 235 && s.f[o + 2] > 235) n++ } return n })
   const accents = shots.map((s) => accentPixels(s.f, W, 60, Math.round(W * 0.6), 0, H))
   // figure side: brightness/detail of the right vs the left column of the picture (frame without text: thumbnail-free region)
   const lum = (f: Buffer, x0: number, x1: number) => { let s = 0, n = 0; for (let y = 0; y < H; y += 4) for (let x = x0; x < x1; x += 4) { const o = (y * W + x) * 3; s += f[o] + f[o + 1] + f[o + 2]; n++ } return s / n / 3 }
@@ -308,7 +310,8 @@ test('REAL RUN: job_create -> PLAN -> ASSET -> RENDER -> PACKAGE -> final 16:9 M
   assert.equal(assets.image.mirrored, true, 'a figure on the left is mirrored to the right')
   assert.ok(Math.max(...imageStill) < 1.5, `image fixed for the whole video: ${imageStill}`)
   assert.ok(textChange.every(m => m < 1.5), `left side stays fixed throughout the narration: ${textChange}`)
-  assert.ok(lines.every(l => l.length === 0), `body has no text lines: ${lines.map(l => l.length)}`)
+  assert.ok(lines.every(l => l.length === 0), `picture area has no text lines: ${lines.map(l => l.length)}`)
+  assert.ok(captionPx.every(n => n > 40), `a caption is drawn for every sentence: ${captionPx}`)
   assert.deepEqual([tinfo.width, tinfo.height], [1280, 720])
   // the Longform thumbnail IS the video title (exact words, wrapped, inside the frame) on the video's own picture
   const { composeTitleThumbnail } = await import('../lib/generative/titleThumbnail.js')

@@ -446,31 +446,46 @@ export function yasaCaptionsAss(s: LongformScript, timeline: Array<{ start: numb
   }
   return { ass: [...out, ''].join('\n'), cards, sentences: done.size }
 }
+// Wisdom narration captions: ONE sentence at a time, and a sentence whose timing cannot be proven never removes the rest.
+// - sentence span: the measured chunk seconds (rescaled to the real audio length when they drift); when the measurement is
+//   missing/unusable, a share of the audio length in proportion to the text length;
+// - inside a span: the real silences when they match the page count (exact), otherwise the shared proportional split
+//   used by the 야담 captions (estimated). Every sentence is always drawn; null only when there is no sentence at all.
 export function wisdomMeasuredCaptions(s: LongformScript, measured: { sentences: number[]; seconds: number }[], totalSeconds: number, pauses: { start: number; end: number }[], tempo = 1) {
-  const chunks = ttsChunks(s)
-  if (!Array.isArray(measured) || measured.length !== chunks.length || measured.some(c => !(c.seconds > 0))) return null
-  if (Math.abs(measured.reduce((sum, c) => sum + c.seconds, 0) - totalSeconds) > .26) return null
-  let timeline: ReturnType<typeof cardTimeline>
-  try { timeline = cardTimeline(s, measured, measured.map(c => c.seconds)) } catch { return null }
+  const chunks = ttsChunks(s), n = chunks.length
+  if (!n || !(totalSeconds > 0)) return null
+  const clean = Array.isArray(measured) && measured.length === n && measured.every((c, i) => c.seconds > 0 && c.sentences?.length === 1 && c.sentences[0] === i)
+  const weights = clean ? measured.map(c => c.seconds) : chunks.map(c => Math.max(1, headAdvanceEm(c.text)))
+  const sum = weights.reduce((a, b) => a + b, 0)
+  const scale = clean && Math.abs(sum - totalSeconds) <= .26 ? 1 : totalSeconds / sum
   const out = header(LONGFORM.canvas.w, LONGFORM.canvas.h, 7, 0)
-  let count = 0
-  for (const part of timeline) {
-    const ss = [...new Intl.Segmenter('ko', { granularity: 'sentence' }).segment(chunks[part.k].text)]
-    const pages = ss.flatMap(({ segment }) => yasaCaptionChunks(segment, { lineEm: 26, lines: 2 }))
-    if (!pages.length || pages.some(page => page.lines.some(line => headAdvanceEm(line) > 26))) return null
+  const seg = new Intl.Segmenter('ko', { granularity: 'sentence' })
+  let count = 0, exact = 0, estimated = 0, clock = 0
+  for (const [k, chunk] of chunks.entries()) {
+    const part = { start: clock, end: k === n - 1 ? totalSeconds : clock + weights[k] * scale }
+    clock = part.end
+    const pages = [...seg.segment(chunk.text)].flatMap(({ segment }) => yasaCaptionChunks(segment, { lineEm: 26, lines: 2 }))
+    if (!pages.length || !(part.end > part.start)) continue
     const inside = pauses.filter(p => p.start > part.start + .26 && p.end < part.end - .26)
-    if (pages.length > 1 && inside.length !== pages.length - 1) return null
     const leading = pauses.find(p => p.start <= part.start + .045 && p.end > part.start && p.end < part.end)
     const trailing = pauses.find(p => p.end >= part.end - .045 && p.start > part.start && p.start < part.end)
+    let spans = pages.map((_, i) => ({
+      start: i ? inside[i - 1]?.end ?? NaN : leading?.end ?? part.start,
+      end: i < pages.length - 1 ? inside[i]?.start ?? NaN : trailing?.start ?? part.end,
+    }))
+    const sound = (pages.length === 1 || inside.length === pages.length - 1) && spans.every((x, i) => x.end - x.start >= .22 && (!i || x.start >= spans[i - 1].end))
+    if (sound) exact++
+    else {
+      // the inner split is estimated, but the real lead-in / tail silence of the sentence is still honoured
+      const from = leading?.end ?? part.start, to = trailing?.start ?? part.end
+      spans = yasaCaptionTimes(pages, to - from >= .22 * pages.length ? from : part.start, to - from >= .22 * pages.length ? to : part.end); estimated++
+    }
     for (const [i, page] of pages.entries()) {
-      const start = (i ? inside[i - 1].end : leading?.end ?? part.start) / tempo
-      const end = (i < pages.length - 1 ? inside[i].start : trailing?.start ?? part.end) / tempo
-      if (end - start < .22) return null
-      out.push(`Dialogue: 1,${assTime(start)},${assTime(end)},Card,,0,0,0,,{\\an2\\pos(960,998)\\fs60}${page.lines.map(esc).join('\\N')}`)
+      out.push(`Dialogue: 1,${assTime(spans[i].start / tempo)},${assTime(spans[i].end / tempo)},Card,,0,0,0,,{\\an2\\pos(960,998)\\fs60}${page.lines.map(esc).join('\\N')}`)
       count++
     }
   }
-  return count ? { ass: [...out, ''].join('\n'), count } : null
+  return count ? { ass: [...out, ''].join('\n'), count, sentences: exact + estimated, exact, estimated } : null
 }
 // ---------------- ffmpeg: static picture + left darkening + text (no zoom, pan, motion or transition) ----------------
 // The left column is darkened with a fixed horizontal gradient so the text always reads, whatever the image.

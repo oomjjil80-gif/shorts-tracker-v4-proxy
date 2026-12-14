@@ -186,12 +186,12 @@ test('EP01 uses RENDER only, preserves the old assets and publication, and makes
     await assert.rejects(store.retryLongformRender({ jobId: job.id, workspaceId }), /QUEUED/)
     const ctx = { job: queued, blobs, previous: (stage: any) => store.getLatestSucceeded(job.id, stage), signal: new AbortController().signal } as any
     const rendered = await longformRenderExecutor.run(ctx)
-    assert.equal((rendered.result as any).imageOnly, true)
-    assert.equal((rendered.result as any).cards, 0)
+    assert.equal((rendered.result as any).imageOnly, false)
+    assert.ok((rendered.result as any).cards > 0)
     assert.equal((rendered.result as any).variants[0].posterRef, imageRef)
     assert.notEqual((rendered.result as any).thumbnailRef, thumbnailRef)
     assert.equal((rendered.result as any).audioTempo, 1 / .9)
-    assert.equal((rendered.result as any).captionStatus, 'timing_unconfirmed')
+    assert.ok(['synced', 'estimated'].includes((rendered.result as any).captionStatus))
 
     const newVideo = join(folder, 'recovered.mp4')
     assert.ok(await blobs.getFile!(rendered.outputRef!, newVideo))
@@ -203,7 +203,9 @@ test('EP01 uses RENDER only, preserves the old assets and publication, and makes
     for (const at of ['0', '1.5']) {
       const actual = await frame(newVideo, at)
       assert.equal(actual.length, baseline.length)
-      assert.ok(actual.every((value, index) => Math.abs(value - baseline[index]) <= 6), 'frame has only the representative still')
+      const body = 70 * 160 * 3 // rows above the caption band: the representative still only
+      assert.ok(actual.subarray(0, body).every((value, index) => Math.abs(value - baseline[index]) <= 6), 'picture area has only the representative still')
+      assert.ok(actual.subarray(body).some((value, index) => Math.abs(value - baseline[body + index]) > 60), 'the caption is drawn at ' + at)
     }
     assert.ok(Math.abs(Number((await probe(newVideo)).duration) - 1.8) < .08)
     const pcm = (await runOk(['-i', newVideo, '-vn', '-ar', '44100', '-ac', '1', '-f', 's16le', '-'])).stdout
@@ -240,7 +242,13 @@ test('Wisdom captions use measured nonuniform sentence positions and decline amb
   assert.match(current!.ass, /0:00:00.00,0:00:00.90/)
   assert.match(current!.ass, /0:00:00.90,0:00:04.50/)
   const legacy = { ...script, sections: [{ id: '1', sentences: [{ ...script.sections[0].sentences[0], say: brief.text }] }] }
-  assert.equal(wisdomMeasuredCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, []), null)
+  // ambiguous timing never drops the caption: it is placed proportionally (estimated)
+  const fallback = wisdomMeasuredCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, [])
+  assert.ok(fallback!.count >= 1); assert.equal(fallback?.estimated, 1)
+  // one unusable measurement does not remove the other sentences' captions
+  const partial = wisdomMeasuredCaptions(script, [{ seconds: 0, sentences: [0] }, { seconds: 4, sentences: [1] }], 5, [])
+  assert.equal(partial?.sentences, 2)
+  assert.equal(wisdomMeasuredCaptions(script, [], 5, [])?.sentences, 2)
   const synchronized = wisdomMeasuredCaptions(legacy, [{ seconds: 5, sentences: [0] }], 5, [{ start: 1, end: 1.4 }])
   assert.match(synchronized!.ass, /0:00:01.40,0:00:05.00/)
 })

@@ -164,7 +164,7 @@ function view(job: Job, runs: StageRun[], publicationAllowed = !isSourceShort(jo
   return {
     id: job.id, profile: job.profile, ...(isSourceShort(job) ? { channelKey: SOURCE_CHANNEL_KEY, sourceRightsReady: publicationAllowed } : {}), sourceAssetId: job.sourceAssetId, status: job.status, stage: job.stage, waitReason: job.waitReason,
     budgetUsd: job.budgetUsd, spentUsd: job.spentUsd, planRev: job.planRev, approvedManifestHash: job.approvedManifestHash,
-    ...(job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && (render?.result as any)?.imageRef && !(render?.result as any)?.wisdomIntegrated && ((render?.result as any)?.imageOnly || (render?.result as any)?.cards > 0)
+    ...(job.profile === 'wisdom_longform' && job.status === 'COMPLETE' && (render?.result as any)?.imageRef && (!(render?.result as any)?.wisdomIntegrated || !((render?.result as any)?.cards > 0 && ['synced', 'estimated'].includes((render?.result as any)?.captionStatus))) && ((render?.result as any)?.imageOnly || (render?.result as any)?.cards > 0 || (render?.result as any)?.wisdomIntegrated)
       ? { imageOnlyRenderAvailable: true } : {}),
     ...(job.profile === 'wisdom_longform' && (render?.result as any)?.captionStatus ? { captionStatus: (render?.result as any).captionStatus } : {}),
     cancelRequested: job.cancelRequested, createdAt: job.createdAt, updatedAt: job.updatedAt,
