@@ -14,15 +14,15 @@ const longformVoiceProfile = (brief: any) => briefVoice(brief, 'wisdom_longform'
 import { normalizeLongformBrief } from '../lib/generative/longform.js'
 import { openAiTts, openAiWisdomTts } from '../lib/generative/providers.js'
 import { createVoicePreview, voicePreviewPath, previewVoice, VOICE_PREVIEW_TEXT } from '../lib/generative/voicePreview.js'
-import { createMemoryBlobStore } from '../lib/jobs/blobs.js'
+import { createMemoryBlobStore, putAddressed, sha256 } from '../lib/jobs/blobs.js'
 import { createJobsHttp } from '../lib/jobs/http.js'
 import { createTestDb } from './testDb.js'
 import { createJobStore } from '../lib/jobs/store.js'
 
 const KEY = 'voice-preview-workspace-key-0123456789abcdef', BUDDHA = '부처님이 말한 인생의 마지막 공부' // 유료 승인 경로의 워크스페이스 키는 추측하기 쉬운 반복 키가 아니어야 한다
-const http = (handler: any, body: any) => new Promise<{ status: number; json: any }>((resolve) => {
+const http = (handler: any, body: any, key = KEY) => new Promise<{ status: number; json: any }>((resolve) => {
   let status = 0
-  handler({ method: 'POST', headers: { origin: 'https://shorts-production-tracker.vercel.app', 'x-sync-key': KEY }, query: {}, body } as any,
+  handler({ method: 'POST', headers: { origin: 'https://shorts-production-tracker.vercel.app', 'x-sync-key': key }, query: {}, body } as any,
     { setHeader() {}, status(c: number) { status = c; return this }, json(b: any) { resolve({ status, json: b }); return this }, end() { return this } } as any)
 })
 
@@ -142,7 +142,7 @@ test('12: preview billing/auth errors stop at once (0 retries, nothing stored); 
     assert.equal(t.calls.length, 1, `${code}: exactly one provider call`)
     assert.deepEqual([...blobs.binaries.keys(), ...blobs.files.keys()].filter((k: string) => k.startsWith('voice-preview/')), [], 'no preview audio or marker stored')
   }
-  // the HTTP route: a cached preview is served for free; a MISS never reaches the provider (no trustworthy workspace authority exists to approve a paid one)
+  // the HTTP route: a cached preview is served for free; a MISS on the legacy route never reaches the provider
   const blobs: any = createMemoryBlobStore(), t = fakeTts()
   const preview = createVoicePreview({ blobs, tts: t.tts, apiKey: () => 'k', log: () => {} })
   const handler = createJobsHttp({ getStore: async () => { throw new Error('no database for a preview') }, blobs, voicePreview: preview })
@@ -155,4 +155,71 @@ test('12: preview billing/auth errors stop at once (0 retries, nothing stored); 
   assert.equal((await http(handler, { taskType: 'longform_voice_preview', voiceProfile: 'marin' })).status, 400)
   assert.equal((await http(handler, { taskType: 'longform_voice_preview', voiceProfile: 'female-middle', voiceSpeed: 1.25 })).status, 400)
   assert.equal(t.calls.length, 1, 'the blocked MISS made no provider call')
+})
+
+const wisdomPreview = { taskType: 'job_voice_preview', family: 'wisdom', format: 'longform',
+  voiceProfile: 'male-senior', voiceTone: 'calm', voiceSpeed: 0.9 }
+
+test('production audio is reused only for the same resolved voice and authenticated workspace', async () => {
+  const blobs = createMemoryBlobStore(), tts = fakeTts()
+  const preview = createVoicePreview({ blobs, tts: tts.tts, apiKey: () => 'fixture-key', log: () => {} })
+  const clip = Buffer.from('saved project audio')
+  const ref = `generative-assets/audio/${sha256(clip)}.mp3`
+  await blobs.putBytes(ref, clip, 'audio/mpeg')
+  const voice = briefVoice(normalizeLongformBrief({ ...wisdomPreview, kind: 'text', text: '저장해 둔 롱폼입니다.' }), 'wisdom_longform')
+  const { path: assetSpecRef } = await putAddressed(blobs, 'generative-assets', {
+    voiceProfileId: voice.id, chunks: [{ ref, seconds: 4 }],
+  })
+  const owner = sha256(KEY)
+  const handler = createJobsHttp({ blobs, voicePreview: preview, getStore: async () => ({
+    listJobs: async () => [{ id: 'project-fixture', workspaceId: owner, profile: 'wisdom_longform' }],
+    getLatestSucceeded: async () => ({ result: { assetSpecRef } }),
+  }) as any })
+  const hit = await http(handler, wisdomPreview)
+  assert.equal(hit.json.playbackUrl, `memory://${ref}`)
+  assert.equal(hit.json.cache, 'HIT')
+  assert.equal((await http(handler, { ...wisdomPreview, voiceSpeed: 1 })).status, 403)
+  assert.equal((await http(handler, { ...wisdomPreview, voiceTone: 'bright' })).status, 403)
+  assert.equal((await http(handler, wisdomPreview, 'another-long-fixture-workspace-key')).status, 403)
+  assert.equal((await http(handler, wisdomPreview, 'short')).status, 401)
+  assert.equal(tts.calls.length, 0)
+  assert.ok([...blobs.files.keys()].every(key => !key.startsWith('paid-approvals/')))
+
+  const global = voicePreviewPath(voice)
+  await blobs.putBytes(global, Buffer.from('shared preview cache'), 'audio/mpeg')
+  assert.equal((await http(handler, wisdomPreview)).json.playbackUrl, `memory://${global}`, 'shared preview cache comes first')
+})
+
+test('only an authorized Wisdom workspace can quote and approve a new clip, with no duplicate provider call', async () => {
+  const prior = process.env.VOICE_PREVIEW_WORKSPACE_IDS
+  process.env.VOICE_PREVIEW_WORKSPACE_IDS = sha256(KEY)
+  try {
+    const blobs = createMemoryBlobStore(), tts = fakeTts()
+    const preview = createVoicePreview({ blobs, tts: tts.tts, apiKey: () => 'fixture-key', log: () => {} })
+    const handler = createJobsHttp({ blobs, voicePreview: preview, getStore: async () => ({ listJobs: async () => [] }) as any })
+    assert.equal((await http(handler, wisdomPreview, 'another-long-fixture-workspace-key')).status, 403)
+    assert.equal((await http(handler, { ...wisdomPreview, taskType: 'longform_voice_preview' })).status, 403)
+    const quote = await http(handler, wisdomPreview)
+    assert.equal(quote.status, 402)
+    assert.equal(quote.json.error.code, 'COST_APPROVAL_REQUIRED')
+    assert.equal(quote.json.estimate.calls, 1)
+    assert.equal(tts.calls.length, 0)
+    const approved = { ...wisdomPreview, approvalId: quote.json.approval.approvalId,
+      costApproved: true, approvedUsd: quote.json.estimate.usd }
+    assert.equal((await http(handler, { ...approved, voiceTone: 'neutral' })).json.error.code, 'APPROVAL_MISMATCH')
+    process.env.VOICE_PREVIEW_WORKSPACE_IDS = ''
+    assert.equal((await http(handler, approved)).status, 403, 'permission is checked again after quoting')
+    assert.equal(tts.calls.length, 0)
+    process.env.VOICE_PREVIEW_WORKSPACE_IDS = sha256(KEY)
+    const results = await Promise.all([http(handler, approved), http(handler, approved)])
+    assert.ok(results.some(r => r.status === 200 && r.json.cache === 'MISS'))
+    assert.ok(results.every(r => r.status === 200 || r.json.error.code === 'APPROVAL_USED'))
+    assert.deepEqual(tts.calls, [{ text: VOICE_PREVIEW_TEXT, profile: previewVoice(wisdomPreview).id }])
+    assert.equal((await http(handler, wisdomPreview)).json.cache, 'HIT')
+    const usage = [...blobs.files.entries()].find(([key]) => key.startsWith('ai-spend/'))
+    assert.equal(JSON.parse(usage![1]).calls, 1)
+  } finally {
+    if (prior === undefined) delete process.env.VOICE_PREVIEW_WORKSPACE_IDS
+    else process.env.VOICE_PREVIEW_WORKSPACE_IDS = prior
+  }
 })

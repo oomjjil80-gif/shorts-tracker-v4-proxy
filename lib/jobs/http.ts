@@ -17,7 +17,7 @@ import { canonicalize } from '../tracker-core/renderManifest.js'
 import { createPgDbFromEnv } from './db.js'
 import { createJobStore, type JobStore } from './store.js'
 import { createVercelJobBlobStore, putAddressed, sha256, type JobBlobStore } from './blobs.js'
-import { ApprovalError, requireApproval, recordSpend } from '../generative/paidApproval.js'
+import { ApprovalError, requireApproval, recordSpend, type Approval } from '../generative/paidApproval.js'
 import { recoverSleepDraft } from './sleepDraftRecovery.js'
 import { makeSavedOdysseyScript, offlineOdysseyFingerprint } from './sleepDraftImport.js'
 import { PIPELINES } from './pipeline.js'
@@ -38,9 +38,10 @@ import { normalizeGenerativeBrief, generativeBriefHash } from '../generative/con
 import { composeTitleThumbnail } from '../generative/titleThumbnail.js'
 import { normalizeLongformBrief, longformBriefHash, longformRemasterBrief, normalizeVerbatimPresentation, verbatimPresentationRef, VERBATIM_BRIEF_DIR, type VerbatimPresentation } from '../generative/longform.js'
 import { derivedSourceText, type DerivedShortsDoc } from '../generative/derivedShorts.js'
-import { createVoicePreview, PreviewError } from '../generative/voicePreview.js'
+import { createVoicePreview, PreviewError, VOICE_PREVIEW_TEXT, type PreviewContext, type VoicePreviewResult } from '../generative/voicePreview.js'
 import { createTrackerTts, TrackerTtsError, type TrackerTtsExecution } from '../generative/trackerTts.js'
 import { creativeContentFor, resolveCreativeProfile, imageStyleFor, visualStyleWrap } from '../generative/creativeProfile.js'
+import { ttsUsdOf } from '../generative/seniorLongform.js'
 import { openAiTts } from '../generative/providers.js'
 import { issueTitlePromise, finalPromiseCheck, verifyPromise, promiseBrief } from '../story/titlePromise.js'
 
@@ -62,11 +63,29 @@ export type JobsDeps = {
   sourceExists?: (sourceAssetId: string) => Promise<boolean>
   sourceDetails?: (sourceAssetId: string) => Promise<{ title?: string; originalUrl?: string; sha256?: string | null } | null>
   analyzeReference?: typeof analyzeRegisteredReference
-  voicePreview?: (input: any, ctx?: { beforeProvider?: () => Promise<void> }) => Promise<{ playbackUrl: string; validUntil: number; cache: 'HIT' | 'MISS' }>
+  voicePreview?: (input: any, ctx?: PreviewContext) => Promise<VoicePreviewResult>
   trackerTts?: { plan?: (input: any) => Promise<{ calls: number; quote: { task: string; usd: number; calls?: number; note?: string }; recovered?: TrackerTtsExecution['recovered']; retry?: TrackerTtsExecution['retry'] }>; clips: (input: any, opts?: TrackerTtsExecution) => Promise<any>; assemble: (input: any) => Promise<any>; audio?: (ref: string) => Promise<Buffer> }
   // job_upload_text: the publish kit (one text call) and its key (tests inject both)
   uploadKit?: typeof openAiWisdomPublishKit
   openAiKey?: () => string
+}
+
+async function cachedWisdomVoice(deps: JobsDeps, workspaceId: string, voiceId: string): Promise<VoicePreviewResult | null> {
+  const store = await deps.getStore()
+  for (const job of await store.listJobs(workspaceId, 24)) {
+    if (job.workspaceId !== workspaceId || job.profile !== 'wisdom_longform') continue
+    const run = await store.getLatestSucceeded(job.id, 'ASSET')
+    const ref = (run?.result as { assetSpecRef?: string } | null)?.assetSpecRef
+    if (!ref?.startsWith('generative-assets/')) continue
+    const assets = await deps.blobs.getJson<{ voiceProfileId: string; chunks?: { ref: string; seconds: number; correctedFromSeconds?: number }[] }>(ref)
+    if (assets?.voiceProfileId !== voiceId) continue
+    const clip = assets.chunks?.filter(item => item.seconds >= 2 && !item.correctedFromSeconds && /^generative-assets\/audio\/[0-9a-f]{64}\.mp3$/u.test(item.ref))
+      .sort((a, b) => a.seconds - b.seconds)[0]
+    if (!clip) continue
+    const signed = await deps.blobs.presign?.(clip.ref, 30 * 60_000)
+    if (signed) return { playbackUrl: signed.url, validUntil: signed.validUntil, cache: 'HIT' }
+  }
+  return null
 }
 
 function workspaceOf(req: Request): string {
@@ -269,14 +288,35 @@ export function createJobsHttp(deps: JobsDeps) {
       }
       if (taskType === VOICE_PREVIEW_TASK || taskType === VOICE_PREVIEW_V2_TASK) {
         if (req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED', `${taskType} requires POST`)
-        // 캐시 HIT는 무료로 제공한다. 캐시 미스의 유료 음성 생성은 막는다: 서버에는 워크스페이스 접근 권한을 믿고 확인할 수 있는 수단이
-        // 없다(키의 해시가 곧 워크스페이스이고 등록소가 없다). 임의의 키 검사로 대신하지 않고, 믿을 수 있는 인증이 생길 때까지 생성하지 않는다.
+        const wisdomLongform = taskType === VOICE_PREVIEW_V2_TASK && (input.family === undefined
+          ? (input.profile ?? 'wisdom_longform') === 'wisdom_longform'
+          : input.family === 'wisdom' && input.format === 'longform')
+        let approval: Approval | undefined
+        let attempted = false
         try {
-          const r = await voicePreview(input, { beforeProvider: async () => { throw new PreviewError('VOICE_PREVIEW_UNAVAILABLE', '새 미리듣기 음성은 지금 만들 수 없습니다(워크스페이스 접근 권한을 확인할 수단이 아직 없습니다). 이미 만들어 둔 미리듣기만 들을 수 있습니다.') } })
+          const r = await voicePreview(input, {
+            ...(wisdomLongform ? { cachedFallback: async (voice) => {
+              try { return await cachedWisdomVoice(deps, workspaceId, voice.id) }
+              catch { throw new PreviewError('PREVIEW_FAILED', '저장된 작업 음성을 확인하지 못했습니다. 잠시 후 다시 눌러 주세요.') }
+            } } : {}),
+            beforeProvider: async (voice) => {
+              // The sync key selects the workspace. Only an operator-configured workspace can spend on new previews.
+              const enabled = (process.env.VOICE_PREVIEW_WORKSPACE_IDS ?? '').split(/[,\s]+/u).includes(workspaceId)
+              if (!wisdomLongform || !enabled) throw new PreviewError('VOICE_PREVIEW_UNAVAILABLE', '이 설정과 일치하는 저장 음성이 없고, 이 작업공간에는 새 미리듣기 생성 권한이 등록되어 있지 않습니다.')
+              approval = await requireApproval(deps.blobs, {
+                ws: workspaceId, input: { ...input, resolvedVoiceId: voice.id }, quote: { task: VOICE_PREVIEW_V2_TASK,
+                  calls: 1, usd: Math.max(0.001, Math.ceil(ttsUsdOf([...VOICE_PREVIEW_TEXT].length) * 10_000) / 10_000),
+                  note: '선택한 목소리·말투·속도로 짧은 미리듣기 1회 생성' },
+              })
+            },
+            onProviderAttempt: () => { attempted = true },
+          })
           return res.status(200).json({ ok: true, playbackUrl: r.playbackUrl, validUntil: r.validUntil, cache: r.cache })
         } catch (e: any) {
           if (e instanceof PreviewError) throw new JobError(e.code as any, e.message)
           throw e
+        } finally {
+          if (approval && attempted) await recordSpend(deps.blobs, { ws: workspaceId, approval })
         }
       }
       if (taskType === 'job_source_publication') {

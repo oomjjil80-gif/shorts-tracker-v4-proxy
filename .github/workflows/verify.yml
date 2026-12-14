@@ -61,7 +61,7 @@ jobs:
           # 블록 엔진 (Recipe + 승인 강제를 worker/runJob.ts에 연결): focused tests incl. Job API / worker / pipeline regressions.
           BLOCK_ENGINE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(db/004_job_blocks\.sql|lib/jobs/(recipe|recipes|blockStore|blockRuntime|blockScheduler|legacyBlockMapping|http|store|types)\.ts|worker/(runJob|index)\.ts|tools/((block-engine|recipe-contract)\.test|testDb)\.ts|\.github/workflows/verify\.yml)$' || true)"
           BLOCK_ENGINE_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^tools/block-engine\.test\.ts$' || true)"
-          WISDOM_VERBATIM_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/generative/(longform|titleThumbnail)\.ts|lib/jobs/(http|store)\.ts|worker/stages/longform\.ts|tools/(wisdom-verbatim-longform|wisdom-longform|qc-blob-dedupe)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
+          WISDOM_VERBATIM_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/story\.ts|lib/generative/(longform|titleThumbnail|voicePreview)\.ts|lib/jobs/(http|store)\.ts|worker/stages/longform\.ts|tools/(wisdom-verbatim-longform|wisdom-longform|longform-voice|qc-blob-dedupe)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           LONGFORM_RENDER_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/generative/seniorLongform\.ts|lib/jobs/blobs\.ts|lib/objectStorage\.ts|tools/r2-job-storage\.test\.ts|lib/jobs/http\.ts|lib/jobs/store\.ts|worker/stages/longform\.ts|tools/longform-chunked-render\.test\.ts|tools/longform-render-memory\.ts|\.github/workflows/verify\.yml)$' || true)"
           NON_TEST="$(printf '%s\n' "$CHANGED" | grep -Ev '^(tools/.*\.test\.(ts|mjs)|\.github/workflows/verify\.yml)$' || true)"
           TESTS="$(printf '%s\n' "$CHANGED" | grep -E '^tools/.*\.test\.(ts|mjs)$' || true)"
@@ -161,7 +161,7 @@ jobs:
             echo "mode=plan-cross-review" >> "$GITHUB_OUTPUT"
           elif [ -z "$WORKFLOW_ONLY" ]; then
             echo "mode=workflow-only" >> "$GITHUB_OUTPUT"
-          elif [ -z "$WISDOM_VERBATIM_OTHER" ] && grep -qx 'tools/wisdom-verbatim-longform.test.ts' <<< "$CHANGED"; then
+          elif [ -z "$WISDOM_VERBATIM_OTHER" ] && grep -qxE 'tools/(wisdom-verbatim-longform|longform-voice)[.]test[.]ts' <<< "$CHANGED"; then
             echo "mode=wisdom-verbatim" >> "$GITHUB_OUTPUT"
           elif [ -z "$LONGFORM_RENDER_OTHER" ]; then
             echo "mode=longform-render" >> "$GITHUB_OUTPUT"
@@ -399,6 +399,7 @@ jobs:
         run: |
           timeout 10m npx tsx --test \
             tools/wisdom-verbatim-longform.test.ts \
+            tools/longform-voice.test.ts \
             tools/title-thumbnail.test.ts \
             tools/wisdom-longform.test.ts \
             tools/longform-chunked-render.test.ts \
