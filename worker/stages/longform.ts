@@ -24,7 +24,7 @@ import { VIDEO_ENCODER_THREADS } from '../../lib/media/render.js'
 import { openAiLongformResearcher, researchPath, researchErrors, sectionFragments, RESEARCH_MODEL, type LongformResearcher, type ResearchBundle } from '../../lib/generative/longformResearch.js'
 import {
   LONGFORM, VERBATIM_BRIEF_DIR, makeVerbatimLongformScript, isLongformProfile, longformMode, validateLongformScript, cardErrors, sentencesOf, narrationOf, longformImagePrompt, ttsChunks, cardTimeline, sectionPlan, longformFigure,
-  longformCardsAss, yasaCaptionsAss, wisdomMeasuredCaptions, WISDOM_EP01_COPY, isWisdomEp01, verbatimPresentationRef, sleepClassicAss, longformBackgroundArgv, longformVideoArgv, longformPackageMetadata, type LongformBrief, type LongformScript, type LongformSentence
+  longformCardsAss, yasaCaptionsAss, buildWisdomCaptions, WISDOM_EP01_COPY, isWisdomEp01, verbatimPresentationRef, sleepClassicAss, longformBackgroundArgv, longformVideoArgv, longformPackageMetadata, type LongformBrief, type LongformScript, type LongformSentence
 } from '../../lib/generative/longform.js'
 import { thumbnailArgv, thumbnailCopyErrors, LONGFORM_THUMB } from '../../lib/generative/wisdomThumbnail.js'
 import { styleGate, representativeCheck, thumbnailRework, type StyleReference, type DrawRefFn, type CopyWriter } from './styleGate.js'
@@ -713,7 +713,7 @@ export const longformRenderTimeoutMs = (seconds: number) => Math.max(90 * 60_000
 // segmentRunner / segment: test seams (the ffmpeg call of one segment, the segment limits)
 export const createLongformRenderExecutor = (deps: { features?: FeatureResolver; segment?: { maxRuns: number; maxSeconds: number }; segmentRunner?: (argv: string[], opts: any, index: number) => Promise<unknown> } = {}): StageExecutor => ({
   stage: 'RENDER', estimateUsd: () => 0,
-  inputHash: (job) => sha256(`longform-render|${job.id}|${job.planRev}|${job.profile === 'wisdom_longform' ? 'wisdom-ep-render/2' : 'wisdom_longform/1'}`),
+  inputHash: (job) => sha256(`longform-render|${job.id}|${job.planRev}|${job.profile === 'wisdom_longform' ? 'wisdom-caption-render/3' : 'wisdom_longform/1'}`),
   async run({ job, blobs, previous, signal }) {
     if (!isLongform(job)) throw new StageError('PROFILE_UNSUPPORTED', 'longform RENDER only handles longform profiles')
     const features = featuresOf(deps, job); needFeatures(features, ['LONGFORM_RENDER', 'CAPTION'], 'Longform RENDER')
@@ -728,7 +728,9 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
     const edited: any = imageOnly ? await blobs.getJson(verbatimPresentationRef(job.id)) : null
     const title = edited?.title ?? priorPackage?.metadata?.title ?? script.title
     const ep01 = imageOnly && [title, priorPackage?.metadata?.title, script.title].some(isWisdomEp01)
-    const tempo = ep01 && typeof assets.voiceProfileId === 'string' && /-0\.9-v2$/u.test(assets.voiceProfileId) ? 1 / .9 : 1
+    const previousRender: any = imageOnly && priorPackage ? (await previous('RENDER'))?.result : null
+    const tempo = Number(previousRender?.audioTempo ?? 1)
+    if (!Number.isFinite(tempo) || tempo <= 0) throw new StageError('WISDOM_CAPTION_TIMING', '기존 영상의 음성 시간 정보를 읽을 수 없습니다.', false)
     const img = await blobs.getBytes(assets.image.ref), aud = await blobs.getBytes(assets.narration.ref)
     if (!img || !aud) throw new StageError('ASSET_BYTES_MISSING', 'longform image or narration bytes are missing')
     const work = await mkdtemp(join(tmpdir(), 'longform-render-'))
@@ -758,23 +760,29 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       const subtitles = (tl: Array<{ start: number; end: number; k: number }>) => { if (yasa) { const y = yasaCaptionsAss(script, tl); return { ass: y.ass, cards: y.cards, sentences: y.sentences } } const c = longformCardsAss(script, tl, mode.cards); return { ass: c.ass, cards: c.cards, sentences: c.cards.length } }
       const { ass, cards, sentences: drawn } = imageOnly || sleep ? { ass: sleepClassicAss(), cards: [], sentences: 0 } : subtitles(timeline)
       if (!imageOnly && !sleep && drawn !== sents.length) throw new StageError('LONGFORM_CONTRACT', `${drawn} sentences captioned of ${sents.length}`)
-      const originalSeconds = Number((await probe(audio)).duration ?? 0)
-      let wisdomCaptions: ReturnType<typeof wisdomMeasuredCaptions> = null
-      if (imageOnly && assets.chunks?.length && originalSeconds > 0) {
-        const pauses = await detectSilence(audio, { minDuration: .23, noise: '-37dB' })
-        wisdomCaptions = wisdomMeasuredCaptions(script, assets.chunks, originalSeconds, pauses, tempo)
-      }
       let track = audio
-      if (tempo !== 1) {
-        track = join(work, 'narration-1x.m4a')
-        await runOk(['-y', '-i', audio, '-af', `atempo=${tempo.toFixed(8)}`, '-c:a', 'aac', '-b:a', '160k', track], { signal, timeoutMs: longformRenderTimeoutMs(originalSeconds) })
-        const adjusted = Number((await probe(track)).duration ?? 0)
-        if (Math.abs(adjusted - originalSeconds / tempo) > 1) throw new StageError('NARRATION_TIMING', '조정한 음성의 길이가 예상값과 다릅니다.', false)
+      if (imageOnly && priorPackage?.finalRenderRef) {
+        const priorVideo = join(work, 'prior.mp4')
+        const ref: string = priorPackage.finalRenderRef
+        const found = blobs.getFile ? await blobs.getFile(ref, priorVideo) : await blobs.getBytes(ref).then(async bytes => {
+          if (!bytes) return false
+          await writeFile(priorVideo, bytes)
+          return true
+        })
+        if (!found) throw new StageError('ASSET_BYTES_MISSING', '기존 MP4 음성을 확인할 수 없어 복구를 중단했습니다.', false)
+        track = join(work, 'preserved-audio.m4a')
+        await runOk(['-y', '-i', priorVideo, '-map', '0:a:0', '-c:a', 'copy', track], { signal })
       }
-      if (!imageOnly || wisdomCaptions) await writeFile(assPath, wisdomCaptions?.ass ?? ass, 'utf8')
-      // the video runs exactly as long as the FINAL narration file (measured); an unreadable/empty narration is a defect
-      const seconds = track === audio ? originalSeconds : Number((await probe(track)).duration ?? 0)
+      const seconds = Number((await probe(track)).duration ?? 0)
       if (!(seconds > 0)) throw new StageError('LONGFORM_OUTPUT_INVALID', 'narration audio has no duration')
+      let wisdomCaptions: Extract<ReturnType<typeof buildWisdomCaptions>, { ass: string }> | null = null
+      if (imageOnly) {
+        const pauses = await detectSilence(track, { minDuration: .18, noise: '-37dB' })
+        const captions = buildWisdomCaptions(script, assets.chunks, seconds, pauses, tempo)
+        if ('reason' in captions) throw new StageError('WISDOM_CAPTION_TIMING', `저장 음성의 자막 시점을 확인하지 못했습니다 (${captions.reason}${captions.clip === undefined ? '' : ': ' + (captions.clip + 1)}).`, false)
+        wisdomCaptions = captions
+      }
+      await writeFile(assPath, wisdomCaptions?.ass ?? ass, 'utf8')
       if (scenes) {
         // Senior / 숨은야담: each scene picture held for exactly the narration told over it (gentle motion, hard cuts),
         // rendered in SEGMENTS cut at scene boundaries (bounded memory whatever the length), then stream-copied together
@@ -822,20 +830,21 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
       } else {
         const background = join(work, 'background.png')
         await runOk(longformBackgroundArgv({ image, out: background, imageOnly }), { signal })
-        await runOk(longformVideoArgv({ background, audio: track, ass: imageOnly && !wisdomCaptions ? null : assPath, audioCopy: imageOnly, fontsDir: FONTS_DIR, out, seconds }), { signal, timeoutMs: longformRenderTimeoutMs(seconds), env: ffmpegEnv })
+        await runOk(longformVideoArgv({ background, audio: track, ass: assPath, audioCopy: imageOnly, fontsDir: FONTS_DIR, out, seconds }), { signal, timeoutMs: longformRenderTimeoutMs(seconds), env: ffmpegEnv })
       }
       // click thumbnail: the same single image (figure RIGHT), the planner's re-written punch lines on the LEFT
       const wisdomCopy: string[] | undefined = edited?.thumbnailLines ?? (ep01 ? WISDOM_EP01_COPY : undefined) ?? (script.lockedThumbnailLines ? script.thumbnail.lines.map(line => line.text) : undefined)
-      if (withThumbnail && imageOnly) {
+      const priorThumbnailRef = imageOnly && typeof priorPackage?.thumbnailRef === 'string' ? priorPackage.thumbnailRef : null
+      if (withThumbnail && imageOnly && !priorThumbnailRef) {
         const approvedBackground = typeof assets.approvedThumbnail?.backgroundRef === 'string' ? await blobs.getBytes(assets.approvedThumbnail.backgroundRef) : null
         const click = await composeTitleThumbnail({ background: approvedBackground ?? img, title: wisdomCopy?.join(' ') ?? title, lines: wisdomCopy, wisdom: true })
         await writeFile(thumb, click.bytes)
-      } else if (withThumbnail) {
+      } else if (withThumbnail && !priorThumbnailRef) {
         await writeFile(thumb, await longformTitleThumbnail({ jobId: job.id, blobs, assets,
           title: script.title, picture: () => readFile(image) }))
       }
       // fatal-only output checks (broken file / wrong canvas / missing narration / wrong length)
-      const info = await probe(out), tinfo = withThumbnail ? await probe(thumb) : null
+      const info = await probe(out), tinfo = withThumbnail && !priorThumbnailRef ? await probe(thumb) : null
       const problems = !withQc ? [] : [
         ...(info.width !== LONGFORM.canvas.w || info.height !== LONGFORM.canvas.h ? [`video ${info.width}x${info.height}`] : []),
         ...(!info.hasAudio ? ['no narration audio'] : []),
@@ -843,15 +852,30 @@ export const createLongformRenderExecutor = (deps: { features?: FeatureResolver;
         ...(tinfo && (tinfo.width !== LONGFORM_THUMB.w || tinfo.height !== LONGFORM_THUMB.h) ? [`thumbnail ${tinfo.width}x${tinfo.height}`] : [])
       ]
       if (problems.length) throw new StageError('LONGFORM_OUTPUT_INVALID', problems.join('; '))
+      let captionRef: string | undefined
+      if (wisdomCaptions) {
+        const sample = [0, Math.floor(wisdomCaptions.count / 2), wisdomCaptions.count - 1]
+        const still = join(work, 'background.png')
+        const frame = async (input: string, at = 0) => (await runOk(['-ss', String(at), '-i', input,
+          '-vf', 'crop=1920:310:0:770,scale=480:78,format=gray', '-frames:v', '1', '-threads', '1', '-f', 'rawvideo', '-'], { signal })).stdout
+        const baseline = await frame(still)
+        for (const cue of new Set(sample.map(index => wisdomCaptions!.cues[index]))) {
+          const pixels = await frame(out, (cue.start + cue.end) / 2)
+          if (pixels.length !== baseline.length || pixels.filter((value, i) => Math.abs(value - baseline[i]) > 42).length < 16)
+            throw new StageError('WISDOM_CAPTION_COMPOSITE', '제작된 MP4에서 자막을 확인하지 못했습니다.', false)
+        }
+        const data = Buffer.from(wisdomCaptions.ass, 'utf8')
+        captionRef = (await blobs.putBytes(`renders/${sha256(data)}.ass`, data, 'text/plain; charset=utf-8')).path
+      }
       // the final MP4 of a 60-120+ minute video is never loaded into memory: streamed sha256, streamed upload to the
       // same content-addressed renders/<sha256>.mp4; a retry whose render already exists is not uploaded again
       const renderHash = await sha256File(out)
       const stored = await blobs.putFile(`renders/${renderHash}.mp4`, out, 'video/mp4')
-      const tb = withThumbnail ? await readFile(thumb) : null, thumbStored = tb ? await blobs.putBytes(`renders/${sha256(tb)}.jpg`, tb, 'image/jpeg') : null
-      const thumbRef = thumbStored?.path ?? null
+      const tb = withThumbnail && !priorThumbnailRef ? await readFile(thumb) : null, thumbStored = tb ? await blobs.putBytes(`renders/${sha256(tb)}.jpg`, tb, 'image/jpeg') : null
+      const thumbRef = priorThumbnailRef ?? thumbStored?.path ?? null
       const v = { variantId: 'v1', label: '롱폼', manifestHash: renderHash, renderRef: stored.path, renderHash, bytes: stored.bytes, duration: info.duration, posterRef: imageOnly ? assets.image.ref : thumbRef, thumbnailRef: thumbRef, gate: { decision: 'PASS', reasons: [], checks: [] }, publishable: true }
       return { outputRef: stored.path, outputHash: renderHash, result: { variants: [v], cards: wisdomCaptions?.count ?? cards.length, imageRef: assets.image.ref, ...(imageOnly ? { imageOnly: !wisdomCaptions,
-        wisdomIntegrated: true, captionStatus: wisdomCaptions ? 'synced' : 'timing_unconfirmed', audioTempo: tempo,
+        wisdomIntegrated: true, captionStatus: 'synced', captionRef, captionVerified: true, audioTempo: tempo,
         ...(wisdomCopy ? { wisdomCopy } : {}) } : {}), ...(scenes ? { scenePictures: (assets.images ?? []).length, segments: segmentLog } : {}), ...(pacing ? { pacing } : {}), thumbnailRef: thumbRef, canvas: `${info.width}x${info.height}`, durationSec: info.duration }, provider: 'ffmpeg', model: 'libx264+libass' }
     } finally { await rm(work, { recursive: true, force: true }) }
   }
@@ -866,6 +890,9 @@ export const longformPackageExecutor: StageExecutor = {
     const r = await previous('RENDER'), v = (r?.result as any)?.variants?.[0]
     const p = await previous('PLAN'), script = ((p?.result as any)?.scriptRef ? await blobs.getJson((p!.result as any).scriptRef) : null) as LongformScript | null
     if (!v || !script) throw new StageError('RENDER_MISSING', 'PACKAGE requires the longform RENDER and PLAN')
+    const rendered = r?.result as any
+    if (job.profile === 'wisdom_longform' && !script.sleepClassic && (!rendered?.captionVerified || typeof rendered?.captionRef !== 'string' || !await blobs.getBytes(rendered.captionRef)))
+      throw new StageError('WISDOM_CAPTION_REQUIRED', '발행하려면 본편 자막 합성을 먼저 확인해야 합니다.', false)
     // Keep saved publication when a completed Wisdom job is recomposed.
     const prior = (r?.result as any)?.wisdomIntegrated ? await previous('PACKAGE') : null
     const previousPackage: any = prior?.outputRef ? await blobs.getJson(prior.outputRef) : null
@@ -887,10 +914,10 @@ export const longformPackageExecutor: StageExecutor = {
     }
     const metadata = previousPackage?.metadata ?? longformPackageMetadata(script)!
     if (chapters.length) metadata.description += '\n\n장별 목차\n' + chapters.map((c) => c.time + ' ' + c.title).join('\n')
-    const pkg = { ...previousPackage, schema: 'longform-package/1', profile: job.profile, finalRenderRef: v.renderRef, renderHash: v.renderHash, thumbnailRef: v.thumbnailRef, durationSec: v.duration, aspectRatio: '16:9', publishable: true, metadata, uploadReady: true, ...(chapters.length ? { chapters } : {}), ...( (r?.result as any)?.wisdomIntegrated ? { wisdomThumbnail: true, captionStatus: (r?.result as any)?.captionStatus } : {}),
-      thumbnailLines: (r?.result as any)?.wisdomCopy?.map((text: string, index: number, lines: string[]) => ({
+    const pkg = { ...previousPackage, schema: 'longform-package/1', profile: job.profile, finalRenderRef: v.renderRef, renderHash: v.renderHash, thumbnailRef: v.thumbnailRef, durationSec: v.duration, aspectRatio: '16:9', publishable: true, metadata, uploadReady: true, ...(chapters.length ? { chapters } : {}), ...( (r?.result as any)?.wisdomIntegrated ? { wisdomThumbnail: previousPackage?.wisdomThumbnail ?? !previousPackage, captionStatus: rendered.captionStatus, captionRef: rendered.captionRef } : {}),
+      thumbnailLines: previousPackage?.thumbnailLines ?? (r?.result as any)?.wisdomCopy?.map((text: string, index: number, lines: string[]) => ({
         text, color: index === lines.length - 1 && index > 0 ? 'red' : 'white',
-      })) ?? previousPackage?.thumbnailLines ?? script.thumbnail.lines }
+      })) ?? script.thumbnail.lines }
     const stored = await putAddressed(blobs, 'packages', pkg)
     return { outputRef: stored.path, outputHash: sha256(stored.path), result: { packageRef: stored.path, finalRenderRef: v.renderRef, renderHash: v.renderHash, thumbnailRef: v.thumbnailRef, durationSec: v.duration, publishable: true } }
   }
