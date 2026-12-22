@@ -49,11 +49,12 @@ function installR2({ weakEtag }: { weakEtag?: 'compressed' | 'always' } = {}) {
     return new Response(new Uint8Array(o), { status: 200, headers: { 'content-length': String(o.length), etag: (weak ? 'W/' : '') + etags.get(key)! } })
   }) as any
   const agent = new MockAgent(); agent.disableNetConnect() // 옛 Vercel Blob: 항상 '없음'
-  const notFound = () => ({ statusCode: 404, data: JSON.stringify({ error: { code: 'not_found', message: 'The requested blob does not exist' } }), responseOptions: { headers: { 'content-type': 'application/json' } } })
+  let legacyCalls = 0
+  const notFound = () => (legacyCalls++, { statusCode: 404, data: JSON.stringify({ error: { code: 'not_found', message: 'The requested blob does not exist' } }), responseOptions: { headers: { 'content-type': 'application/json' } } })
   agent.get('https://vercel.com').intercept({ path: () => true, method: () => true }).reply(notFound as any).persist()
   agent.get(/blob\.vercel-storage\.com$/).intercept({ path: () => true, method: () => true }).reply(notFound as any).persist()
   const prev = getGlobalDispatcher(); setGlobalDispatcher(agent)
-  return { objects, wire, restore() { setGlobalDispatcher(prev); globalThis.fetch = realFetch; for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } } }
+  return { objects, wire, legacyCalls: () => legacyCalls, restore() { setGlobalDispatcher(prev); globalThis.fetch = realFetch; for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } } }
 }
 
 async function call(method: string, path: string, query: Record<string, string>, { base, body, client = 'client-default-1', revision }: { base?: string; body?: any; client?: string; revision?: string } = {}) {
@@ -94,6 +95,7 @@ test('1. 최신 사본은 정상 저장된다(첫 저장 → 기준 revision으�
     const b = await upload('v2: 업로드 정보 수정', a.revision)
     assert.equal(b.status, 200)
     assert.deepEqual(await cloud(), { revision: b.revision, content: 'v2: 업로드 정보 수정' })
+    assert.equal(r2.legacyCalls(), 0, 'first save, update, and restore use R2 only, including missing upload/link records')
   } finally { r2.restore() }
 })
 

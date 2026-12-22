@@ -61,8 +61,7 @@ function validIndex(v: unknown) {
 // 에피소드 단위 저장은 "로컬 사본이 실제로 기반한 revision"(X-Episode-Base)과 서버의 현재 revision이 같을 때만 허용한다.
 //  - 헤더 값 ''  : 클라우드에 아직 없다고 알고 있는 사본(첫 저장)
 //  - 헤더 없음   : 기준을 모르는 사본 → 클라우드에 이미 있으면 거절(덮어쓰지 않는다)
-async function episodeBaseConflict(req: Request, key: string, id: string) {
-  const current = await readJson(episodeManifestPath(key, id))
+function episodeBaseConflict(req: Request, current: any) {
   const raw = req.headers['x-episode-base']
   const base = raw === undefined ? null : String(raw)
   const ok = base === null ? !current : (current?.revision || '') === base
@@ -137,8 +136,14 @@ function conflict(res: Response, key: string, id: string | null, reason: string,
 // 요청 값은 '있는지(present) · 일치하는지(matches) · 발급된 것인지(issued)'로만 보고하고, 값 자체는 서버가 저장한 것(manifest·업로드 기록·link)만 싣는다.
 const EPISODE_CONFLICT = { error: { code: 'EPISODE_BASE_CONFLICT', message: '다른 기기에서 이 에피소드의 클라우드본이 먼저 변경되었거나 이 사본의 기준 버전을 알 수 없습니다. 덮어쓰지 않았습니다. 클라우드 최신본을 먼저 불러온 뒤 다시 저장해주세요.' } }
 
+// Episode backups were introduced in #288 (Nov 20), after #283 (Nov 16)
+// routed all sync writes to Railway/R2. Only the older workspace manifest and
+// a/b workspace chunks may need the legacy Blob fallback. Keep that path intact.
+function episodeStorageOnly(path: string) {
+  return /^tracker-sync\/[0-9a-f]{64}\/episodes\//.test(path)
+}
 async function readPrivate(path: string, identityEncoding?: boolean) {
-  const result: any = await get(path, { access: 'private', useCache: false, identityEncoding })
+  const result: any = await get(path, { access: 'private', useCache: false, identityEncoding, legacyFallback: !episodeStorageOnly(path) })
   if (!result || result.statusCode !== 200 || !result.stream) return null
   return result
 }
@@ -269,8 +274,8 @@ export default async function handler(req: Request, res: Response) {
     }
 
     if (req.method === 'POST' && op === 'start') {
-      if (scopeId) { const why = await episodeBaseConflict(req, key, scopeId); if (why) return conflict(res, key, scopeId, why.reason, why.detail) }
       const current = await readJson(scopedManifestPath(key, scopeId))
+      if (scopeId) { const why = episodeBaseConflict(req, current); if (why) return conflict(res, key, scopeId, why.reason, why.detail) }
       const slot = scopeId ? `u${randomUUID().replace(/-/g, '')}` : current?.activeSlot === 'a' ? 'b' : 'a'
       if (scopeId) {
         // 이 저장 요청의 uploadId와 기준 revision을 최초 생성 시 고정한다(create-once). 기준을 모르는 요청은 위에서 이미 거절되었다.
@@ -299,7 +304,7 @@ export default async function handler(req: Request, res: Response) {
           if (!record) return conflict(res, key, scopeId, 'CHUNK_UPLOAD_UNKNOWN', { uploadIdIssued: false })
           const path = scopedChunkPath(key, scopeId, slot, index)
           if (!(await putIfAbsent(path, body as unknown as string, 'application/octet-stream'))) {
-            const existing: any = await head(path)
+            const existing: any = await head(path, { legacyFallback: false })
             if (Number(existing?.size) !== body.length) return conflict(res, key, scopeId, 'CHUNK_SIZE_MISMATCH', { uploadId: record.uploadId, index, stored: Number(existing?.size) || 0, incoming: body.length })
           }
           return res.status(200).json({ ok: true, slot, index, size: body.length })
@@ -346,7 +351,7 @@ export default async function handler(req: Request, res: Response) {
         // 모든 청크가 완성되어 있고 크기가 맞을 때만 확정 후보가 된다.
         let total = 0
         for (let i = 0; i < chunkCount; i++) {
-          const info: any = await head(scopedChunkPath(key, scopeId, slot, i))
+          const info: any = await head(scopedChunkPath(key, scopeId, slot, i), { legacyFallback: false })
           if (!info) throw new Error(`청크 ${i + 1}이(가) 아직 올라오지 않았습니다.`)
           total += Number(info.size) || 0
         }
@@ -402,6 +407,6 @@ export default async function handler(req: Request, res: Response) {
 
     return res.status(404).json({ error: { message: 'Sync route not found' } })
   } catch (error: any) {
-    return res.status(400).json({ error: { message: error?.message || String(error) } })
+    return res.status(error?.code === 'LEGACY_STORAGE_UNAVAILABLE' ? 503 : 400).json({ error: { message: error?.message || String(error), ...(error?.code === 'LEGACY_STORAGE_UNAVAILABLE' ? { code: error.code } : {}) } })
   }
 }

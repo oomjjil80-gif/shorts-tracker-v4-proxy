@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { INTERNAL_AI_CALL } from '../lib/generative/internalCall.js'
 import assert from 'node:assert/strict'
-import handler from '../api/story.js'
+import handler, { shouldForwardToRailway } from '../api/story.js'
 
 // The Hobby plan allows 12 Serverless Functions, so Job API traffic rides on api/story.ts (taskType job_*).
 // These tests pin the router: job_* goes to lib/jobs/http, every pre-existing taskType still goes where it did.
@@ -68,4 +68,19 @@ test('regression: non-job task types keep falling through (jobs_x / story are no
     }
     assert.equal((await call('PUT', { body: {} })).status, 405)
   } finally { if (saved !== undefined) process.env.OPENAI_API_KEY = saved }
+})
+
+test('production Vercel legacy client storage tasks reuse Railway without altering preview source scope', () => {
+  const saved = { VERCEL: process.env.VERCEL, VERCEL_ENV: process.env.VERCEL_ENV }
+  try {
+    process.env.VERCEL = '1'; process.env.VERCEL_ENV = 'production'
+    for (const task of ['job_create', 'job_get', 'reference_ingest', 'promise_lock', 'source_collect', 'source_asset', 'source_latest', 'source_download', 'source_frame', 'source_frames', 'source_contact_sheet', 'cardnews_status']) {
+      assert.equal(shouldForwardToRailway({headers: {'x-tracker-forwarded': 'spoofed'}} as any, task), true, task)
+    }
+    assert.equal(shouldForwardToRailway({} as any, 'yasa_story_plan'), false, 'non-storage AI route unchanged')
+    process.env.VERCEL_ENV = 'preview'
+    assert.equal(shouldForwardToRailway({} as any, 'source_collect'), false, 'preview registry remains isolated')
+    delete process.env.VERCEL
+    assert.equal(shouldForwardToRailway({} as any, 'job_create'), false, 'no forwarding loop on Railway')
+  } finally { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } }
 })
