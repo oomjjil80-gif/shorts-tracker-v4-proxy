@@ -88,6 +88,15 @@ export default async function handler(req: Request, res: Response) {
   if (req.method === 'OPTIONS') return res.status(204).end()
 
   const diagnostic = String((req.query as any)?.diagnostic || '')
+  // Historical benchmark diagnostics own Blob-only assets. They are not part
+  // of current production. Do not probe the suspended store (nor allow a paid
+  // generation on a GET). An operator may later re-enable READS only after the
+  // legacy quota is restored; the saved data and diagnostic handlers stay intact.
+  if (req.method === 'GET' && (diagnostic === 'benchmark-clone' || diagnostic === 'benchmark-ref01') && process.env.VERCEL === '1') {
+    const action = String((req.query as any)?.action || 'meta')
+    if (action === 'generate') return res.status(403).json({ error: { code: 'LEGACY_DIAGNOSTIC_GENERATION_DISABLED', message: '이전 진단 이미지 생성은 운영에서 중단되었습니다.' } })
+    if (process.env.TRACKER_LEGACY_BENCHMARK_READS !== '1') return res.status(503).json({ error: { code: 'LEGACY_BLOB_DIAGNOSTIC_PAUSED', message: '이전 Blob 진단 자료 접근이 일시 중단되었습니다. 저장된 자료는 삭제하지 않았습니다.' } })
+  }
   if (req.method === 'GET' && diagnostic === 'benchmark-clone') {
     return handleBenchmarkCloneDiagnostic(req, res)
   }
