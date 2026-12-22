@@ -223,3 +223,24 @@ test('only an authorized Wisdom workspace can quote and approve a new clip, with
     else process.env.VOICE_PREVIEW_WORKSPACE_IDS = prior
   }
 })
+
+test('workspace audio lookup failure preserves the permission boundary and never invokes paid TTS', async () => {
+  const prior = process.env.VOICE_PREVIEW_WORKSPACE_IDS
+  process.env.VOICE_PREVIEW_WORKSPACE_IDS = sha256(KEY)
+  try {
+    const blobs = createMemoryBlobStore(), tts = fakeTts()
+    const preview = createVoicePreview({ blobs, tts: tts.tts, apiKey: () => 'fixture-key', log: () => {} })
+    const handler = createJobsHttp({ blobs, voicePreview: preview, getStore: async () => { throw new Error('fixture DB unavailable') } })
+    const denied = await http(handler, wisdomPreview, 'unregistered-workspace-fixture-0123456789')
+    assert.equal(denied.status, 403)
+    assert.equal(denied.json.error.code, 'VOICE_PREVIEW_UNAVAILABLE')
+    assert.equal(denied.json.approval, undefined)
+    const authorized = await http(handler, wisdomPreview)
+    assert.equal(authorized.status, 502)
+    assert.equal(authorized.json.error.code, 'PREVIEW_FAILED')
+    assert.equal(authorized.json.approval, undefined)
+    assert.equal((await http(handler, wisdomPreview, 'short')).status, 401)
+    assert.equal(tts.calls.length, 0)
+    assert.deepEqual([...blobs.files.keys(), ...blobs.binaries.keys()], [], 'no approval, ledger, cache or flight writes')
+  } finally { if (prior === undefined) delete process.env.VOICE_PREVIEW_WORKSPACE_IDS; else process.env.VOICE_PREVIEW_WORKSPACE_IDS = prior }
+})
