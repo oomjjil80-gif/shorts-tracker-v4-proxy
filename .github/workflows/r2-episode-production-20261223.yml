@@ -1,0 +1,52 @@
+name: R2 episode production verification (one-shot, no providers)
+
+on:
+  push:
+    branches: [diag/r2-episode-production-20261223]
+    paths: ['.github/workflows/r2-episode-production-20261223.yml']
+
+permissions: {}
+
+jobs:
+  r2-episode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: First save, manifest, restore, stale revision rejection
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE='https://shorts-tracker-v4-proxy.vercel.app'
+          KEY=$(openssl rand -hex 32)
+          echo "::add-mask::$KEY"
+          EP="ep_$(openssl rand -hex 12)"
+          CLIENT="r2-diagnostic-$(openssl rand -hex 8)"
+          SYNC="$BASE/api/sync/start?episodeId=$EP"
+          headers=(-H "X-Sync-Key: $KEY" -H "X-Upload-Client: $CLIENT")
+          req() { curl --silent --show-error --fail-with-body --max-time 20 "${headers[@]}" "$@"; }
+          health=$(curl --silent --show-error --fail-with-body --max-time 20 "$BASE/api/sync-health")
+          jq -e '.ok == true and .configured == true and .backend == "r2"' <<<"$health" >/dev/null
+          echo 'R2_HEALTH_OK'
+          tmp=$(mktemp -d)
+          printf 'tracker-r2-production-isolated-diagnostic' > "$tmp/chunk.bin"
+          bytes=$(wc -c < "$tmp/chunk.bin" | tr -d ' ')
+          start=$(req -X POST -H 'Content-Type: application/json' -H 'X-Episode-Base;' --data '{}' "$SYNC&op=start")
+          slot=$(jq -er '.slot | select(test("^u[0-9a-f]{32}$"))' <<<"$start")
+          jq -e '.ok == true and .previousRevision == null' <<<"$start" >/dev/null
+          req -X POST -H 'Content-Type: application/octet-stream' -H 'X-Episode-Base;' --data-binary @"$tmp/chunk.bin" "$SYNC&op=chunk&slot=$slot&index=0" | jq -e --argjson n "$bytes" '.ok == true and .size == $n' >/dev/null
+          data=$(jq -nc --arg slot "$slot" --argjson n "$bytes" '{slot:$slot,chunkCount:1,byteLength:$n,previousRevision:null}')
+          commit=$(req -X POST -H 'Content-Type: application/json' -H 'X-Episode-Base;' --data "$data" "$SYNC&op=commit")
+          revision=$(jq -er '.manifest.revision | select(length > 0)' <<<"$commit")
+          jq -e --arg s "$slot" --argjson n "$bytes" '.ok == true and .manifest.activeSlot == $s and .manifest.byteLength == $n' <<<"$commit" >/dev/null
+          echo 'EPISODE_SAVE_OK'
+          manifest=$(req "$SYNC&op=manifest")
+          jq -e --arg r "$revision" --arg s "$slot" --argjson n "$bytes" '.ok == true and .manifest.revision == $r and .manifest.activeSlot == $s and .manifest.byteLength == $n' <<<"$manifest" >/dev/null
+          req "$SYNC&op=chunk&slot=$slot&index=0" > "$tmp/restored.bin"
+          cmp "$tmp/chunk.bin" "$tmp/restored.bin"
+          echo 'EPISODE_RESTORE_BYTES_MATCH'
+          stale=$(curl --silent --show-error --max-time 20 "${headers[@]}" -X POST -H 'Content-Type: application/json' -H 'X-Episode-Base;' --data '{}' -o "$tmp/stale.json" -w '%{http_code}' "$SYNC&op=start")
+          test "$stale" = 409
+          jq -e '.error.code == "EPISODE_BASE_CONFLICT"' "$tmp/stale.json" >/dev/null
+          after=$(req "$SYNC&op=manifest")
+          jq -e --arg r "$revision" '.manifest.revision == $r' <<<"$after" >/dev/null
+          echo 'STALE_AUTOSAVE_REJECTED_AND_REVISION_PRESERVED'
