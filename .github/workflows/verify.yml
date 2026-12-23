@@ -100,6 +100,9 @@ jobs:
           MODULE_ORDER_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^worker/modules/features[.]ts$' || true)"
           EPISODE_SYNC_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/sync/\[\.\.\.path\]\.ts|lib/objectStorage\.ts|tools/episode-sync-(contract\.test\.mjs|revision\.test\.ts)|\.github/workflows/verify\.yml)$' || true)"
           EPISODE_SYNC_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^api/sync/\[\.\.\.path\]\.ts$' || true)"
+          # Emergency Blob quota change spans the existing sync, job and legacy API routes.
+          # Exact allowlist only; any unrelated production/test change retains existing selection/full CI.
+          BLOB_QUOTA_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/(sync/\[\.\.\.path\]\.ts|story\.ts|image\.ts)|lib/(objectStorage|jobs/blobs)\.ts|tools/(episode-sync-revision|r2-job-storage|story-routing|gemini-image|title-promise)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           LOCAL_SOURCE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/(localSourceImport|sourceUpload|sourceCollector|sourceAssetRegistry|sourceMediaMetadata)[.]ts|server/railwayApi[.]ts|tools/(local-source-import|source-upload|source-collector)[.]test[.]ts|[.]github/workflows/verify[.]yml)$' || true)"
           CLIP_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(sceneClip|http|pipeline|store)\.ts|worker/runJob\.ts|tools/scene-clip\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           TRACKER_TTS_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/generative/(narration|trackerTts)\.ts|lib/jobs/http\.ts|tools/tracker-tts\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
@@ -123,6 +126,8 @@ jobs:
             echo "mode=tracker-tts-recovery" >> "$GITHUB_OUTPUT"
           elif [ -z "$CLIP_OTHER" ] && grep -qx 'lib/jobs/sceneClip.ts' <<< "$CHANGED" && grep -qx 'tools/scene-clip.test.ts' <<< "$CHANGED"; then
             echo "mode=scene-clip" >> "$GITHUB_OUTPUT"
+          elif [ -z "$BLOB_QUOTA_OTHER" ] && grep -qx 'lib/objectStorage.ts' <<< "$CHANGED" && grep -Fqx 'api/sync/[...path].ts' <<< "$CHANGED" && grep -qx 'tools/r2-job-storage.test.ts' <<< "$CHANGED" && grep -qx 'tools/story-routing.test.ts' <<< "$CHANGED"; then
+            echo "mode=blob-quota" >> "$GITHUB_OUTPUT"
           elif [ -z "$EPISODE_SYNC_OTHER" ] && [ -n "$EPISODE_SYNC_PRESENT" ]; then
             echo "mode=episode-sync" >> "$GITHUB_OUTPUT"
           elif [ -z "$LOCAL_SOURCE_OTHER" ] && grep -qE '^lib/(localSourceImport|sourceUpload|sourceCollector)[.]ts$' <<< "$CHANGED"; then
@@ -464,6 +469,23 @@ jobs:
 
       - name: Mandatory shared-profile smoke tests (free)
         run: timeout 4m npx tsx --test tools/profile-module-order.test.ts tools/pipeline-features.test.ts tools/profile-modules.test.ts
+
+      - name: Verify Blob quota mitigation and affected production contracts (offline, no paid APIs)
+        if: steps.scope.outputs.mode == 'blob-quota'
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 8m npx tsx --test \
+            tools/episode-sync-contract.test.mjs tools/episode-sync-revision.test.ts \
+            tools/r2-job-storage.test.ts tools/blob-dedupe.test.ts tools/qc-blob-dedupe.test.ts \
+            tools/story-routing.test.ts tools/title-promise.test.ts tools/jobs-api.test.ts tools/jobs-store.test.ts tools/worker.test.ts \
+            tools/source-assets.test.ts tools/source-collector.test.ts tools/source-frames.test.mjs \
+            tools/source-upload.test.ts tools/local-source-import.test.ts \
+            tools/reference-ingest.test.ts tools/reference-server-pipeline.test.ts \
+            tools/gemini-image.test.ts tools/master-image-approval.test.ts \
+            tools/paid-approval.test.ts tools/paid-ai-call.test.ts tools/monthlyBudgetPolicy.test.ts tools/atomicBudgetReservation.test.ts \
+            tools/cardnews.test.ts tools/cardnews-projects.test.ts tools/cardnews-visual.test.ts tools/cardnews-image-review.test.ts \
+            tools/tracker-tts.test.ts tools/longform-voice.test.ts tools/longform-chunked-render.test.ts tools/function-count.test.ts
 
       - name: Verify isolated episode sync contract (no paid APIs)
         if: steps.scope.outputs.mode == 'episode-sync'

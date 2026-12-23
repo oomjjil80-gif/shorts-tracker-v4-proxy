@@ -183,8 +183,13 @@ export const isRailwayTask = (taskType: unknown): boolean => typeof taskType ===
 // On Vercel EVERY request of this chain is forwarded, whatever headers the caller sends: an external client can set x-tracker-forwarded
 // itself, so that header must never decide whether the local (storage-less) handler runs. Loops cannot happen: only the Vercel function
 // forwards (VERCEL === '1'); the Railway process and local runs never do. The header is only informational for the Railway side.
+// Legacy mobile clients still use the Vercel URL. Route its production
+// storage users to the SAME R2-backed handler, not a second Blob-backed copy.
+// Keep preview source registry isolation (VERCEL_ENV=preview) unchanged.
+const R2_STORY_TASKS = new Set(['reference_ingest', 'creative_resolve', 'promise_lock', 'promise_final_check', 'source_collect', 'source_asset', 'source_latest', 'source_download', 'source_frame', 'source_frames', 'source_contact_sheet'])
 export function shouldForwardToRailway(_req: Request, taskType: unknown): boolean {
-  return process.env.VERCEL === '1' && isRailwayTask(taskType)
+  if (process.env.VERCEL !== '1') return false
+  return isRailwayTask(taskType) || (process.env.VERCEL_ENV !== 'preview' && typeof taskType === 'string' && (R2_STORY_TASKS.has(taskType) || taskType.startsWith('job_')))
 }
 export async function forwardToRailway(req: Request, res: Response, o: { timeoutMs?: number } = {}) {
   res.setHeader('Cache-Control', 'private, no-store')
@@ -203,6 +208,19 @@ export async function forwardToRailway(req: Request, res: Response, o: { timeout
   let upstream: globalThis.Response, payload: Buffer
   try {
     upstream = await fetch(url, { method: req.method, headers, body, cache: 'no-store', signal: AbortSignal.timeout(o.timeoutMs ?? FORWARD_TIMEOUT_MS) })
+    const taskType = (req.method === 'GET' ? req.query : req.body)?.taskType
+    if (taskType === 'source_download' && upstream.ok && upstream.body) {
+      for (const name of ['content-type', 'content-disposition', 'content-length']) {
+        const header = upstream.headers.get(name)
+        if (header) res.setHeader(name, header)
+      }
+      res.status(upstream.status)
+      // Stream the existing private download. Never buffer a long MP4 in Vercel.
+      const stream = Readable.fromWeb(upstream.body as any)
+      stream.on('error', () => res.destroy())
+      res.on('close', () => stream.destroy())
+      return stream.pipe(res)
+    }
     payload = Buffer.from(await upstream.arrayBuffer())
   } catch (e: any) {
     // Whether Railway already started (and billed) the request is unknown. Do not run it here, do not retry; the same request recovers its
@@ -213,6 +231,10 @@ export async function forwardToRailway(req: Request, res: Response, o: { timeout
   const type = upstream.headers.get('content-type'), disposition = upstream.headers.get('content-disposition')
   if (type) res.setHeader('Content-Type', type)
   if (disposition) res.setHeader('Content-Disposition', disposition)
+  for (const name of ['x-contact-sheet-tiles', 'x-contact-sheet-grid', 'x-contact-sheet-interval']) {
+    const header = upstream.headers.get(name)
+    if (header) res.setHeader(name, header)
+  }
   return res.status(upstream.status).send(payload)
 }
 

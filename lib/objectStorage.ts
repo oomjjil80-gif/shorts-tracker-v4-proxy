@@ -11,7 +11,8 @@ type PutOpts = {
   contentType?: string
   cacheControlMaxAge?: number
 }
-type GetOpts = { access?: 'private' | 'public'; useCache?: boolean; identityEncoding?: boolean }
+type ReadPolicy = { legacyFallback?: boolean }
+type GetOpts = { access?: 'private' | 'public'; useCache?: boolean; identityEncoding?: boolean } & ReadPolicy
 type ListOpts = { prefix?: string; limit?: number; cursor?: string }
 
 const r2Configured = () => Boolean(
@@ -271,29 +272,66 @@ export async function putFile(path: string, filePath: string, opts: PutOpts = {}
   return (vercelBlob as any).put(path, createReadStream(filePath), opts)
 }
 
-export async function get(path: string, opts: GetOpts = {}) {
-  if (r2Configured()) {
-    const value = await r2Get(path, opts.identityEncoding)
-    if (value) return value
-  }
+// A suspended legacy store must not turn every normal R2 miss into repeated
+// Blob reads. Keep a bounded, process-local cooldown; never call a missing
+// legacy object "absent" unless its absence is actually confirmed.
+const LEGACY_COOLDOWN_MS = 30 * 60 * 1000
+let legacyReadDeniedUntil = 0
+let legacyBlockedUntil = 0
+function legacyUnavailable() {
+  return Object.assign(new Error('Vercel Blob: legacy storage temporarily unavailable (403 Forbidden)'), { code: 'LEGACY_STORAGE_UNAVAILABLE' })
+}
+function accessDenied(error: any) {
+  return /\b(?:403|429)\b|forbidden|quota|rate.limit|suspend|access.denied|store.disabled/i.test(
+    `${String(error?.name || '')} ${String(error?.code || '')} ${String(error?.message || error || '')}`)
+}
+function assertLegacyAvailable() {
+  if (Date.now() < legacyBlockedUntil) throw legacyUnavailable()
+}
+async function legacyHead(path: string) {
+  assertLegacyAvailable()
   try {
-    return await (vercelBlob as any).get(path, opts)
+    return await (vercelBlob as any).head(path)
   } catch (error: any) {
     if (isNotFoundError(error)) return null
-    // R2를 쓰는 서버에서 옛 저장소 읽기가 막혀도(정지·403) 목록 조회(head)는 동작한다:
-    // 옛 저장소에도 정말 없는 경로만 '없음'으로 돌려준다. 있는데 못 읽는 데이터는 그대로 오류(없는 것으로 취급하지 않음).
-    if (r2Configured() && await legacyMissing(path)) return null
+    if (accessDenied(error)) {
+      legacyBlockedUntil = Date.now() + LEGACY_COOLDOWN_MS
+      throw legacyUnavailable()
+    }
     throw error
   }
 }
-async function legacyMissing(path: string) {
-  try { return !(await (vercelBlob as any).head(path)) } catch (e: any) { return isNotFoundError(e) }
+export async function get(path: string, opts: GetOpts = {}) {
+  const { legacyFallback = true, ...blobOpts } = opts
+  if (r2Configured()) {
+    const value = await r2Get(path, opts.identityEncoding)
+    if (value || !legacyFallback) return value
+    assertLegacyAvailable()
+    // The old store can deny data GET but still answer metadata HEAD. During
+    // the cooldown use HEAD only: known absence is safe; known/unknown legacy
+    // content is NOT missing. R2 hits are never gated by the cooldown.
+    if (Date.now() < legacyReadDeniedUntil) {
+      if (!(await legacyHead(path))) return null
+      throw legacyUnavailable()
+    }
+  }
+  try {
+    return await (vercelBlob as any).get(path, blobOpts)
+  } catch (error: any) {
+    if (isNotFoundError(error)) return null
+    if (r2Configured()) {
+      if (accessDenied(error)) legacyReadDeniedUntil = Date.now() + LEGACY_COOLDOWN_MS
+      if (!(await legacyHead(path))) return null
+    }
+    throw error
+  }
 }
 
-export async function head(path: string) {
+export async function head(path: string, opts: ReadPolicy = {}) {
   if (r2Configured()) {
     const value = await r2Head(path)
-    if (value) return value
+    if (value || opts.legacyFallback === false) return value
+    return legacyHead(path)
   }
   try {
     return await (vercelBlob as any).head(path)
@@ -312,6 +350,8 @@ export async function presign(path: string, validForMs = 60 * 60 * 1000) {
   if (r2Configured()) {
     const exists = await r2Head(path)
     if (exists) return r2Presign(path, validForMs)
+    assertLegacyAvailable()
+    if (Date.now() < legacyReadDeniedUntil) throw legacyUnavailable()
   }
   const mod: any = vercelBlob
   if (!mod.issueSignedToken || !mod.presignUrl) return null

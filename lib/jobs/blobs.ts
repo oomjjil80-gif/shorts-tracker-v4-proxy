@@ -64,11 +64,11 @@ export function createMemoryBlobStore(): JobBlobStore & { files: Map<string, str
 // Private Vercel Blob, create-once (allowOverwrite:false). "already exists" is success: the path is content-addressed.
 export function createVercelJobBlobStore(deps?: { put?: any; get?: any; head?: any; issueSignedToken?: any; presignUrl?: any }): JobBlobStore {
   const lazy = async () => (deps?.put && deps?.get ? deps : objectStorage)
-  const exists = async (path: string): Promise<boolean> => {
+  const exists = async (path: string, sameContent = false): Promise<boolean> => {
     const mod: any = await lazy()
     if (typeof mod.head === 'function') {
       try {
-        const found = await mod.head(path)
+        const found = await mod.head(path, { legacyFallback: !sameContent })
         return Boolean(found)
       } catch (e: any) {
         const detail = `${String(e?.name || '')} ${String(e?.code || '')} ${String(e?.message || e)}`
@@ -86,7 +86,7 @@ export function createVercelJobBlobStore(deps?: { put?: any; get?: any; head?: a
     async putJson(path, value, opts) {
       const body = JSON.stringify(value)
       const overwrite = opts?.overwrite === true
-      if (!overwrite && await exists(path)) return { path, sha256: sha256(body) }
+      if (!overwrite && await exists(path, path.endsWith('/' + sha256(canonicalize(value)) + '.json') || path.endsWith('/' + sha256(body) + '.json'))) return { path, sha256: sha256(body) }
       const { put } = await lazy()
       try {
         await put(path, body, { access: 'private', addRandomSuffix: false, allowOverwrite: overwrite, contentType: 'application/json' })
@@ -103,7 +103,7 @@ export function createVercelJobBlobStore(deps?: { put?: any; get?: any; head?: a
     },
     async putBytes(path, bytes, contentType) {
       const digest = sha256(bytes)
-      if (await exists(path)) return { path, sha256: digest, bytes: bytes.length }
+      if (await exists(path, new RegExp('/' + digest + '\\.[a-z0-9]+$', 'i').test(path))) return { path, sha256: digest, bytes: bytes.length }
       const { put } = await lazy()
       try {
         await put(path, bytes, { access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType })
@@ -114,7 +114,7 @@ export function createVercelJobBlobStore(deps?: { put?: any; get?: any; head?: a
     },
     async putFile(path, filePath, contentType) {
       const { size } = await stat(filePath)
-      if (await exists(path)) return { path, bytes: size, uploaded: false }
+      if (await exists(path, /^renders\/[0-9a-f]{64}\.mp4$/.test(path))) return { path, bytes: size, uploaded: false }
       const mod: any = await lazy()
       if (typeof mod.putFile !== 'function') throw new Error('this object store cannot stream files')
       await mod.putFile(path, filePath, { access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType })

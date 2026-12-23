@@ -12,7 +12,7 @@ import { createTestDb } from './testDb.js'
 import { createJobStore } from '../lib/jobs/store.js'
 import { createJobsHttp } from '../lib/jobs/http.js'
 import { createVercelJobBlobStore, sha256File } from '../lib/jobs/blobs.js'
-import { storageBackend } from '../lib/objectStorage.js'
+import { get as storageGet, head as storageHead, storageBackend } from '../lib/objectStorage.js'
 
 const R2 = 'https://acct.r2.cloudflarestorage.com', BUCKET = 'tracker'
 const ENV = { R2_ENDPOINT: R2, R2_BUCKET: BUCKET, R2_ACCESS_KEY_ID: 'AKIDTEST', R2_SECRET_ACCESS_KEY: 'secret', BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_teststore_secret' }
@@ -50,9 +50,11 @@ function installStorage() {
   }) as any
   const agent = new MockAgent(); agent.disableNetConnect()
   // legacy: 옛 Vercel Blob 상태. 'missing'(기본, 404) · 'suspended-missing'(읽기 403, 목록 조회 404) · 'suspended-present'(읽기 403, 목록 조회에는 있음)
-  const state = { legacy: 'missing' as 'missing' | 'suspended-missing' | 'suspended-present' }
+  const state = { legacy: 'missing' as 'missing' | 'suspended-missing' | 'suspended-present' | 'fully-suspended' }
   const reply = (opts: any) => { vercel.push({ method: opts.method, path: opts.path }); return { statusCode: 404, data: JSON.stringify({ error: { code: 'not_found', message: 'The requested blob does not exist' } }) } }
-  const headReply = (opts: any) => state.legacy === 'suspended-present'
+  const headReply = (opts: any) => state.legacy === 'fully-suspended'
+    ? (vercel.push({ method: opts.method, path: opts.path }), { statusCode: 403, data: JSON.stringify({ error: { code: 'forbidden', message: 'Blob store suspended' } }) })
+    : state.legacy === 'suspended-present'
     ? (vercel.push({ method: opts.method, path: opts.path }), { statusCode: 200, data: JSON.stringify({ url: 'https://teststore.private.blob.vercel-storage.com/x', downloadUrl: 'https://teststore.private.blob.vercel-storage.com/x?download=1', pathname: 'x', size: 3, uploadedAt: new Date().toISOString(), contentType: 'application/json', contentDisposition: 'inline', cacheControl: 'max-age=0', etag: '"e"' }) })
     : reply(opts)
   const blobReply = (opts: any) => state.legacy === 'missing' ? reply(opts) : (vercel.push({ method: opts.method, path: opts.path }), { statusCode: 403, data: 'Forbidden' })
@@ -85,7 +87,7 @@ test('Job API on R2: a 60-minute female-middle wisdom_longform job is accepted; 
     assert.ok(s.r2.some((r) => r.method === 'GET' && r.key === planRef))
     const signed = await blobs.presign!(planRef)
     assert.ok(signed && signed.url.startsWith(`${R2}/${BUCKET}/generative-briefs/`) && /X-Amz-Signature=/.test(signed.url), signed?.url)
-    assert.deepEqual(s.vercelWrites(), [], 'no new Vercel Blob write on the job path')
+    assert.deepEqual(s.vercel, [], 'content-addressed brief creation/read/presign never invokes legacy Blob')
   } finally { s.restore() }
 })
 
@@ -116,7 +118,7 @@ test('final MP4 / narration: streamed sha256 + streamed R2 upload (bounded memor
     assert.equal(s.r2.filter((r) => r.method === 'PUT').length, before)
     const signed = await blobs.presign!(`renders/${digest}.mp4`)
     assert.ok(signed!.url.startsWith(`${R2}/${BUCKET}/renders/`))
-    assert.deepEqual(s.vercelWrites(), [])
+    assert.deepEqual(s.vercel, [], 'new content-addressed MP4 and retry do not invoke legacy Blob')
   } finally { s.restore() }
 })
 
@@ -171,9 +173,29 @@ test('옛 Vercel Blob이 정지(읽기 403)돼도: R2에 없고 옛 저장소에
     s.state.legacy = 'suspended-missing'
     assert.deepEqual(await blobs.getJson('jobs/ws/a.json'), { v: 1 }, 'R2에 있는 데이터는 R2에서 읽음')
     assert.equal(await blobs.getJson('jobs/ws/new.json'), null, '어디에도 없는 경로 = 없음(제작 진행 가능)')
+    const afterFirstDenied = s.vercel.length
     assert.equal(await blobs.getBytes('jobs/ws/new.bin'), null)
+    assert.equal(s.vercel.length - afterFirstDenied, 1, 'after denied GET, only legacy HEAD checks absence')
     s.state.legacy = 'suspended-present'
     await assert.rejects(blobs.getJson('jobs/ws/legacy-only.json'), '옛 저장소에만 있는 데이터는 없는 것으로 취급하지 않음')
     assert.deepEqual(s.vercelWrites(), [], '옛 저장소에 쓰기 0')
+  } finally { s.restore() }
+})
+
+test('legacy metadata also suspended: fail closed, no repeated Blob probes, R2-only reads and existing R2 data unaffected', async () => {
+  const s = installStorage()
+  try {
+    const bytes = Buffer.from('existing R2 content')
+    s.objects.set('existing.bin', { size: bytes.length, sha256: '', bytes })
+    s.state.legacy = 'fully-suspended'
+    await assert.rejects(storageHead('possibly-legacy.bin'), /temporarily unavailable/i)
+    const after = s.vercel.length
+    await assert.rejects(storageGet('another-possibly-legacy.bin'), /temporarily unavailable/i)
+    await assert.rejects(storageHead('possibly-legacy.bin'), /temporarily unavailable/i)
+    assert.equal(await storageGet('known-r2-only.bin', { legacyFallback: false }), null)
+    assert.equal(await storageHead('known-r2-only.bin', { legacyFallback: false }), null)
+    const existing = await storageGet('existing.bin')
+    assert.equal(await new Response(existing!.stream).text(), 'existing R2 content')
+    assert.equal(s.vercel.length, after, 'no second legacy call after metadata access is blocked')
   } finally { s.restore() }
 })

@@ -74,3 +74,26 @@ test('no source on an execution path calls an OpenAI image endpoint or names an 
   }
   assert.deepEqual(hits, [])
 })
+
+test('retired Vercel benchmark routes stop before legacy Blob or paid generation', async () => {
+  const { default: imageHandler } = await import('../api/image.js')
+  const saved = { VERCEL: process.env.VERCEL, TRACKER_LEGACY_BENCHMARK_READS: process.env.TRACKER_LEGACY_BENCHMARK_READS }
+  const realFetch = globalThis.fetch
+  try {
+    process.env.VERCEL = '1'
+    delete process.env.TRACKER_LEGACY_BENCHMARK_READS
+    globalThis.fetch = async () => { throw new Error('unexpected external API call') }
+    for (const diagnostic of ['benchmark-clone', 'benchmark-ref01']) {
+      for (const action of ['meta', 'asset', 'generate']) {
+        let status = 0, payload: any
+        const res: any = { setHeader() {}, status(n: number) { status = n; return this }, json(v: any) { payload = v; return this } }
+        await imageHandler({ method: 'GET', headers: {}, query: { diagnostic, action, panel: '1' } } as any, res)
+        assert.equal(status, action === 'generate' ? 403 : 503)
+        assert.equal(payload?.error?.code, action === 'generate' ? 'LEGACY_DIAGNOSTIC_GENERATION_DISABLED' : 'LEGACY_BLOB_DIAGNOSTIC_PAUSED')
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value }
+  }
+})
