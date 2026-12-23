@@ -292,18 +292,25 @@ export function createJobsHttp(deps: JobsDeps) {
         const wisdomLongform = taskType === VOICE_PREVIEW_V2_TASK && (input.family === undefined
           ? (input.profile ?? 'wisdom_longform') === 'wisdom_longform'
           : input.family === 'wisdom' && input.format === 'longform')
+        // Recheck the operator allowlist whenever new generation may be considered.
+        const mayCreatePreview = () => wisdomLongform && (process.env.VOICE_PREVIEW_WORKSPACE_IDS ?? '').split(/[,\s]+/u).includes(workspaceId)
         let approval: Approval | undefined
         let attempted = false
         try {
           const r = await voicePreview(input, {
             ...(wisdomLongform ? { cachedFallback: async (voice) => {
               try { return await cachedWisdomVoice(deps, workspaceId, voice.id) }
-              catch { throw new PreviewError('PREVIEW_FAILED', '저장된 작업 음성을 확인하지 못했습니다. 잠시 후 다시 눌러 주세요.') }
+              catch {
+                // An inaccessible workspace cache is not proof of absence. For a workspace
+                // without creation permission, report the restriction (never offer a quote).
+                // Authorized workspaces still fail closed on storage/database uncertainty.
+                if (!mayCreatePreview()) throw new PreviewError('VOICE_PREVIEW_UNAVAILABLE', '저장된 작업 음성을 확인하지 못했고 새 미리듣기 생성 권한이 등록되어 있지 않습니다.')
+                throw new PreviewError('PREVIEW_FAILED', '저장된 작업 음성을 확인하지 못했습니다. 잠시 후 다시 눌러 주세요.')
+              }
             } } : {}),
             beforeProvider: async (voice) => {
               // The sync key selects the workspace. Only an operator-configured workspace can spend on new previews.
-              const enabled = (process.env.VOICE_PREVIEW_WORKSPACE_IDS ?? '').split(/[,\s]+/u).includes(workspaceId)
-              if (!wisdomLongform || !enabled) throw new PreviewError('VOICE_PREVIEW_UNAVAILABLE', '이 설정과 일치하는 저장 음성이 없고, 이 작업공간에는 새 미리듣기 생성 권한이 등록되어 있지 않습니다.')
+              if (!mayCreatePreview()) throw new PreviewError('VOICE_PREVIEW_UNAVAILABLE', '이 설정과 일치하는 저장 음성이 없고, 이 작업공간에는 새 미리듣기 생성 권한이 등록되어 있지 않습니다.')
               approval = await requireApproval(deps.blobs, {
                 ws: workspaceId, input: { ...input, resolvedVoiceId: voice.id }, quote: { task: VOICE_PREVIEW_V2_TASK,
                   calls: 1, usd: Math.max(0.001, Math.ceil(ttsUsdOf([...VOICE_PREVIEW_TEXT].length) * 10_000) / 10_000),

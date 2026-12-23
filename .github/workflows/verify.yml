@@ -102,7 +102,7 @@ jobs:
           EPISODE_SYNC_PRESENT="$(printf '%s\n' "$CHANGED" | grep -E '^api/sync/\[\.\.\.path\]\.ts$' || true)"
           # Emergency Blob quota change spans the existing sync, job and legacy API routes.
           # Exact allowlist only; any unrelated production/test change retains existing selection/full CI.
-          BLOB_QUOTA_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/(sync/\[\.\.\.path\]\.ts|story\.ts|image\.ts)|lib/(objectStorage|jobs/blobs)\.ts|tools/(episode-sync-revision|r2-job-storage|story-routing|gemini-image)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
+          BLOB_QUOTA_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(api/(sync/\[\.\.\.path\]\.ts|story\.ts|image\.ts)|lib/(objectStorage|jobs/blobs)\.ts|tools/(episode-sync-revision|r2-job-storage|story-routing|gemini-image|title-promise)\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           LOCAL_SOURCE_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/(localSourceImport|sourceUpload|sourceCollector|sourceAssetRegistry|sourceMediaMetadata)[.]ts|server/railwayApi[.]ts|tools/(local-source-import|source-upload|source-collector)[.]test[.]ts|[.]github/workflows/verify[.]yml)$' || true)"
           CLIP_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/jobs/(sceneClip|http|pipeline|store)\.ts|worker/runJob\.ts|tools/scene-clip\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
           TRACKER_TTS_OTHER="$(printf '%s\n' "$CHANGED" | grep -Ev '^(lib/generative/(narration|trackerTts)\.ts|lib/jobs/http\.ts|tools/tracker-tts\.test\.ts|\.github/workflows/verify\.yml)$' || true)"
@@ -478,7 +478,7 @@ jobs:
           timeout 8m npx tsx --test \
             tools/episode-sync-contract.test.mjs tools/episode-sync-revision.test.ts \
             tools/r2-job-storage.test.ts tools/blob-dedupe.test.ts tools/qc-blob-dedupe.test.ts \
-            tools/story-routing.test.ts tools/jobs-api.test.ts tools/jobs-store.test.ts tools/worker.test.ts \
+            tools/story-routing.test.ts tools/title-promise.test.ts tools/jobs-api.test.ts tools/jobs-store.test.ts tools/worker.test.ts \
             tools/source-assets.test.ts tools/source-collector.test.ts tools/source-frames.test.mjs \
             tools/source-upload.test.ts tools/local-source-import.test.ts \
             tools/reference-ingest.test.ts tools/reference-server-pipeline.test.ts \

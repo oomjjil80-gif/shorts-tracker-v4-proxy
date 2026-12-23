@@ -317,12 +317,22 @@ test('Vercel 전달: GET(쿼리)과 바이너리 응답, 헤더 보존, 대상�
   assert.equal(get.status, 200); assert.deepEqual([...get.sent], [1, 2, 3]); assert.equal(get.out['content-type'], 'audio/mp4')
   const list = await viaVercel({ taskType: 'cardnews_list' }, () => j(200, { ok: true, projects: [] }), { method: 'GET' }); assert.equal(list.upstreamCalls.length, 1)
   assert.equal(shouldForwardToRailway({ headers: {} } as any, 'tts_assemble'), false, 'not on Vercel (no VERCEL env): the Railway/local process executes')
+  const oldVercelEnv = process.env.VERCEL_ENV
   process.env.VERCEL = '1'
+  process.env.VERCEL_ENV = 'production'
   try {
-    for (const t of ['tts_clips', 'tts_assemble', 'tts_audio', 'cardnews_get', 'cardnews_master_image_generate', 'cardnews_image_generate']) assert.equal(shouldForwardToRailway({ headers: {} } as any, t), true, t)
-    for (const t of ['creative_resolve', 'job_create', 'source_latest', 'trending_get', 'longform_voice_preview', undefined]) assert.equal(shouldForwardToRailway({ headers: {} } as any, t as any), false, String(t))
+    for (const t of ['tts_clips', 'tts_assemble', 'tts_audio', 'cardnews_get', 'cardnews_master_image_generate', 'cardnews_image_generate', 'job_voice_preview', 'longform_voice_preview']) assert.equal(shouldForwardToRailway({ headers: {} } as any, t), true, t)
+    // Existing storage-dependent mobile requests must reach production Railway/R2, not Vercel Blob.
+    for (const t of ['creative_resolve', 'job_create', 'source_latest']) assert.equal(shouldForwardToRailway({ headers: {} } as any, t), true, t)
+    for (const t of ['trending_get', undefined]) assert.equal(shouldForwardToRailway({ headers: {} } as any, t as any), false, String(t))
     assert.equal(shouldForwardToRailway({ headers: { [FORWARDED_HEADER]: 'vercel' } } as any, 'tts_clips'), true, 'a client-set header never decides: on Vercel the request is always forwarded')
-  } finally { delete process.env.VERCEL }
+    process.env.VERCEL_ENV = 'preview'
+    for (const t of ['creative_resolve', 'job_create', 'source_latest']) assert.equal(shouldForwardToRailway({ headers: {} } as any, t), false, t)
+    for (const t of ['job_voice_preview', 'longform_voice_preview']) assert.equal(shouldForwardToRailway({ headers: {} } as any, t), true, t)
+  } finally {
+    delete process.env.VERCEL
+    if (oldVercelEnv === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = oldVercelEnv
+  }
   // Railway 직접 호출 경로(VERCEL 아님)는 전달하지 않고 기존처럼 로컬 핸들러가 처리한다 (전달 fetch 0회)
   const direct = await viaVercel({ taskType: 'cardnews_list' }, () => { throw new Error('must not forward') }, { method: 'GET', env: null })
   assert.equal(direct.upstreamCalls.length, 0)
