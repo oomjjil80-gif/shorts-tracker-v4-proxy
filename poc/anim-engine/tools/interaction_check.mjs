@@ -1,0 +1,133 @@
+// 상호작용 장면의 국소 검사: 캐릭터 간 관통, 바닥 소품 관통, 소품 순간이동·중복 부착, 주고받는 순간의 접촉, 도착 시각.
+//   node tools/interaction_check.mjs <장면.json...> [--json 결과.json]
+import { readFileSync, writeFileSync } from 'node:fs';
+import { Matrix4, Vector3 } from 'three';
+import { createEvaluator } from '../engine/stage.mjs';
+import { loadAssets } from '../engine/assets.mjs';
+
+const args = process.argv.slice(2);
+const at = args.indexOf('--json');
+const out = at >= 0 ? args.splice(at, 2)[1] : null;
+const LIMIT = { penetration: 0.08, propStep: 0.12, contact: 0.12, arrival: 0.15 };
+const r3 = (x) => Math.round(x * 1000) / 1000;
+const all = {};
+
+for (const file of args) {
+  const scene = JSON.parse(readFileSync(file, 'utf8'));
+  const { masters, registry } = loadAssets(scene);
+  const ev = createEvaluator(scene, masters, registry);
+  const fps = scene.meta.fps, total = Math.round(scene.meta.duration * fps);
+  const events = scene.events ?? [];
+  const boxes = {}; // 캐릭터별 부위 상자(관절 좌표계)
+  for (const [id, c] of Object.entries(ev.chars)) {
+    boxes[id] = c.master.parts.filter((p) => !/_m_(eyes|mouth)/.test(p.name)).map((p) => {
+      const lo = [0, 1, 2].map((i) => Math.min(...p.points.map((q) => q[i]))), hi = [0, 1, 2].map((i) => Math.max(...p.points.map((q) => q[i])));
+      return { name: p.name.replace(`${c.master.prefix}_m_`, ''), joint: p.joint, lo, hi, points: p.points.filter((_, i) => i % Math.max(1, Math.floor(p.points.length / 60)) === 0) };
+    });
+  }
+  /** 점이 상자 안으로 들어간 깊이(m) */
+  const depth = (v, b) => { const d = Math.min(...[0, 1, 2].map((i) => Math.min(v.getComponent(i) - b.lo[i], b.hi[i] - v.getComponent(i)))); return d > 0 ? d : 0; };
+  /** 상호작용 중인 손·팔은 닿는 것이 정상이다 */
+  const touching = (t) => events.some((e) => ['pet', 'hug', 'push', 'handover', 'take'].includes(e.type) && t >= e.t - 1.2 && t <= (e.until ?? e.t + 0.8) + 0.3);
+  const ARM = /^(hand|forearm|upperarm)/;
+
+  const res = { penetration: { max: 0, at: null, pair: null, frames: 0 }, propOverlap: { max: 0, at: null, pair: null }, propStep: { max: 0, at: null }, attachOverlap: [], contact: [], arrival: [] };
+  let prev = null;
+  for (let f = 0; f < total; f++) {
+    const fr = ev.frame(f), t = f / fps;
+    const ids = Object.keys(fr.actors);
+    let worst = 0;
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = 0; j < ids.length; j++) {
+        if (i === j) continue;
+        const A = fr.actors[ids[i]], B = fr.actors[ids[j]];
+        for (const pb of boxes[ids[j]]) {
+          const inv = new Matrix4().copy(B.world[pb.joint]).invert();
+          for (const pa of boxes[ids[i]]) {
+            if (touching(t) && (ARM.test(pa.name) || ARM.test(pb.name))) continue;
+            const m = inv.clone().multiply(A.world[pa.joint]);
+            for (const q of pa.points) {
+              const d = depth(new Vector3(...q).applyMatrix4(m), pb);
+              worst = Math.max(worst, d);
+              if (d > res.penetration.max) res.penetration = { ...res.penetration, max: d, at: r3(t), pair: `${ids[i]}.${pa.name} > ${ids[j]}.${pb.name}` };
+            }
+          }
+        }
+      }
+    }
+    if (worst > LIMIT.penetration) res.penetration.frames++;
+    for (const [id, p] of Object.entries(fr.props)) {
+      if (p.visible === false) continue;
+      if (prev?.props[id] && prev.props[id].visible !== false) {
+        const step = new Vector3(...p.p).distanceTo(new Vector3(...prev.props[id].p));
+        const flying = scene.props.find((x) => x.id === id).track.some((e) => (e.physics || e.move) && t >= e.t0 && t <= e.t1);
+        const held = p.attach || prev.props[id].attach;
+        // 날아가거나 손에 들고 움직이는 것은 빠를 수 있다. 붙고 떨어지는 순간의 튐만 본다
+        if (!flying && (!held || !p.attach !== !prev.props[id].attach) && step > res.propStep.max) res.propStep = { max: step, at: r3(t), prop: id };
+      }
+      if (!p.attach && p.p[1] > -0.5 && p.p[1] < 0.4) { // 바닥의 소품이 몸에 파묻히는지
+        const center = new Vector3(p.p[0], p.p[1] + 0.16, p.p[2]);
+        for (const actor of ids) for (const b of boxes[actor]) {
+          const v = center.clone().applyMatrix4(new Matrix4().copy(fr.actors[actor].world[b.joint]).invert());
+          const d = depth(v, b);
+          if (d > res.propOverlap.max) res.propOverlap = { max: d, at: r3(t), pair: `${id} in ${actor}.${b.name}` };
+        }
+      }
+    }
+    prev = fr;
+  }
+  for (const prop of scene.props) {
+    const att = prop.track.filter((e) => e.attach).sort((a, b) => a.t0 - b.t0);
+    for (let i = 1; i < att.length; i++) if (att[i].t0 < att[i - 1].t1 - 1e-3) res.attachOverlap.push({ prop: prop.id, at: att[i].t0 });
+  }
+  // 주고받는 순간: 소품과 받는 쪽 손·입 사이 거리
+  for (const e of events.filter((x) => ['handover', 'take', 'pickup'].includes(x.type))) {
+    const f = Math.min(total - 1, Math.round(e.t * fps) + 4), fr = ev.frame(f), p = fr.props[e.prop];
+    const taker = e.to ?? e.actor, c = ev.chars[taker], st = fr.actors[taker];
+    const size = registry.props[scene.props.find((x) => x.id === e.prop).asset].size;
+    const center = new Vector3(...p.p).add(new Vector3(0, size[1] / 2, 0));
+    const J = (s) => st.world[`${c.master.prefix}_j_${s}`];
+    const spots = c.anchors.joint('wrist_R') ? [c.anchors.hand.R.clone().applyMatrix4(J('wrist_R')), c.anchors.hand.L.clone().applyMatrix4(J('wrist_L'))] : [c.anchors.mouth.clone().applyMatrix4(J('head'))];
+    const gap = Math.max(0, Math.min(...spots.map((s) => s.distanceTo(center))) - Math.max(...size) / 2);
+    res.contact.push({ type: e.type, at: e.t, gap: r3(gap) });
+  }
+  // 쓰다듬기·안기: 손이 상대의 몸 표면에 닿는가
+  for (const e of events.filter((x) => ['pet', 'hug'].includes(x.type))) {
+    let best = [Infinity, Infinity];
+    for (let f = Math.round(e.t * fps); f < Math.min(total, Math.round(e.until * fps)); f++) {
+      const fr = ev.frame(f), c = ev.chars[e.from], st = fr.actors[e.from];
+      for (const [i, side] of ['R', 'L'].entries()) {
+        const hand = c.anchors.hand[side].clone().applyMatrix4(st.world[`${c.master.prefix}_j_wrist_${side}`]);
+        for (const b of boxes[e.to]) {
+          const v = hand.clone().applyMatrix4(new Matrix4().copy(fr.actors[e.to].world[b.joint]).invert());
+          const clampBox = v.clone().set(...[0, 1, 2].map((k) => Math.min(b.hi[k], Math.max(b.lo[k], v.getComponent(k)))));
+          best[i] = Math.min(best[i], v.distanceTo(clampBox));
+        }
+      }
+    }
+    res.contact.push({ type: e.type, at: e.t, gap: r3(Math.max(0, (e.type === 'hug' ? Math.max(...best) : Math.min(...best)) - 0.1)) }); // 손 반지름 0.1
+  }
+  // 도착 시각: 지정한 도착 시각에 목적지까지 남은 거리
+  for (const a of scene.actors) {
+    for (const c of a.clips.filter((x) => x.to && (x.action === 'walk' || x.action === 'run'))) {
+      const root = (f) => { const st = ev.frame(f).actors[a.id]; return new Vector3().setFromMatrixPosition(st.world[`${ev.chars[a.id].master.prefix}_j_root`]); };
+      const due = Math.min(total - 1, Math.round(c.t1 * fps));
+      let f = due;
+      const far = (g) => Math.hypot(root(g).x - c.to[0], root(g).z - c.to[1]);
+      while (f < total - 1 && far(f) > 0.08) f++;
+      res.arrival.push({ actor: a.id, due: r3(c.t1), late: r3((f - due) / fps) });
+    }
+  }
+  res.penetration.max = r3(res.penetration.max); res.propOverlap.max = r3(res.propOverlap.max); res.propStep.max = r3(res.propStep.max);
+  res.fail = [
+    res.penetration.max > LIMIT.penetration && 'penetration',
+    res.propOverlap.max > LIMIT.penetration && 'propOverlap',
+    res.propStep.max > LIMIT.propStep && 'propStep',
+    res.attachOverlap.length && 'attachOverlap',
+    res.contact.some((c) => c.gap > LIMIT.contact) && 'contact',
+    res.arrival.some((c) => c.late > LIMIT.arrival) && 'arrival',
+  ].filter(Boolean);
+  all[scene.meta.id] = res;
+  console.log(scene.meta.id, JSON.stringify({ pen: [res.penetration.max, res.penetration.at, res.penetration.pair, res.penetration.frames], overlap: res.propOverlap, step: res.propStep, contact: res.contact.map((c) => c.gap), late: res.arrival.map((c) => c.late), attach: res.attachOverlap.length, fail: res.fail }));
+}
+if (out) writeFileSync(out, JSON.stringify({ limit: LIMIT, scenes: all }, null, 1));

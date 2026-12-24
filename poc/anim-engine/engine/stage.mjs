@@ -3,6 +3,7 @@ import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { hasKnees, legRig, solveLegs } from './legs.mjs';
 import { createEvaluator as createV1, lowestPoint, solve, trajectories, SCENE_SCHEMA } from './motion.mjs';
 import { followThrough, inertia } from './flow.mjs';
+import { simulate } from './physics.mjs';
 import { LIBRARY, planSteps, stairPlan } from './library.mjs';
 import { EMOTION } from './emotion.mjs';
 import { cameraTrack, PRESETS } from './camera.mjs';
@@ -42,8 +43,14 @@ function anchors(master) {
   };
   const joint = (s) => master.joints.find((j) => j.short === s);
   const headPts = master.parts.find((p) => /_m_head$/.test(p.name)).points;
+  const bodyPart = master.parts.find((p) => /_m_(torso|body)$/.test(p.name));
+  const axis = (i) => bodyPart.points.map((p) => p[i]);
+  const bodyMid = V([0, 1, 2].map((i) => (Math.min(...axis(i)) + Math.max(...axis(i))) / 2));
+  const bodyHalf = [0, 1, 2].map((i) => (Math.max(...axis(i)) - Math.min(...axis(i))) / 2);
+  let eyeY = mean(/_m_eyes$/).y;
+  for (let j = joint('head'); j; j = master.joints.find((x) => x.name === j.parent)) eyeY += j.t[1];
   return {
-    joint,
+    joint, bodyJoint: bodyPart.joint.replace(`${master.prefix}_j_`, ''), bodyMid, bodyHalf, eyeHeight: eyeY,
     mouth: mean(/_m_mouth$/), eyes: mean(/_m_eyes$/),
     headTop: Math.max(...headPts.map((p) => p[1])), headHalf: Math.max(...headPts.map((p) => p[0])),
     hand: { L: mean(/_m_hand_L$/), R: mean(/_m_hand_R$/) },
@@ -82,11 +89,17 @@ export function createEvaluator(scene, masters, registry) {
   const info = (p) => registry.props[p.asset];
 
   // ── 이동 궤적: dir/dist/speed → to, 소품 바라보기·따라가기 → 좌표 ──────────
+  const release = new Map(), sims = new Map();
   const restState = (prop, T) => propState(prop, T, false);
   const actorsIn = scene.actors.map((a) => {
     let [x, z] = a.start.pos;
     const clips = a.clips.map((c) => {
       const out = { ...c };
+      // sync: 관성이 붙는 걸음은 지연(2/ω)만큼 일찍 출발해 지정한 시각에 도착한다(상호작용 동기화용)
+      if (c.sync && isGait(c.action) && chars[a.id].rig) {
+        const lead = Math.min(c.t0, 2 / (c.action === 'run' ? 5 : 6.5));
+        out.t0 = c.t0 - lead; out.t1 = c.t1 - lead;
+      }
       if (c.dist !== undefined && !c.to) {
         const dir = c.dir ?? a.start.yaw ?? 0;
         out.to = [x + Math.sin(dir * D2R) * c.dist, z + Math.cos(dir * D2R) * c.dist];
@@ -124,7 +137,6 @@ export function createEvaluator(scene, masters, registry) {
   }
 
   // ── 소품 상태 ────────────────────────────────────────────────────────
-  const release = new Map();
   function propState(prop, T, resolveAttach = true) {
     let p = [...(prop.pos ?? [0, -20, 0])], rot = [0, prop.yaw ?? 0, 0], q = null;
     let visible = prop.visible ?? true, open = prop.open ?? 0, attach = null, squash = null;
@@ -151,6 +163,13 @@ export function createEvaluator(scene, masters, registry) {
           }
           p = [...release.get(key).p]; q = release.get(key).q;
         }
+      }
+      if (ev.physics && resolveAttach) { // 놓은 위치를 알아야 하므로 부착을 푸는 계산에서만
+        // 직전 상태(놓은 위치)에서 시작해 t1 까지 계산하고, 그 뒤에는 멈춘 자리에 남는다
+        const key = `${prop.id}:${i}`;
+        if (!sims.has(key)) sims.set(key, simulate(p, q ?? euler(rot).toArray(), ev.physics, t1 - t0, fps, bg?.walls ?? []));
+        const sim = sims.get(key).frames, s = sim[Math.max(0, Math.min(sim.length - 1, Math.round((T - t0) * fps)))];
+        p = [...s.p]; q = s.q;
       }
       if (ev.move) {
         const k = ev.ease === 'linear' ? u : ease(u);
@@ -343,6 +362,65 @@ export function createEvaluator(scene, masters, registry) {
     return w;
   }
 
+  /** 상대 캐릭터의 접촉 지점. at: mouth | head | body | back | hands. offset 은 상대의 방향 기준(m) */
+  function actorPoint(id, at, f, offset = [0, 0, 0]) {
+    const st = actorAt(id, f), c = chars[id], an = c.anchors;
+    const J = (s) => st.world[`${c.master.prefix}_j_${s}`];
+    const yaw = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), st.yaw * D2R);
+    let p;
+    if (at === 'mouth') p = an.mouth.clone().applyMatrix4(J('head'));
+    else if (at === 'head') p = V([0, an.headTop + 0.03, an.mouth.z * 0.35]).applyMatrix4(J('head'));
+    else if (at === 'back') p = an.bodyMid.clone().add(V([0, 0, -an.bodyHalf[2]])).applyMatrix4(J(an.bodyJoint));
+    else if (at === 'hands') p = an.hand.R.clone().applyMatrix4(J('wrist_R')).add(an.hand.L.clone().applyMatrix4(J('wrist_L'))).multiplyScalar(0.5);
+    else p = an.bodyMid.clone().applyMatrix4(J(an.bodyJoint));
+    return p.add(V(offset).applyQuaternion(yaw));
+  }
+
+  /** 시선 대상의 대략적인 위치(손·입의 IK 와 서로 물리지 않게 궤적과 키만 쓴다) */
+  function lookPoint(at, f) {
+    if (at.actor) {
+      const r = traj[at.actor][f], an = chars[at.actor].anchors;
+      return V([r.x, an.eyeHeight, r.z]);
+    }
+    if (at.prop) {
+      const prop = props.get(at.prop), ev = prop.track.find((e) => e.attach && f / fps >= e.t0 && f / fps < e.t1);
+      if (ev) { const r = traj[ev.attach.actor][f]; return V([r.x, chars[ev.attach.actor].anchors.eyeHeight * 0.7, r.z]); }
+      return V(propState(prop, f / fps, false).p).add(V([0, info(prop).size[1] / 2, 0]));
+    }
+    return V(at.point);
+  }
+
+  /** actor.gaze: [{t0,t1,at,turn?}] — 머리(뉴비는 몸통도 조금)를 대상 쪽으로. 범위를 넘으면 끝까지만 돌린다.
+   *  대상이 순간적으로 바뀌어도(놓은 공 등) 고개가 튀지 않게 최근 0.4초의 각도를 평균하고, 겹치는 시선은 섞는다 */
+  function applyGaze(actor, nodes, f, T) {
+    const c = chars[actor.id], master = c.master, head = `${master.prefix}_j_head`;
+    const active = (actor.gaze ?? []).map((g) => ({ g, w: ease((T - g.t0) / 0.3) * (1 - ease((T - g.t1) / 0.3)) })).filter((x) => x.w > 1e-3);
+    if (!active.length) return;
+    const world = solve(master, nodes, new Matrix4());
+    const eye = c.anchors.eyes.clone().applyMatrix4(world[head]);
+    const K = Math.round(fps * 0.4);
+    let total = 0, yaw = 0, want = 0;
+    for (const { g, w } of active) {
+      let y = 0, p = 0;
+      for (let k = 0; k <= K; k++) {
+        const d = lookPoint(g.at, Math.max(0, f - k)).sub(eye);
+        y += Math.max(-65, Math.min(65, ((Math.atan2(d.x, d.z) / D2R - traj[actor.id][f].yaw + 540) % 360) - 180));
+        p += -Math.atan2(d.y, Math.hypot(d.x, d.z)) / D2R;
+      }
+      total += w;
+      yaw += (w * (g.turn ?? 1) * y) / (K + 1);
+      want += (w * p) / (K + 1);
+    }
+    const weight = Math.min(1, total);
+    yaw *= weight / total; want /= total;
+    const forward = new Vector3(0, 0, 1).applyQuaternion(new Quaternion().setFromRotationMatrix(world[head]));
+    const now = -Math.asin(clamp(forward.y, -1, 1)) / D2R;
+    const pitch = Math.max(-20, Math.min(45, want - now)) * weight; // 올려다보기는 얼굴이 가려지지 않는 만큼만
+    const torso = master.joints.some((j) => j.short === 'torso') ? 0.2 : 0;
+    if (torso) nodes[`${master.prefix}_j_torso`].q = new Quaternion(...nodes[`${master.prefix}_j_torso`].q).premultiply(euler([0, yaw * torso, 0])).toArray();
+    nodes[head].q = new Quaternion(...nodes[head].q).premultiply(euler([0, yaw * (1 - torso), 0])).multiply(euler([pitch, 0, 0])).toArray();
+  }
+
   function targetWorld(spec, actorId, T) {
     const t = spec.target;
     const both = spec.clip?.hand === 'both';
@@ -352,6 +430,14 @@ export function createEvaluator(scene, masters, registry) {
       return center.add(new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar((spec.side === 'L' ? 1 : -1) * (width / 2 + 0.01))).add(new Vector3(0, t.height ?? 0.06, 0));
     };
     if (t.point) return both ? around(V(t.point), t.width ?? info(props.get(t.of)).size[0]) : V(t.point);
+    if (t.actor) {
+      const p = actorPoint(t.actor, t.at ?? 'body', Math.round(T * fps), t.offset);
+      if (t.stroke) { // 쓰다듬기: 상대의 앞뒤 방향으로 오간다
+        const yaw = traj[t.actor][Math.round(T * fps)].yaw * D2R;
+        p.add(V([Math.sin(yaw), 0, Math.cos(yaw)]).multiplyScalar(t.stroke * Math.sin((T - spec.clip.t0) * TAU * 1.4)));
+      }
+      return both ? around(p, t.width ?? chars[t.actor].anchors.bodyHalf[0] * 2) : p;
+    }
     const prop = props.get(t.prop);
     let state = propState(prop, T, false);
     // 이미 내 손에 있으면 잡기 직전 위치를 겨냥한다
@@ -427,6 +513,7 @@ export function createEvaluator(scene, masters, registry) {
       return world;
     };
     grounded();
+    if (actor.gaze) applyGaze(actor, nodes, f, T);
 
     if (an.joint('shoulder_R')) applyArmIK();
 
@@ -462,7 +549,7 @@ export function createEvaluator(scene, masters, registry) {
         for (const s of specs[side]) {
           if (!s.bend) continue;
           let need = 0;
-          for (let pitch = 0; pitch <= 86; pitch += 2) {
+          for (let pitch = 0; pitch <= (s.clip?.maxBend ?? 86); pitch += 2) {
             nodes[torso].q = baseTorso.clone().multiply(euler([pitch, 0, 0])).toArray();
             const m = solve(master, nodes, new Matrix4());
             const shoulder = V(an.joint(`shoulder_${side}`).t).applyMatrix4(m[torso]);

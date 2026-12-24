@@ -11,3 +11,5 @@ out/
 REPORT.md
 # 캐릭터 형상이 들어 있는 소스(표정 모프 등)는 공개 저장소에 올리지 않는다(ZIP 으로 전달)
 private/
+# 연출 JSON 에서 만들어지는 엔진 장면
+scenes/director/*.scene.json

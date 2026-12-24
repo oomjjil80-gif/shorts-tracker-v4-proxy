@@ -1,0 +1,70 @@
+{
+ "schema": "globloani.director/1",
+ "meta": {
+  "id": "video_b",
+  "title": "영상 B — 공을 쫓는 구비",
+  "fps": 24,
+  "width": 720,
+  "height": 1280
+ },
+ "background": "house_yard",
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.3.0-rc1",
+   "start": {
+    "pos": [
+     -1.5,
+     0.25
+    ],
+    "yaw": 60
+   }
+  },
+  {
+   "id": "gubby",
+   "master": "GA-CHAR-GUBBY@1.3.0-rc1",
+   "start": {
+    "pos": [
+     -0.55,
+     0.95
+    ],
+    "yaw": 20
+   }
+  }
+ ],
+ "props": [
+  {
+   "id": "ball",
+   "asset": "ball",
+   "heldBy": {
+    "actor": "noob"
+   }
+  }
+ ],
+ "timeline": [
+  {
+   "actor": "noob",
+   "do": "throw",
+   "prop": "ball",
+   "to": [
+    0.55,
+    0.3
+   ]
+  },
+  {
+   "actor": "gubby",
+   "do": "chase",
+   "prop": "ball"
+  },
+  {
+   "actor": "gubby",
+   "do": "give",
+   "target": "noob",
+   "prop": "ball"
+  },
+  {
+   "actor": "noob",
+   "do": "rejoice"
+  }
+ ]
+}

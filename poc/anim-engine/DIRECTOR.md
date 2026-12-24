@@ -1,0 +1,90 @@
+# 자동 연출 엔진과 상호작용 카탈로그
+
+## 흐름
+
+```
+기획 문장(.txt) ──engine/brief.mjs──▶ 연출 Scene JSON (globloani.director/1)
+연출 Scene JSON ──engine/director.mjs──▶ 검증 ──▶ 엔진 장면 (globloani.scene/1, motion 2) + 상호작용 이벤트
+엔진 장면 ──engine/stage.mjs → three/render.mjs──▶ 영상
+```
+
+```bash
+node tools/direct.mjs <기획.txt | 연출.json> <장면.json> [--spec 연출.json]
+node three/render.mjs frames <장면.json> <영상.mp4> --ss 1.5
+node tools/director_check.mjs            # 검증 규칙 검사
+node tools/interaction_check.mjs <장면.json...>   # 관통·접촉·순간이동·도착 시각
+```
+
+유료 AI API 를 쓰지 않습니다. `brief.mjs` 는 AI 가 아니라 정해진 낱말만 아는 규칙 변환기입니다.
+기존 Tracker AI 연출과의 연동(AI 가 연출 JSON 을 만들게 하는 일)은 TASK 11 범위입니다.
+
+## 연출 Scene JSON
+
+| 필드 | 내용 |
+| --- | --- |
+| `schema` | `globloani.director/1` |
+| `meta` | `id`, `title`, `fps`, `width`, `height`, `duration`(비우면 자동) |
+| `background` | 배경 카탈로그 id |
+| `actors[]` | `id`, `master`(`GA-CHAR-…@버전`), `start.pos [x,z]`, `start.yaw` |
+| `props[]` | `id`, `asset`(소품 카탈로그), `pos` 또는 `heldBy {actor, at}` |
+| `timeline[]` | `actor`, `do`(동사), 동사별 값, `id`·`after`·`at`·`delay`·`parallel` |
+| `camera.shots[]` | 선택. 비우면 사건에 맞춰 자동 배치 |
+
+엔진 장면으로 바뀌면서 다음이 채워집니다: 캐릭터별 동작 트랙(`clips`, 시작·끝 시각), 표정(`expressions`),
+시선(`gaze`), 이동 경로(`to`/`follow`), 소품 부착·소유권 전환(`track[].attach`), 물리(`track[].physics`),
+카메라 컷(`camera.shots`), 상호작용 이벤트(`events`).
+
+시간 배치: 사건은 적힌 순서대로, 관련 캐릭터가 한가해진 뒤 시작합니다.
+`parallel: true` 는 앞 사건과 함께, `after: "<id>"` 는 그 사건이 끝난 뒤, `at` 은 지정 시각(겹치면 `ACTOR_BUSY`).
+동작 연결(섞임·접지)은 기존 모션 엔진이 처리합니다.
+
+## 상호작용 카탈로그
+
+| 동사 | 내용 | 주체 | 값 |
+| --- | --- | --- | --- |
+| `walk` / `run` | 이동 | 누구나 | `to [x,z]` |
+| `approach` | 상대를 보며 접근 | 누구나 | `target`, `distance`, `gait` |
+| `together` | 함께 걷기·달리기(같이 도착) | 누구나 | `with`, `to`, `gait` |
+| `follow` | 따라가기 | 누구나 | `target`, `duration`, `distance` |
+| `look` | 바라보기(시선) | 누구나 | `target` \| `prop` \| `point`, `duration` |
+| `give` | 건네고 받기(소유권 이전) | 둘 중 하나는 손 | `target`, `prop` |
+| `take` | 빼앗기(상대 반응 포함) | 누구나 | `from`, `prop` |
+| `eat` | 받아먹기(소품 소멸) | 누구나 | `prop` |
+| `pet` | 쓰다듬기 | 손 | `target`, `duration` |
+| `hug` | 안아주기 | 손 | `target`, `duration` |
+| `push` | 밀기와 충돌 반응 | 손 | `target`, `distance` |
+| `drop` | 떨어뜨리기(튕김·구름) | 누구나 | `prop` |
+| `throw` | 던지기(튕김·구름) | 손 | `prop`, `to`, `time` |
+| `chase` | 쫓아가 집기·물기 | 누구나 | `prop` |
+| `rejoice` | 기뻐하기 | 누구나 | `duration` |
+| `expression` / `action` | 표정·카탈로그 동작 | 누구나 | `name` / `action` |
+| `wait` | 기다리기 | 누구나 | `duration` |
+
+"가져오기"는 `chase` → `give` 조합입니다. 영상별 전용 동작 코드는 없습니다.
+
+### 공통 규칙
+
+- 접촉 지점은 상대 MASTER 의 형상에서 계산합니다(입·머리·몸·손). 입이 닿는 거리와 공이 멈추는 곳은 엔진으로 미리 계산합니다.
+- 한 손을 뻗을 때는 상대 방향에 맞는 손을 고르고, 그 어깨 앞에 상대가 오도록 섭니다.
+- 손이 모자라면 무릎을 굽히고 허리를 숙입니다(숙임 한도 있음).
+- 마주 볼 때 구비는 몸을 카메라 쪽으로 조금 틉니다.
+- 길에 다른 캐릭터나 바닥 소품이 있으면 한 번 꺾어 돌아갑니다.
+- 물리: 중력 9.81, 반발, 구름 마찰, 배경의 벽. 난수가 없어 같은 입력은 같은 결과입니다.
+
+## 검증 오류
+
+실패하면 장면을 만들지 않고 `{code, path, message, fix}` 목록을 돌려줍니다.
+
+`BAD_SCHEMA` `BAD_PARAM` `UNKNOWN_BACKGROUND` `UNKNOWN_CHARACTER` `UNKNOWN_ASSET` `UNKNOWN_ACTOR`
+`UNKNOWN_VERB` `UNKNOWN_ACTION` `UNKNOWN_EXPRESSION` `DUPLICATE` `NO_HANDS` `PROP_NOT_HELD` `PROP_HELD`
+`PROP_GONE` `OUT_OF_AREA` `ACTOR_BUSY` `DURATION_EXCEEDED` `UNPARSED`(기획 문장)
+
+정적 오류는 한꺼번에, 시간표 오류는 처음 막힌 사건에서 멈춰 돌려줍니다(뒤 사건이 앞 결과에 의존).
+
+## 한계
+
+- 기획 문장 변환: 뉴비·구비와 정해진 물건·동작 낱말만 이해합니다. 시작 위치, 배경(집 마당), 던지는 곳은 기본값입니다.
+- 길 피하기는 경유점 하나, 계획 시점의 위치만 봅니다. 가구는 피하지 않습니다(`tools/validate2.mjs` 로 검사).
+- 꺾어 가는 길에서 뉴비의 도착은 약 0.25초 늦습니다.
+- 시선은 날아가는 소품을 따라가지 않고 떨어질 곳을 봅니다.
+- 카메라는 장애물·가림을 계산하지 않습니다.
