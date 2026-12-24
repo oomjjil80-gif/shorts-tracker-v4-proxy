@@ -7,3 +7,5 @@ __pycache__/
 assets/
 reference/
 out/
+# 권리 판단 등 내부 내용이 담긴 보고서는 공개 저장소에 올리지 않는다(ZIP 으로 전달)
+REPORT.md

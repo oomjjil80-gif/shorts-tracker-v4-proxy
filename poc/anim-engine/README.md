@@ -1,7 +1,7 @@
 # GlobloAni 3D 애니메이션 엔진 PoC
 
 운영 코드와 분리된 독립 PoC입니다. `poc/anim-engine/` 밖의 파일은 쓰지 않습니다.
-측정 결과와 판정은 [REPORT.md](REPORT.md)에 있습니다.
+측정 결과와 판정 보고서(REPORT.md)는 저장소에 올리지 않고 별도로 전달합니다.
 
 ## 구조
 

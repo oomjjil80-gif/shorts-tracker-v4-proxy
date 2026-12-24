@@ -162,11 +162,24 @@ const gubbyIdle = (ctx) => {
   };
 };
 
+function mixPose(a, b, w) {
+  const out = {};
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (Array.isArray(a[k] ?? b[k])) out[k] = [0, 1, 2].map((i) => lerp(a[k]?.[i] ?? 0, b[k]?.[i] ?? 0, w));
+    else out[k] = lerp(a[k] ?? 0, b[k] ?? 0, w);
+  }
+  return out;
+}
+
 const GUBBY = {
   idle: gubbyIdle,
   walk: (c) => gubbyGait(c, false),
   run: (c) => gubbyGait(c, true),
-  follow: (c) => (c.speed > 0.05 ? gubbyGait(c, c.speed > 0.9) : gubbyIdle(c)),
+  // 속도에 따라 대기 ↔ 걷기 ↔ 달리기를 연속으로 섞는다(끊어 바꾸면 관절이 튄다)
+  follow: (c) => mixPose(
+    mixPose(gubbyGait(c, false), gubbyGait(c, true), ease((c.speed - 0.5) / 0.9)),
+    gubbyIdle(c), 1 - ease(c.speed / 0.35),
+  ),
   turn: (c) => ({ ...gubbyGait({ ...c, dist: c.t * 0.55 }, false), head: [0, 14 * bump(c.t / c.dur), 0] }),
   lookAway: (c) => {
     const k = ease(c.t / 0.3);
@@ -211,7 +224,7 @@ const GUBBY = {
   },
   nibble: (c) => {
     const k = ease(c.t / 0.3);
-    return { head: [(15 + 7 * sin(c.t * TAU * 4)) * k, 0, 0], tail: [0, 26 * sin(c.t * TAU * 3) * k, 0] };
+    return { body: [13 * k, 0, 0], head: [(27 + 8 * sin(c.t * TAU * 3)) * k, 0, 0], tail: [0, 26 * sin(c.t * TAU * 2.5) * k, 0] };
   },
 };
 
