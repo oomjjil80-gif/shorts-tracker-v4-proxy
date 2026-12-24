@@ -26,15 +26,16 @@ createPlayer({ canvas, scene: data.scene, masters: data.masters, width: w, heigh
   };
   const tick = (now) => {
     if (playing) {
-      const f = Math.floor(((now - start) / 1000) * p.fps) % p.frames;
+      const f = Math.floor((Math.max(0, now - start) / 1000) * p.fps) % p.frames;
       if (f !== last) {
-        const a = performance.now();
         p.renderFrame(f);
-        times.push(performance.now() - a);
-        if (times.length > 48) times.shift();
         last = f;
-        const avg = times.reduce((s, x) => s + x, 0) / times.length;
-        hud.textContent = '로딩 ' + load + 's · 프레임 ' + avg.toFixed(1) + 'ms · ' + (f / p.fps).toFixed(1) + 's\\n' + p.gpu;
+        // 최근 3초 동안 실제로 그린 새 프레임 수 → 표시 fps (GPU 지연이 반영된다)
+        times.push(now);
+        while (times[0] < now - 3000) times.shift();
+        const span = (now - times[0]) / 1000;
+        const fps = span > 1 ? ((times.length - 1) / span).toFixed(1) : '측정 중';
+        hud.textContent = '로딩 ' + load + 's · 표시 ' + fps + ' fps (목표 ' + p.fps + ') · ' + (f / p.fps).toFixed(1) + 's\\n' + p.gpu;
       }
     }
     requestAnimationFrame(tick);
