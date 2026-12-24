@@ -1,0 +1,582 @@
+{
+ "schema": "globloani.scene/1",
+ "meta": {
+  "id": "action-check",
+  "title": "필수 동작 점검",
+  "fps": 24,
+  "duration": 13,
+  "width": 540,
+  "height": 960
+ },
+ "environment": {
+  "background": "#bfe0f5",
+  "ambient": {
+   "color": "#d8dde6",
+   "intensity": 0.62
+  },
+  "sun": {
+   "color": "#fff4e2",
+   "intensity": 2.15,
+   "azimuth": 32,
+   "elevation": 46
+  },
+  "ground": {
+   "color": "#cfe3a8",
+   "size": 60,
+   "roughness": 0.95
+  },
+  "static": [
+   {
+    "id": "tree1",
+    "pos": [
+     -3.0,
+     0,
+     -4.6
+    ],
+    "parts": [
+     {
+      "shape": "cylinder",
+      "size": [
+       0.14850000000000002,
+       0.2025,
+       1.215
+      ],
+      "pos": [
+       0,
+       0.6075,
+       0
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#8a5a3b",
+      "roughness": 0.6
+     },
+     {
+      "shape": "sphere",
+      "size": [
+       0.8370000000000001
+      ],
+      "pos": [
+       0,
+       1.8225000000000002,
+       0
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#4f9d5b",
+      "roughness": 0.6
+     },
+     {
+      "shape": "sphere",
+      "size": [
+       0.5670000000000001
+      ],
+      "pos": [
+       0.37800000000000006,
+       2.43,
+       0.135
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#63b06a",
+      "roughness": 0.6
+     }
+    ]
+   },
+   {
+    "id": "tree2",
+    "pos": [
+     2.5,
+     0,
+     -6.4
+    ],
+    "parts": [
+     {
+      "shape": "cylinder",
+      "size": [
+       0.17600000000000002,
+       0.24,
+       1.4400000000000002
+      ],
+      "pos": [
+       0,
+       0.7200000000000001,
+       0
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#8a5a3b",
+      "roughness": 0.6
+     },
+     {
+      "shape": "sphere",
+      "size": [
+       0.992
+      ],
+      "pos": [
+       0,
+       2.16,
+       0
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#4f9d5b",
+      "roughness": 0.6
+     },
+     {
+      "shape": "sphere",
+      "size": [
+       0.672
+      ],
+      "pos": [
+       0.44800000000000006,
+       2.8800000000000003,
+       0.16000000000000003
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#63b06a",
+      "roughness": 0.6
+     }
+    ]
+   },
+   {
+    "id": "tree3",
+    "pos": [
+     4.6,
+     0,
+     -3.6
+    ],
+    "parts": [
+     {
+      "shape": "cylinder",
+      "size": [
+       0.12100000000000001,
+       0.165,
+       0.9900000000000001
+      ],
+      "pos": [
+       0,
+       0.49500000000000005,
+       0
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#8a5a3b",
+      "roughness": 0.6
+     },
+     {
+      "shape": "sphere",
+      "size": [
+       0.682
+      ],
+      "pos": [
+       0,
+       1.4850000000000003,
+       0
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#4f9d5b",
+      "roughness": 0.6
+     },
+     {
+      "shape": "sphere",
+      "size": [
+       0.462
+      ],
+      "pos": [
+       0.30800000000000005,
+       1.9800000000000002,
+       0.11000000000000001
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#63b06a",
+      "roughness": 0.6
+     }
+    ]
+   },
+   {
+    "id": "crate",
+    "pos": [
+     -1.75,
+     0,
+     -1.7
+    ],
+    "parts": [
+     {
+      "shape": "box",
+      "size": [
+       0.6,
+       0.6,
+       0.6
+      ],
+      "pos": [
+       0,
+       0.3,
+       0
+      ],
+      "rot": [
+       0,
+       24,
+       0
+      ],
+      "color": "#d79b57",
+      "roughness": 0.6
+     },
+     {
+      "shape": "box",
+      "size": [
+       0.64,
+       0.09,
+       0.64
+      ],
+      "pos": [
+       0,
+       0.55,
+       0
+      ],
+      "rot": [
+       0,
+       24,
+       0
+      ],
+      "color": "#b97f3f",
+      "roughness": 0.6
+     }
+    ]
+   },
+   {
+    "id": "stones",
+    "pos": [
+     1.5,
+     0,
+     -1.4
+    ],
+    "parts": [
+     {
+      "shape": "sphere",
+      "size": [
+       0.17
+      ],
+      "pos": [
+       0,
+       0.08,
+       0
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#aeb4bd",
+      "roughness": 0.6
+     },
+     {
+      "shape": "sphere",
+      "size": [
+       0.11
+      ],
+      "pos": [
+       0.27,
+       0.05,
+       0.1
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#c3c8cf",
+      "roughness": 0.6
+     }
+    ]
+   },
+   {
+    "id": "path",
+    "pos": [
+     0,
+     0,
+     0
+    ],
+    "parts": [
+     {
+      "shape": "box",
+      "size": [
+       7.0,
+       0.004,
+       1.5
+      ],
+      "pos": [
+       0,
+       0.0015,
+       0.05
+      ],
+      "rot": [
+       0,
+       0,
+       0
+      ],
+      "color": "#e8d9b0",
+      "roughness": 0.95
+     }
+    ]
+   }
+  ]
+ },
+ "camera": {
+  "keys": [
+   {
+    "t": 0.0,
+    "pos": [
+     0.0,
+     3.6,
+     10.4
+    ],
+    "target": [
+     0.0,
+     0.7,
+     0
+    ],
+    "fov": 36
+   },
+   {
+    "t": 13.0,
+    "pos": [
+     0.0,
+     3.6,
+     10.4
+    ],
+    "target": [
+     0.0,
+     0.7,
+     0
+    ],
+    "fov": 36
+   }
+  ]
+ },
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.0.0-rc1",
+   "start": {
+    "pos": [
+     -1.3,
+     -0.5
+    ],
+    "yaw": 40
+   },
+   "clips": [
+    {
+     "action": "idle",
+     "t0": 0.0,
+     "t1": 1.2
+    },
+    {
+     "action": "walk",
+     "t0": 1.2,
+     "t1": 3.2,
+     "to": [
+      0.7,
+      -0.5
+     ]
+    },
+    {
+     "action": "run",
+     "t0": 3.2,
+     "t1": 4.7,
+     "to": [
+      -1.2,
+      -0.5
+     ]
+    },
+    {
+     "action": "wave",
+     "t0": 5.0,
+     "t1": 6.8,
+     "face": 20
+    },
+    {
+     "action": "fall",
+     "t0": 7.2,
+     "t1": 8.5,
+     "face": 35
+    },
+    {
+     "action": "getup",
+     "t0": 8.5,
+     "t1": 10.2,
+     "face": 35,
+     "fadeIn": 0.12
+    },
+    {
+     "action": "laugh",
+     "t0": 10.4,
+     "t1": 13.0,
+     "face": 15
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "default"
+    },
+    {
+     "t": 5.0,
+     "name": "happy"
+    },
+    {
+     "t": 7.1,
+     "name": "surprise"
+    },
+    {
+     "t": 9.0,
+     "name": "sad"
+    },
+    {
+     "t": 9.8,
+     "name": "angry"
+    },
+    {
+     "t": 10.4,
+     "name": "happy"
+    }
+   ]
+  },
+  {
+   "id": "gubby",
+   "master": "GA-CHAR-GUBBY@1.0.0-rc1",
+   "start": {
+    "pos": [
+     1.2,
+     1.0
+    ],
+    "yaw": -30
+   },
+   "clips": [
+    {
+     "action": "idle",
+     "t0": 0.0,
+     "t1": 1.2
+    },
+    {
+     "action": "tilt",
+     "t0": 1.2,
+     "t1": 2.2
+    },
+    {
+     "action": "ears",
+     "t0": 2.2,
+     "t1": 3.2
+    },
+    {
+     "action": "follow",
+     "t0": 3.2,
+     "t1": 5.0,
+     "follow": "noob",
+     "offset": [
+      1.0,
+      1.1
+     ],
+     "lag": 0.35,
+     "maxSpeed": 1.8
+    },
+    {
+     "action": "walk",
+     "t0": 5.0,
+     "t1": 6.0,
+     "to": [
+      -0.5,
+      1.2
+     ]
+    },
+    {
+     "action": "run",
+     "t0": 6.0,
+     "t1": 7.0,
+     "to": [
+      1.2,
+      1.2
+     ]
+    },
+    {
+     "action": "turn",
+     "t0": 7.0,
+     "t1": 7.8,
+     "face": -60
+    },
+    {
+     "action": "jump",
+     "t0": 7.8,
+     "t1": 8.6,
+     "to": [
+      1.0,
+      1.0
+     ],
+     "height": 0.45,
+     "face": -60
+    },
+    {
+     "action": "surprise",
+     "t0": 8.9,
+     "t1": 9.8,
+     "face": -45
+    },
+    {
+     "action": "joy",
+     "t0": 10.2,
+     "t1": 13.0,
+     "face": -10
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "default"
+    },
+    {
+     "t": 8.9,
+     "name": "surprise"
+    },
+    {
+     "t": 9.8,
+     "name": "happy"
+    },
+    {
+     "t": 12.0,
+     "name": "default"
+    }
+   ]
+  }
+ ],
+ "props": []
+}
