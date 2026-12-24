@@ -44,14 +44,14 @@ export function poseAt(frames, t, unit = 1) {
 
 /**
  * 이동 관성: 걷기·달리기의 뿌리 위치를 임계 감쇠 스프링으로 따라가 출발은 서서히 빨라지고 멈출 때 밀려 나간다.
- * 도착 지점은 같고 넘어서지 않는다. 다른 이동(계단 등)은 원래 궤적을 그대로 쓴다.
+ * 도착 지점은 같고 넘어서지 않는다. soft(T) 는 그 시각의 스프링 고유 진동수(작을수록 천천히), 0 이면 원래 궤적(계단 등).
  */
-export function inertia(rows, fps, soft, omega = 12) {
+export function inertia(rows, fps, soft) {
   let x = rows[0].x, z = rows[0].z, vx = 0, vz = 0;
   const sub = 8, dt = 1 / (fps * sub);
   rows.forEach((row, f) => {
-    const px = x, pz = z;
-    if (soft(f / fps)) {
+    const px = x, pz = z, omega = soft(f / fps), want = row.speed; // want: 원래 궤적의 목표 빠르기
+    if (omega) {
       for (let i = 0; i < sub; i++) {
         vx += (omega * omega * (row.x - x) - 2 * omega * vx) * dt; x += vx * dt;
         vz += (omega * omega * (row.z - z) - 2 * omega * vz) * dt; z += vz * dt;
@@ -59,7 +59,7 @@ export function inertia(rows, fps, soft, omega = 12) {
     } else {
       x = row.x; z = row.z; vx = (x - px) * fps; vz = (z - pz) * fps;
     }
-    Object.assign(row, { x, z, speed: f ? Math.hypot(x - px, z - pz) * fps : 0 });
+    Object.assign(row, { x, z, want, speed: f ? Math.hypot(x - px, z - pz) * fps : 0 });
   });
 }
 

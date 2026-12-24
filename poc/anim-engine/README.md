@@ -164,3 +164,14 @@ git archive d6414cd . | tar -x -C work/v2/before                              # 
 node tools/smooth_check.mjs out/v3/smooth_before.json 1.2.0-rc1 work/v2/before/engine
 node tools/flow_video.mjs out/v3/noob_motion_before_after.mp4 work/v2/before  # 전후 비교 영상
 ```
+
+## 영상 검수 반영: 걷기·달리기·앉기·일어서기
+
+- 걸음 빈도: 보통 걷기 0.9 m/s ≈ 2.0, 빠른 걷기 1.6 m/s ≈ 2.6, 달리기 3.2 m/s ≈ 2.9 걸음/초 (`library.mjs` `STRIDE`)
+- 달리기: 가속하면 발이 뒤에 남아 밀고 골반부터 앞으로 기울며, 감속하면 발이 앞에 놓입니다(`balance`). 뿌리 이동은 장면의 `to` 보다 늦게 따라갑니다
+- 낮은 좌면(발이 바닥에 닿는 높이, 예: `seat: 0.27, back: 0.336`)에서는 발을 둔 채 단계별로 앉고 일어섭니다. 높은 좌면(기존 의자 0.52)은 종전 동작입니다
+
+```bash
+node tools/review_check.mjs out/v4/review_after.json
+node tools/flow_video.mjs out/v4/noob_walk_run_sit_stand_before_after.mp4 work/v2/before2/poc/anim-engine 1.3.0-rc1 1.3.0-rc1 all review_scenes
+```

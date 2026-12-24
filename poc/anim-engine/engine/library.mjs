@@ -48,12 +48,13 @@ function noobGait(c, run) {
 // 위상 0 = 왼발 착지, 0.5 = 오른발 착지. 팔은 반대쪽 다리와 함께 앞으로 간다.
 const GAIT = {
   walk: { heel: 7, toe: 24, sway: 0.022, yaw: 3 },
-  run: { heel: 0, toe: 30, sway: 0.008, yaw: 4.5 },
+  run: { heel: 0, toe: 40, sway: 0.008, yaw: 4.5 },
 };
-// 속도(m/s) → 발 앞뒤 반폭 A(m), 디딤 비율, 발 드는 높이(m), 팔 흔듦(도). 1.2(걷기)·3.2(달리기)는 검수받은 값 그대로다
+// 속도(m/s) → 발 앞뒤 반폭 A(m), 디딤 비율, 발 드는 높이(m), 팔 흔듦(도).
+// 한 주기 거리 = 2A/duty. 다리 길이 0.67 m 기준: 보통 걷기 0.9 m/s ≈ 2.0, 빠른 걷기 1.6 m/s ≈ 2.6, 달리기 3.2 m/s ≈ 3.0 걸음/초
 const STRIDE = {
-  walk: { speed: [0.4, 1.2, 2.0], A: [0.18, 0.23, 0.28], duty: [0.62, 0.58, 0.53], lift: [0.06, 0.085, 0.1], arm: [18, 26, 34] },
-  run: { speed: [2.0, 3.2, 4.5], A: [0.21, 0.24, 0.29], duty: [0.42, 0.36, 0.31], lift: [0.15, 0.19, 0.22], arm: [40, 46, 52] },
+  walk: { speed: [0.4, 1.0, 1.8], A: [0.17, 0.3, 0.35], duty: [0.64, 0.6, 0.54], lift: [0.055, 0.075, 0.105], arm: [16, 24, 36] },
+  run: { speed: [2.0, 3.2, 4.5], A: [0.26, 0.3, 0.34], duty: [0.34, 0.28, 0.25], lift: [0.16, 0.2, 0.23], arm: [42, 50, 55] },
 };
 export function gaitStride(speed = 0, run = false) {
   const t = STRIDE[run ? 'run' : 'walk'];
@@ -72,7 +73,18 @@ const keys = (pts, x) => { // [[x,y],…] 사이를 부드럽게 잇는다
   return pts[pts.length - 1][1];
 };
 // 디딘 동안의 목표 무릎 굽힘(도): 착지 때 거의 펴고, 체중을 받으며 살짝 굽혔다 편 뒤, 밀어낼 때 굽힌다
-const STANCE_KNEE = { walk: [[0, 6], [0.18, 18], [0.55, 9], [0.78, 14], [1, 42]], run: [[0, 22], [0.45, 46], [1, 18]] };
+const STANCE_KNEE = { walk: [[0, 6], [0.18, 18], [0.55, 9], [0.78, 14], [1, 42]], run: [[0, 18], [0.42, 52], [1, 10]] }; // 달리기: 착지 충격을 깊게 받고 밀어낼 때 편다
+
+/**
+ * 빠르기 변화(push, m/s²)와 걷기·달리기에 따른 몸의 기울기(도)와, 골반이 지지발 가운데보다 앞서는 거리(m).
+ * 빨라질 때는 발이 뒤에 남아 지면을 밀고, 멈출 때는 발이 앞에 놓여 버틴다.
+ */
+function balance(push, run, k) {
+  return {
+    lean: clamp((Math.atan(push / 9.81) / (PI / 180)) * 0.55, -13, 17) + lerp(2.5, 10, run) * k,
+    off: lerp(0, 0.05, run) * k + clamp(push * 0.027, -0.14, 0.1),
+  };
+}
 
 /** 발바닥 둥근 모서리를 따라 지면 위를 구를 때 발목이 평평한 착지 위치에서 벗어나는 양 */
 function roll(rig, deg) {
@@ -97,12 +109,8 @@ export function planSteps(rows, kind, rig, fps) {
   const dt = 1 / fps, base = Math.sqrt(rig.len ** 2 - rig.splay ** 2);
   const reach = (len, z) => Math.sqrt(Math.max(len * len - z * z - rig.splay ** 2, 0.04));
   for (const row of rows) row.loco = null;
-  const average = (f) => { // f 가 속한 걷기·달리기 구간의 평균 속도
-    let a = f, b = f;
-    while (a > 0 && kind(a - 1) === kind(f)) a--;
-    while (b < rows.length - 1 && kind(b + 1) === kind(f)) b++;
-    return rows.slice(a, b + 1).reduce((m, r) => m + r.speed, 0) / (b - a + 1);
-  };
+  // 가속은 3프레임 앞을 본다: 몸이 먼저 기울고 발이 따라온다
+  const accel = (i) => { const j = clamp(i + 3, 1, rows.length - 2); return ((rows[j + 1].speed - rows[j - 1].speed) * fps) / 2; };
 
   let f = 0, carry = null;
   while (f < rows.length) {
@@ -111,14 +119,15 @@ export function planSteps(rows, kind, rig, fps) {
 
     // 1) 구간: 걷기·달리기 중이거나 그 뒤 관성으로 밀려가는 동안
     const f0 = f, frames = [];
-    let s = 0, pace = average(f), r = first === 'run' ? 1 : 0, speed = rows[f].speed, cycle = gaitMix(pace, r).cycle;
+    let s = 0, pace = rows[f].want ?? rows[f].speed, r = first === 'run' ? 1 : 0, speed = rows[f].speed, cycle = gaitMix(pace, r).cycle, push = 0;
     let phase = gaitMix(pace, r).duty / 2 + 0.5; // 출발: 한 발은 디딤 중간, 다른 발은 바로 뗀다
     const phase0 = phase;
     for (; f < rows.length; f++) {
       const k = kind(f);
       if (k === 'other' || (f > f0 && rows[f].speed < (k ? 0.05 : 0.25))) break;
       const moving = k === 'walk' || k === 'run';
-      pace = follow(pace, moving ? average(f) : rows[f].speed, fps, 0.2);
+      pace = follow(pace, moving ? rows[f].want ?? rows[f].speed : rows[f].speed, fps, 0.2);
+      push = follow(push, accel(f), fps, 0.09);
       r = follow(r, moving ? (k === 'run' ? 1 : 0) : (pace > 2.4 ? 1 : 0), fps, 0.22);
       speed = follow(speed, rows[f].speed, fps, 0.12);
       const g = gaitMix(pace, r);
@@ -126,7 +135,8 @@ export function planSteps(rows, kind, rig, fps) {
       const step = rows[f].speed * dt;
       s += step;
       phase += Math.max(step / cycle, 0.9 * dt);
-      frames.push({ f, s, phase, g, r, k: ease(speed / 0.9) });
+      const k1 = ease(speed / 0.9);
+      frames.push({ f, s, phase, g, r, k: k1, push, ...balance(push, r, k1) });
     }
     const tail = []; // 구간 뒤 남은 밀림
     let end = s;
@@ -155,7 +165,7 @@ export function planSteps(rows, kind, rig, fps) {
       for (const foot of feet) {
         const d = roll(rig, foot.pitch);
         const z = foot.pos - fr.s + (foot.swing ? 0 : d.dz), y = foot.y + (foot.swing ? 0 : d.dy);
-        const rel = clamp(z, -0.4, 0.4);
+        const rel = clamp(z, -0.52, 0.52);
         Object.assign(legs, { [`gz${foot.side}`]: rel, [`gy${foot.side}`]: y, [`gp${foot.side}`]: foot.pitch });
         if (!foot.swing) planted.push({ u: foot.u, z: rel, y });
       }
@@ -169,7 +179,7 @@ export function planSteps(rows, kind, rig, fps) {
       } else if (planted.length === 1) bob = at(planted[0]);
       else {
         const w = clamp((frac(fr.phase * 2) / 2 - g.duty) / Math.max(0.5 - g.duty, 0.02));
-        bob = lerp(height(-g.A, 1, roll(rig, g.toe).dy), height(g.A, 0, 0), w) + 0.045 * 4 * w * (1 - w);
+        bob = lerp(height(-g.A - fr.off, 1, roll(rig, g.toe).dy), height(g.A - fr.off, 0, 0), w) + lerp(0.03, 0.075, run) * 4 * w * (1 - w);
       }
       bob *= k;
       for (const p of planted) bob = Math.min(bob, reach(rig.len * 0.998, p.z) + p.y - base);
@@ -180,11 +190,14 @@ export function planSteps(rows, kind, rig, fps) {
       legs.proll = lerp(2.2, 1.2, run) * shift * k;
       // 팔은 후속 움직임에서 늦어지는 만큼 조금 앞선 위상으로 준다
       const c = cos(TAU * (fr.phase + lerp(0.045, 0.125, run))), h = cos(TAU * fr.phase);
+      // 기울기는 골반부터(body): 다리는 IK 가 발을 제자리에 둔 채 따라 맞춘다. 머리는 거의 수평을 유지한다
+      const lean = fr.lean;
       const upper = {
+        body: [lean * 0.55, 0, 0],
         shoulder_L: [g.arm * c * k, 0, lerp(2, 6, run) * k], shoulder_R: [-g.arm * c * k, 0, -lerp(2, 6, run) * k],
         elbow_L: [lerp(-14 + 9 * c, -68, run) * k, 0, 0], elbow_R: [lerp(-14 - 9 * c, -68, run) * k, 0, 0],
-        torso: [lerp(3, 9, run) * k, 1.6 * g.yaw * h * k, -lerp(1.6, 0.8, run) * shift * k],
-        head: [-lerp(2, 7, run) * k, -g.yaw * 0.9 * h * k, 0],
+        torso: [lean * 0.45 + 0.8 * k, 1.6 * g.yaw * h * k, -lerp(1.6, 0.8, run) * shift * k],
+        head: [-lean * 0.75, -g.yaw * 0.9 * h * k, 0],
       };
       rows[i].loco = { legs, upper, from: f0 / fps };
     };
@@ -196,10 +209,10 @@ export function planSteps(rows, kind, rig, fps) {
         foot.u = u;
         if (!foot.swing && u >= g.duty && !wrapped) Object.assign(foot, { swing: true, from: foot.pos, liftU: u, liftPitch: foot.pitch });
         if (foot.swing) {
-          const to = posAt(fr.phase + (1 - u) + g.duty / 2);
+          const to = posAt(fr.phase + (1 - u) + g.duty / 2) - fr.off;
           if (wrapped) { // 착지
             foot.swing = false;
-            foot.pos = posAt(fr.phase - u + g.duty / 2);
+            foot.pos = posAt(fr.phase - u + g.duty / 2) - fr.off;
             stance(foot, u / g.duty, g, k);
           } else {
             const v = clamp((u - foot.liftU) / Math.max(1 - foot.liftU, 0.05));
@@ -228,6 +241,7 @@ export function planSteps(rows, kind, rig, fps) {
     for (const p of plan) p.from = { pos: p.foot.pos, y: p.foot.y, pitch: p.foot.pitch };
     let kLast = last.k;
     carry = null;
+    let brake = last.push;
     for (let i = f; i < rows.length && !kind(i); i++) {
       const time = (i - f + 1) * dt;
       for (const p of plan) {
@@ -235,8 +249,10 @@ export function planSteps(rows, kind, rig, fps) {
         Object.assign(p.foot, { pos: lerp(p.from.pos, end, e), y: lerp(p.from.y, 0, e) + p.lift * sin(PI * v), pitch: p.from.pitch * (1 - e) });
       }
       kLast = follow(kLast, 0, fps, 0.12);
-      record({ g: last.g, r: last.r, k: kLast, s: tail[i - f] ?? end, phase: last.phase }, i);
-      if (time >= total + 0.35) break;
+      brake = follow(brake, accel(i), fps, 0.09);
+      const b = balance(brake, last.r, kLast);
+      record({ g: last.g, r: last.r, k: kLast, s: tail[i - f] ?? end, phase: last.phase, ...b }, i);
+      if (time >= total + 0.35 && Math.abs(brake) < 0.3) break;
     }
   }
 }
@@ -421,8 +437,9 @@ function sitFrames(c) {
       [1.7, end],
     ];
   }
-  // 의자·소파: 발을 모아 살짝 뛰어올라 좌면에 앉고 정강이를 앞으로 늘어뜨린다
   const chair = chairSeat(c);
+  if (chair.low) return lowSit(chair);
+  // 높은 좌면: 발을 모아 살짝 뛰어올라 앉고 정강이를 앞으로 늘어뜨린다
   return [
     [0, stand],
     [0.18, { g: 1, ...feet(rig), bob: -0.03, back: -0.01, torso: [8, 0, 0], head: [8, 0, 0], ...arms(10, 8, -10) }],
@@ -434,9 +451,36 @@ function sitFrames(c) {
     [1.62, chair.pose],
   ];
 }
+// 발이 바닥에 닿는 낮은 좌면. 발은 그대로 두고 골반(back·bob)과 상체(body·torso)를 단계별로 옮긴다.
+const hinge = (bob, back, body, torso, head, arm) => ({ g: 1, bob, back, body: [body, 0, 0], torso: [torso, 0, 0], head: [head, 0, 0], ...arms(...arm) });
+function lowSit({ bob, back, pose }) {
+  return [
+    [0, { g: 1 }],
+    [0.28, hinge(0, 0, 0, 2, 9, [7, 7, -6])], // 뒤를 확인하며 준비
+    [0.72, hinge(-0.05, back * 0.5, 11, 13, -8, [-22, 9, -14])], // 엉덩이를 먼저 뒤로, 상체는 앞으로
+    [1.18, hinge(bob * 0.58, back * 0.88, 17, 19, -15, [-50, 11, -18])], // 무릎·고관절을 굽혀 내려간다(팔은 균형)
+    [1.56, hinge(bob + 0.012, back, 12, 17, -11, [-48, 10, -24])], // 엉덩이가 닿는다
+    [1.76, hinge(bob, back, 3, 9, -5, [-38, 8, -32])], // 체중을 싣는다
+    [2.08, hinge(bob, back, -7, -6, 8, [-22, 7, -40])], // 상체를 세우며 살짝 뒤로
+    [2.55, pose],
+  ];
+}
+function lowStand({ bob, back, pose }) {
+  return [
+    [0, pose],
+    [0.22, hinge(bob, back, -5, -6, 5, [-16, 7, -40])], // 반동 준비
+    [0.82, hinge(bob, back, 19, 23, -21, [-56, 9, -14])], // 상체를 먼저 앞으로: 엉덩이는 아직 의자에
+    [1.06, hinge(bob + 0.015, back * 0.72, 23, 22, -25, [-62, 10, -12])], // 무게가 발 위로 가며 엉덩이가 뜬다
+    [1.46, hinge(bob * 0.52, back * 0.4, 19, 18, -19, [-40, 10, -14])], // 무릎·고관절을 편다(상체는 아직 앞)
+    [1.84, hinge(-0.035, back * 0.08, 7, 8, -7, [-10, 8, -10])],
+    [2.14, hinge(0, -0.012, -3, -4, 3, [9, 7, -5])], // 살짝 넘었다가 균형 회복
+    [2.55, { g: 1 }],
+  ];
+}
 function chairSeat(c) {
   const rig = c.rig, seat = c.params.seat, back = c.params.back ?? 0.34;
   const hs = seat + rig.thighHalf, bob = hs - rig.hipY; // 허벅지가 좌면에 얹히는 골반 높이
+  if (hs - rig.ankleY <= rig.bone * 1.2) return { low: true, bob, back, pose: hinge(bob, back, -3, -3, 3, [-30, 6, -42]) };
   const gy = Math.max(0, hs - rig.bone * 0.94 - rig.ankleY), gz = -back + rig.bone + rig.bone * 0.34;
   const pose = { g: 1, ...feet(rig, gz, gy, gy > 0 ? 8 : 0, gy === 0), bob, back, torso: [-4, 0, 0], head: [3, 0, 0], ...arms(-20, 6, -45) };
   return { bob, back, pose };
@@ -457,6 +501,7 @@ function standFrames(c) {
     ];
   }
   const chair = chairSeat(c);
+  if (chair.low) return lowStand(chair);
   return [
     [0, chair.pose],
     [0.2, { ...chair.pose, torso: [-10, 0, 0], head: [6, 0, 0], ...arms(14, 10, -40) }],

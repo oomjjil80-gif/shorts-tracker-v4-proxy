@@ -108,7 +108,10 @@ export function createEvaluator(scene, masters, registry) {
   const traj = trajectories({ ...scene, actors: actorsIn }, frames, fps, extra);
   // 무릎 MASTER: 걷기·달리기의 출발과 멈춤에 가속·감속(관성)을 준다
   const movingClip = (a, T) => [...a.clips].reverse().find((k) => (k.to || k.follow) && T >= k.t0 - 1e-9);
-  for (const a of actorsIn) if (chars[a.id].rig) inertia(traj[a.id], fps, (T) => isGait(movingClip(a, T)?.action));
+  for (const a of actorsIn) if (chars[a.id].rig) inertia(traj[a.id], fps, (T) => {
+    const action = movingClip(a, T)?.action;
+    return isGait(action) ? (action === 'run' ? 5 : 6.5) : 0; // 달리기는 더 천천히 붙고 더 길게 밀려난다
+  });
   // 걸음 위상은 이어지는 이동 클립 사이에서 끊기지 않게 누적 거리를 쓴다(2프레임 넘게 멈추면 새로 시작)
   for (const a of actorsIn) {
     let dist = 0, still = 0;
@@ -311,8 +314,8 @@ export function createEvaluator(scene, masters, registry) {
           acc[k] = [0, 1, 2].map((i) => (acc[k]?.[i] ?? 0) + v[i] * w);
         }
       }
-      // 무게중심: 빨라질 때 앞으로, 멈출 때 뒤로 기운다
-      const prev = traj[actor.id][Math.max(f - 1, 0)], lean = clamp((tr.speed - prev.speed) * scene.meta.fps * 1.3, -8, 8) * legW;
+      // 무게중심: 빨라질 때 앞으로, 멈출 때 뒤로 기운다(걸음 중에는 planSteps 가 골반부터 기울인다)
+      const prev = traj[actor.id][Math.max(f - 1, 0)], lean = tr.loco ? 0 : clamp((tr.speed - prev.speed) * scene.meta.fps * 1.3, -8, 8) * legW;
       // 가만히 있어도 숨 쉬는 만큼은 움직인다
       const breath = Math.sin(T * TAU * 0.34);
       const more = { torso: [lean + 0.9 * breath, 0, 0], head: [-0.5 * lean - 0.6 * breath, 0.7 * Math.sin(T * TAU * 0.17), 0], shoulder_L: [0, 0, 0.9 * breath], shoulder_R: [0, 0, -0.9 * breath] };
