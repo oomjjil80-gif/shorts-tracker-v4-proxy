@@ -1,7 +1,8 @@
 // Three.js 렌더러. 동작은 engine/motion.mjs 가 계산하고 여기서는 그리기만 한다.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createEvaluator } from '../engine/motion.mjs';
+import { createEvaluator } from '../engine/stage.mjs';
+import { createEnvironment, softEnvironment } from './env.js';
 
 const deg = THREE.MathUtils.degToRad;
 
@@ -34,7 +35,8 @@ function group(parts, pos = [0, 0, 0]) {
 /**
  * @param {{canvas, scene, masters, loadGlb:(key)=>Promise<ArrayBuffer>, width, height}} opts
  */
-export async function createPlayer({ canvas, scene: data, masters, loadGlb, width, height }) {
+export async function createPlayer({ canvas, scene: data, masters, registry, loadGlb, loadAsset, width, height }) {
+  const v2 = (data.meta.motion ?? 1) >= 2;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
   renderer.setSize(width, height, false);
@@ -47,11 +49,13 @@ export async function createPlayer({ canvas, scene: data, masters, loadGlb, widt
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(env.background);
   // Blender 의 균일 환경광과 같은 값: 단색 환경맵(확산+반사)
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(env.ambient.color);
-  scene.environment = pmrem.fromScene(envScene).texture;
-  scene.environmentIntensity = env.ambient.intensity;
+  if (v2) scene.environment = softEnvironment(renderer, env.ambient);
+  else {
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(env.ambient.color);
+    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(envScene).texture;
+  }
+  scene.environmentIntensity = env.ambient.intensity * (v2 ? 1.14 : 1);
 
   const sun = new THREE.DirectionalLight(new THREE.Color(env.sun.color), env.sun.intensity);
   const az = deg(env.sun.azimuth), el = deg(env.sun.elevation);
@@ -62,15 +66,21 @@ export async function createPlayer({ canvas, scene: data, masters, loadGlb, widt
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
   sun.shadow.radius = 3;
+  if (v2) {
+    Object.assign(sun.shadow.camera, { left: -5.5, right: 5.5, top: 5.5, bottom: -5.5 });
+    sun.shadow.radius = 5;
+  }
   scene.add(sun);
 
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(env.ground.size, env.ground.size), material(env.ground));
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  scene.add(ground);
+  if (env.ground) {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(env.ground.size, env.ground.size), material(env.ground));
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+  }
   for (const item of env.static) scene.add(group(item.parts, item.pos));
   const props = {};
-  for (const p of data.props ?? []) scene.add((props[p.id] = group(p.parts)));
+  if (!v2) for (const p of data.props ?? []) scene.add((props[p.id] = group(p.parts)));
 
   const actors = {};
   const loader = new GLTFLoader();
@@ -82,13 +92,16 @@ export async function createPlayer({ canvas, scene: data, masters, loadGlb, widt
       // 재질이 여러 개인 메시는 Group 으로 들어오므로 이름은 상위 노드 기준
       if (o.name) byName[o.name] = o;
       if (o.isMesh) o.castShadow = o.receiveShadow = true;
+      // 평평한 블록 얼굴에 조명판이 통째로 비쳐 하얗게 날아가지 않도록 최소 거칠기를 둔다(v2 전용)
+      if (v2 && o.isMesh) for (const m of [o.material].flat()) m.roughness = Math.max(m.roughness, 0.46);
     });
     scene.add(gltf.scene);
     actors[a.id] = { byName, master: masters.characters[key] };
   }
 
   const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 200);
-  const evaluator = createEvaluator(data, masters);
+  const evaluator = createEvaluator(data, masters, registry);
+  const stage = v2 ? await createEnvironment({ scene, data, registry, loadAsset, loader }) : null;
 
   function apply(fr) {
     for (const [id, st] of Object.entries(fr.actors)) {
@@ -97,6 +110,7 @@ export async function createPlayer({ canvas, scene: data, masters, loadGlb, widt
         byName[name].position.set(...t.p);
         byName[name].quaternion.set(...t.q);
       }
+      byName[Object.keys(st.nodes).find((n) => n.endsWith('_j_root'))].visible = !fr.camera.hide?.includes(id);
       for (const part of master.parts) {
         if (!part.morphs.length) continue;
         byName[part.name].traverse((o) => {
@@ -104,7 +118,8 @@ export async function createPlayer({ canvas, scene: data, masters, loadGlb, widt
         });
       }
     }
-    for (const [id, st] of Object.entries(fr.props)) {
+    stage?.apply(fr);
+    for (const [id, st] of v2 ? [] : Object.entries(fr.props)) {
       props[id].visible = st.visible;
       props[id].position.set(...st.p);
       props[id].quaternion.set(...st.q);

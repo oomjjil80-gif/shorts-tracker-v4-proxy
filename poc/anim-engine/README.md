@@ -86,3 +86,37 @@ node three/preview.mjs scenes/story.json out/preview_story.html
 ```
 
 프레임 캐시와 baked JSON은 `work/`(Git 제외)에 생깁니다.
+
+## 2세대 장면 (`meta.motion: 2`) — 동작·표정·배경·소품·카메라 MASTER
+
+`meta.motion` 이 2 이상인 Scene 만 `engine/stage.mjs` 로 평가합니다. 기존 Scene 은 종전 경로를 그대로 씁니다.
+목록과 ID·버전은 [MASTERS.md](MASTERS.md) 에 있습니다.
+
+| 경로 | 내용 |
+|---|---|
+| `blender/build_env.py` | 배경 6·소품 30 GLB 와 `registry.json` 생성 |
+| `engine/library.mjs` | 동작 라이브러리(뉴비 30, 구비 20 + 연출용 추가 동작) |
+| `engine/emotion.mjs` | 표정 15종 ID 와 표정별 몸짓 |
+| `engine/camera.mjs` | 카메라 프리셋 10종, 정점 기준 자동 구도 |
+| `engine/stage.mjs` | 소품 상태·경첩·부착, 손 IK, 효과(눈물·땀·크림) |
+| `three/env.js` | 배경·소품 로드, 벽 숨김, 접지 그림자 |
+| `scenes/make_content.py` → `scenes/v2/` | 동작·표정·배경·소품·카메라 시험 장면과 콘텐츠 2편 |
+| `tools/validate2.mjs` | 발 미끄러짐·관절 급변·관통·벽·손 접촉·화면 이탈 전 프레임 검사 |
+| `tools/param_check.mjs` | 동작 50종의 시간·강도·반복·거리·속도 변화 검사 |
+| `tools/master_regress.py` | MASTER 외형 보존, 구비 눈 방향 회귀 검사 |
+
+Scene 의 주요 항목: `background`, `camera.shots[{t0,t1,preset,subjects,azimuth?,elevation?,fill?,hide?}]`,
+`props[{id,asset,pos,track[]}]`, 동작 클립의 `dist/dir/speed/intensity/repeat/fadeIn/fadeOut/startPose/endPose/target/hand/contact/face/follow`.
+예제는 `scenes/v2/video_a.json`, `video_b.json` 입니다.
+
+표정 15종이 들어간 MASTER `1.1.0-rc1` 의 생성 코드는 캐릭터 형상이 담겨 있어 저장소에 두지 않습니다(별도 ZIP).
+따라서 캐릭터가 나오는 2세대 장면은 저장소만으로는 재현되지 않습니다.
+
+```bash
+.venv/bin/python -I blender/build_env.py assets
+.venv/bin/python -I private/faces_v11.py assets/masters-1.1.0-rc1   # ZIP 에만 있음
+python3 scenes/make_content.py
+node tools/validate2.mjs scenes/v2/video_a.json scenes/v2/video_b.json
+node tools/param_check.mjs
+tools/render_final.sh
+```

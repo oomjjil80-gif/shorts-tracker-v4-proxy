@@ -1,0 +1,599 @@
+{
+ "schema": "globloani.scene/1",
+ "meta": {
+  "id": "video_a",
+  "title": "냉장고 속 케이크",
+  "fps": 24,
+  "duration": 15.0,
+  "width": 720,
+  "height": 1280,
+  "motion": 2
+ },
+ "background": "kitchen",
+ "environment": {
+  "background": "#cfeadf",
+  "ambient": {
+   "color": "#e2e8f6",
+   "intensity": 0.72
+  },
+  "sun": {
+   "color": "#fffaf3",
+   "intensity": 1.75,
+   "azimuth": 24,
+   "elevation": 50
+  },
+  "ground": null,
+  "static": []
+ },
+ "camera": {
+  "shots": [
+   {
+    "t0": 0.0,
+    "t1": 1.55,
+    "preset": "follow",
+    "subjects": [
+     "noob",
+     "gubby"
+    ],
+    "azimuth": -2,
+    "fill": 0.92
+   },
+   {
+    "t0": 1.55,
+    "t1": 2.75,
+    "preset": "upper_body",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 38,
+    "fill": 0.74,
+    "elevation": 9
+   },
+   {
+    "t0": 2.75,
+    "t1": 3.55,
+    "preset": "prop_closeup",
+    "subjects": [
+     "cake"
+    ],
+    "azimuth": 10,
+    "fill": 0.56,
+    "elevation": 14,
+    "hide": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 3.55,
+    "t1": 4.35,
+    "preset": "snap_zoom",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": -6,
+    "part": "upper"
+   },
+   {
+    "t0": 4.35,
+    "t1": 5.85,
+    "preset": "two_shot",
+    "subjects": [
+     "noob",
+     "cake"
+    ],
+    "azimuth": 55,
+    "fill": 0.86,
+    "elevation": 16
+   },
+   {
+    "t0": 5.85,
+    "t1": 8.6,
+    "preset": "two_shot",
+    "subjects": [
+     "noob",
+     "gubby",
+     "cake"
+    ],
+    "azimuth": -4,
+    "elevation": 14,
+    "fill": 0.96
+   },
+   {
+    "t0": 8.6,
+    "t1": 10.45,
+    "preset": "slow_zoom_in",
+    "subjects": [
+     "gubby",
+     "cake"
+    ],
+    "azimuth": 42,
+    "fill": [
+     0.7,
+     0.9
+    ],
+    "elevation": 15
+   },
+   {
+    "t0": 10.45,
+    "t1": 11.05,
+    "preset": "upper_body",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 6,
+    "fill": 0.74
+   },
+   {
+    "t0": 11.05,
+    "t1": 11.65,
+    "preset": "snap_zoom",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 14,
+    "part": "head",
+    "fill": [
+     0.48,
+     0.72
+    ]
+   },
+   {
+    "t0": 11.65,
+    "t1": 12.55,
+    "preset": "reaction",
+    "subjects": [
+     "gubby"
+    ],
+    "azimuth": 16,
+    "fill": [
+     0.55,
+     0.66
+    ]
+   },
+   {
+    "t0": 12.55,
+    "t1": 13.75,
+    "preset": "slow_zoom_in",
+    "subjects": [
+     "noob",
+     "gubby",
+     "cake"
+    ],
+    "azimuth": 2,
+    "elevation": 13,
+    "fill": [
+     0.9,
+     0.98
+    ]
+   },
+   {
+    "t0": 13.75,
+    "t1": 15.0,
+    "preset": "slow_zoom_in",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 4,
+    "part": "upper",
+    "elevation": 6,
+    "fill": [
+     0.66,
+     0.84
+    ]
+   }
+  ]
+ },
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.1.0-rc1",
+   "start": {
+    "pos": [
+     2.2,
+     0.75
+    ],
+    "yaw": -168
+   },
+   "clips": [
+    {
+     "action": "walk",
+     "t0": 0.0,
+     "t1": 1.5,
+     "to": [
+      2.05,
+      -0.62
+     ]
+    },
+    {
+     "action": "idle",
+     "t0": 1.5,
+     "t1": 3.55,
+     "face": -151
+    },
+    {
+     "action": "pickup",
+     "t0": 1.5,
+     "t1": 2.35,
+     "face": -151,
+     "target": {
+      "prop": "fridge"
+     },
+     "contact": 0.62
+    },
+    {
+     "action": "surprise",
+     "t0": 3.55,
+     "t1": 4.3,
+     "face": -8,
+     "intensity": 0.62
+    },
+    {
+     "action": "walk",
+     "t0": 4.3,
+     "t1": 4.9,
+     "to": [
+      0.96,
+      -0.9
+     ]
+    },
+    {
+     "action": "idle",
+     "t0": 4.9,
+     "t1": 5.75,
+     "face": 145
+    },
+    {
+     "action": "pickup",
+     "t0": 4.8,
+     "t1": 5.8,
+     "face": 145,
+     "target": {
+      "prop": "cake"
+     },
+     "hand": "both",
+     "contact": 0.56
+    },
+    {
+     "action": "walk",
+     "t0": 5.9,
+     "t1": 7.0,
+     "to": [
+      0.99,
+      0.32
+     ]
+    },
+    {
+     "action": "putdown",
+     "t0": 7.05,
+     "t1": 8.0,
+     "face": -88,
+     "target": {
+      "point": [
+       0.06,
+       0.462,
+       0.36
+      ],
+      "of": "cake"
+     },
+     "hand": "both",
+     "contact": 0.45
+    },
+    {
+     "action": "nod",
+     "t0": 8.05,
+     "t1": 8.55,
+     "face": -60
+    },
+    {
+     "action": "walk",
+     "t0": 8.55,
+     "t1": 9.0,
+     "to": [
+      0.78,
+      -0.38
+     ]
+    },
+    {
+     "action": "walk",
+     "t0": 9.0,
+     "t1": 9.6,
+     "to": [
+      -0.55,
+      -0.95
+     ]
+    },
+    {
+     "action": "pickup",
+     "t0": 9.55,
+     "t1": 10.25,
+     "face": 180,
+     "target": {
+      "prop": "spoon"
+     },
+     "contact": 0.45
+    },
+    {
+     "action": "lookback",
+     "t0": 10.3,
+     "t1": 10.72,
+     "face": 180
+    },
+    {
+     "action": "walk",
+     "t0": 10.72,
+     "t1": 11.05,
+     "to": [
+      -0.5,
+      -0.48
+     ]
+    },
+    {
+     "action": "recoil",
+     "t0": 11.05,
+     "t1": 11.65,
+     "face": 16
+    },
+    {
+     "action": "walk",
+     "t0": 12.3,
+     "t1": 13.0,
+     "to": [
+      0.5,
+      -0.4
+     ]
+    },
+    {
+     "action": "cry",
+     "t0": 13.0,
+     "t1": 15.0,
+     "face": 4
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "smile"
+    },
+    {
+     "t": 3.5,
+     "name": "surprise"
+    },
+    {
+     "t": 3.95,
+     "name": "happy"
+    },
+    {
+     "t": 8.0,
+     "name": "satisfied"
+    },
+    {
+     "t": 10.3,
+     "name": "default"
+    },
+    {
+     "t": 10.95,
+     "name": "surprise"
+    },
+    {
+     "t": 12.3,
+     "name": "disappointed"
+    },
+    {
+     "t": 13.0,
+     "name": "cry"
+    }
+   ]
+  },
+  {
+   "id": "gubby",
+   "master": "GA-CHAR-GUBBY@1.1.0-rc1",
+   "start": {
+    "pos": [
+     -0.35,
+     1.3
+    ],
+    "yaw": 80
+   },
+   "clips": [
+    {
+     "action": "walk",
+     "t0": 0.0,
+     "t1": 1.5,
+     "to": [
+      0.35,
+      1.12
+     ]
+    },
+    {
+     "action": "tilt",
+     "t0": 2.2,
+     "t1": 3.4,
+     "face": 70
+    },
+    {
+     "action": "joy",
+     "t0": 5.9,
+     "t1": 7.0,
+     "face": 60
+    },
+    {
+     "action": "walk",
+     "t0": 7.0,
+     "t1": 8.2,
+     "to": [
+      -0.76,
+      0.4
+     ]
+    },
+    {
+     "action": "sniff",
+     "t0": 8.2,
+     "t1": 9.0,
+     "face": 90
+    },
+    {
+     "action": "eat",
+     "t0": 9.05,
+     "t1": 10.45,
+     "face": 90,
+     "target": {
+      "of": "cake"
+     }
+    },
+    {
+     "action": "sit",
+     "t0": 10.6,
+     "t1": 11.65,
+     "face": 25
+    },
+    {
+     "action": "lookAway",
+     "t0": 11.65,
+     "t1": 12.55,
+     "face": 25
+    },
+    {
+     "action": "wag",
+     "t0": 12.7,
+     "t1": 15.0,
+     "face": 30
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "default"
+    },
+    {
+     "t": 2.3,
+     "name": "smile"
+    },
+    {
+     "t": 5.9,
+     "name": "happy"
+    },
+    {
+     "t": 8.2,
+     "name": "playful"
+    },
+    {
+     "t": 10.4,
+     "name": "satisfied"
+    },
+    {
+     "t": 11.6,
+     "name": "suspicious"
+    },
+    {
+     "t": 12.5,
+     "name": "satisfied"
+    }
+   ],
+   "fx": [
+    {
+     "kind": "cream",
+     "t0": 9.85,
+     "t1": 16
+    }
+   ]
+  }
+ ],
+ "props": [
+  {
+   "id": "fridge",
+   "asset": "fridge",
+   "pos": [
+    1.45,
+    0,
+    -1.62
+   ],
+   "track": [
+    {
+     "t0": 1.95,
+     "t1": 2.75,
+     "open": [
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "low_table",
+   "asset": "living_table",
+   "pos": [
+    0.0,
+    0,
+    0.36
+   ],
+   "track": []
+  },
+  {
+   "id": "cake",
+   "asset": "cake",
+   "pos": [
+    1.45,
+    0.705,
+    -1.6
+   ],
+   "track": [
+    {
+     "t0": 5.35,
+     "t1": 7.48,
+     "attach": {
+      "actor": "noob",
+      "at": "both"
+     }
+    },
+    {
+     "t0": 9.25,
+     "t1": 9.45,
+     "squash": {
+      "node": "cake",
+      "range": [
+       1,
+       0.66
+      ]
+     }
+    },
+    {
+     "t0": 9.6,
+     "t1": 9.8,
+     "squash": {
+      "node": "cake",
+      "range": [
+       0.66,
+       0.36
+      ]
+     }
+    },
+    {
+     "t": 10.05,
+     "hide": [
+      "cake"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "spoon",
+   "asset": "spoon",
+   "pos": [
+    -0.55,
+    0.94,
+    -1.53
+   ],
+   "yaw": 180,
+   "track": [
+    {
+     "t0": 9.87,
+     "t1": 15.5,
+     "attach": {
+      "actor": "noob",
+      "at": "hand_R"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,165 @@
+// motion 2 씬의 배경·소품·효과·접지 음영·조명 (Three.js)
+import * as THREE from 'three';
+
+const deg = THREE.MathUtils.degToRad;
+
+/** 위는 밝고 아래는 따뜻한 반사광 + 소프트박스 2개: 장난감 광택이 살아나는 환경맵 */
+export function softEnvironment(renderer, ambient) {
+  const scene = new THREE.Scene();
+  const geo = new THREE.SphereGeometry(20, 32, 24);
+  const top = new THREE.Color(ambient.color).multiplyScalar(1.12), bottom = new THREE.Color('#a7a6ae');
+  const colors = [];
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const t = THREE.MathUtils.smoothstep(pos.getY(i) / 20, -0.6, 0.7);
+    const c = bottom.clone().lerp(top, t);
+    colors.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  for (const [x, y, z, s, k] of [[-9, 9, 8, 6, 1.9], [11, 5, 3, 4, 1.3]]) {
+    const box = new THREE.Mesh(new THREE.PlaneGeometry(s, s * 0.7), new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k * 0.96), side: THREE.DoubleSide }));
+    box.position.set(x, y, z);
+    box.lookAt(0, 1, 0);
+    scene.add(box);
+  }
+  return new THREE.PMREMGenerator(renderer).fromScene(scene, 0.03).texture;
+}
+
+function blobTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(64, 64, 4, 64, 64, 63);
+  grad.addColorStop(0, 'rgba(40,30,45,1)');
+  grad.addColorStop(0.55, 'rgba(40,30,45,0.55)');
+  grad.addColorStop(1, 'rgba(40,30,45,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+const FX = {
+  tear: { color: '#58b8ff', scale: [0.8, 1.35, 0.6], roughness: 0.1 },
+  sweat: { color: '#8fd4ff', scale: [0.75, 1.3, 0.6], roughness: 0.1 },
+  cream: { color: '#fffaf2', scale: [1.25, 0.85, 0.32], roughness: 0.5 },
+};
+
+export async function createEnvironment({ scene, data, registry, loadAsset, loader }) {
+  const bg = data.background ? registry.backgrounds[data.background] : null;
+  const shadowsOn = (root, cast) => root.traverse((o) => { if (o.isMesh) { o.receiveShadow = true; o.castShadow = cast; } });
+
+  const walls = [];
+  if (bg) {
+    const gltf = await loader.parseAsync(await loadAsset(bg.glb), '');
+    shadowsOn(gltf.scene, true);
+    // 바닥·깔개처럼 바닥면에 붙은 판은 그림자를 드리우지 않는다(자기 그림자 띠 방지)
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      o.geometry.computeBoundingBox();
+      if (o.geometry.boundingBox.max.y < 0.06) o.castShadow = false;
+    });
+    gltf.scene.traverse((o) => {
+      const wall = bg.walls.find((w) => o.name === `${bg.root}_${w.node}`);
+      if (wall) { walls.push({ ...wall, object: o }); shadowsOn(o, false); }
+    });
+    scene.add(gltf.scene);
+  }
+
+  const library = new Map();
+  const load = async (key) => {
+    if (!library.has(key)) {
+      const gltf = await loader.parseAsync(await loadAsset(registry.props[key].glb), '');
+      shadowsOn(gltf.scene, true);
+      library.set(key, gltf.scene);
+    }
+    return library.get(key);
+  };
+
+  const blob = blobTexture();
+  const makeBlob = (w, d, opacity) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false, opacity }));
+    m.rotation.x = -Math.PI / 2;
+    m.renderOrder = 1;
+    scene.add(m);
+    return m;
+  };
+
+  const props = new Map();
+  const ids = new Map();
+  for (const p of bg?.placements ?? []) ids.set(p.id, p.asset);
+  for (const p of data.props ?? []) ids.set(p.id, p.asset ?? ids.get(p.id));
+  for (const [id, key] of ids) {
+    const info = registry.props[key];
+    const object = (await load(key)).clone(true);
+    const holder = new THREE.Group();
+    holder.add(object);
+    scene.add(holder);
+    const nodes = Object.fromEntries(info.nodes.map((n) => [n, object.getObjectByName(`${info.root}_${n}`)]));
+    const rest = Object.fromEntries(info.nodes.map((n) => [n, nodes[n].position.clone()]));
+    const shade = makeBlob(info.size[0] * 1.25 + 0.08, info.size[2] * 1.25 + 0.08, 0.34);
+    props.set(id, { holder, nodes, rest, info, shade });
+  }
+
+  const actorShade = new Map(data.actors.map((a) => [a.id, makeBlob(a.master.includes('GUBBY') ? 0.92 : 1.0, a.master.includes('GUBBY') ? 0.98 : 0.72, 0.42)]));
+
+  const fxGeo = new THREE.SphereGeometry(1, 16, 12);
+  const fxMat = Object.fromEntries(Object.entries(FX).map(([k, v]) => [k, new THREE.MeshStandardMaterial({ color: v.color, roughness: v.roughness, emissive: v.color, emissiveIntensity: 0.12 })]));
+  const pool = [];
+
+  function apply(fr) {
+    for (const [id, st] of Object.entries(fr.props)) {
+      const p = props.get(id);
+      if (!p) continue;
+      p.holder.visible = st.visible;
+      p.holder.position.set(...st.p);
+      p.holder.quaternion.set(...st.q);
+      const whole = st.squash?.node === '*' ? st.squash.v : 1; // 소품 전체가 먹혀 짧아진다
+      p.holder.scale.set(1 - (1 - whole) * 0.3, whole, 1 - (1 - whole) * 0.3);
+      const o = p.info.openable;
+      for (const [name, node] of Object.entries(p.nodes)) {
+        node.visible = !st.hide.includes(name);
+        node.quaternion.identity();
+        node.position.copy(p.rest[name]);
+        const k = st.squash?.node === name ? st.squash.v : 1; // 먹을수록 낮아지는 음식
+        node.scale.set(1 - (1 - k) * 0.3, k, 1 - (1 - k) * 0.3);
+        if (o?.node === name && st.open) {
+          if (o.axis === 'lift') node.position.y += 0.3 * st.open;
+          else node.quaternion.setFromAxisAngle(new THREE.Vector3(o.axis === 'x' ? 1 : 0, o.axis === 'y' ? 1 : 0, 0), deg(st.open * o.openDeg));
+        }
+      }
+      const low = st.p[1] < 0.06;
+      p.shade.visible = st.visible && low;
+      p.shade.position.set(st.p[0], 0.013, st.p[2]);
+      p.shade.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+      p.shade.rotateZ(2 * Math.atan2(st.q[1], st.q[3]));
+    }
+    for (const [id, st] of Object.entries(fr.actors)) {
+      const shade = actorShade.get(id);
+      const root = Object.entries(st.nodes).find(([n]) => n.endsWith('_j_root'))[1].p;
+      const air = Math.max(0, st.lift);
+      shade.visible = !fr.camera.hide?.includes(id);
+      shade.position.set(root[0], 0.015, root[2]);
+      shade.material.opacity = 0.42 / (1 + air * 4);
+      shade.scale.setScalar(1 + air * 0.5);
+    }
+    const list = fr.fx ?? [];
+    while (pool.length < list.length) {
+      const m = new THREE.Mesh(fxGeo, fxMat.tear);
+      pool.push(m);
+      scene.add(m);
+    }
+    pool.forEach((m, i) => {
+      const f = list[i];
+      m.visible = Boolean(f);
+      if (!f) return;
+      m.material = fxMat[f.kind];
+      m.position.set(...f.p);
+      m.scale.set(...FX[f.kind].scale.map((v) => v * f.s));
+    });
+    const cam = new THREE.Vector3(...fr.camera.pos);
+    for (const w of walls) w.object.visible = cam.clone().sub(new THREE.Vector3(...w.point)).dot(new THREE.Vector3(...w.normal)) > 0;
+  }
+
+  return { apply };
+}

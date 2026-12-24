@@ -1,0 +1,519 @@
+// motion 2 씬 평가: 배경·소품·IK·표정 몸짓·카메라 프리셋. motion 1 씬은 motion.mjs 로 그대로 처리한다.
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
+import { createEvaluator as createV1, lowestPoint, solve, trajectories, SCENE_SCHEMA } from './motion.mjs';
+import { LIBRARY } from './library.mjs';
+import { EMOTION } from './emotion.mjs';
+import { cameraTrack, PRESETS } from './camera.mjs';
+
+const D2R = Math.PI / 180, TAU = Math.PI * 2;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
+const bump = (t) => (t <= 0 || t >= 1 ? 0 : Math.sin(Math.PI * t));
+const euler = (d) => new Quaternion().setFromEuler(new Euler(d[0] * D2R, d[1] * D2R, d[2] * D2R, 'YXZ'));
+const V = (a) => new Vector3(...a);
+const FADE = 0.22;
+export const CHAR_KEY = { 'GA-CHAR-NOOB': 'noob', 'GA-CHAR-GUBBY': 'gubby' };
+const PARTS = { head: /_m_(head|eyes|mouth|ear_)/, upper: /_m_(head|eyes|mouth|ear_|torso|upperarm|forearm|hand|body)/, full: /./ };
+
+/** 소품 상태 → 월드 좌표의 점(로컬 좌표 입력). open 상태면 문·뚜껑 위의 점은 함께 돈다. */
+export function propPoint(info, state, local, onDoor = false) {
+  const p = V(local);
+  const o = info.openable;
+  if (onDoor && o && state.open && o.axis !== 'lift') {
+    const axis = o.axis === 'y' ? new Vector3(0, 1, 0) : new Vector3(1, 0, 0);
+    p.sub(V(o.pivot)).applyAxisAngle(axis, state.open * o.openDeg * D2R).add(V(o.pivot));
+  }
+  return p.applyQuaternion(new Quaternion(...state.q)).add(V(state.p));
+}
+
+function anchors(master) {
+  const mean = (re) => {
+    const pts = master.parts.filter((p) => re.test(p.name)).flatMap((p) => p.points);
+    return pts.reduce((a, p) => a.add(V(p)), new Vector3()).multiplyScalar(1 / Math.max(pts.length, 1));
+  };
+  const joint = (s) => master.joints.find((j) => j.short === s);
+  const headPts = master.parts.find((p) => /_m_head$/.test(p.name)).points;
+  return {
+    joint,
+    mouth: mean(/_m_mouth$/), eyes: mean(/_m_eyes$/),
+    headTop: Math.max(...headPts.map((p) => p[1])), headHalf: Math.max(...headPts.map((p) => p[0])),
+    hand: { L: mean(/_m_hand_L$/), R: mean(/_m_hand_R$/) },
+  };
+}
+
+export function createEvaluator(scene, masters, registry) {
+  if ((scene.meta.motion ?? 1) < 2) return createV1(scene, masters);
+  if (scene.schema !== SCENE_SCHEMA) throw new Error(`schema must be ${SCENE_SCHEMA}`);
+  const { fps, duration, width, height } = scene.meta;
+  const frames = Math.round(fps * duration);
+  const bg = scene.background ? registry.backgrounds[scene.background] : null;
+  if (scene.background && !bg) throw new Error(`unknown background ${scene.background}`);
+
+  // ── 자산·소품 목록 ────────────────────────────────────────────────────
+  const chars = {};
+  for (const a of scene.actors) {
+    const [id, version] = a.master.split('@');
+    const m = masters.characters[CHAR_KEY[id]];
+    if (!m) throw new Error(`unknown master ${id}`);
+    if (version !== m.version) throw new Error(`${a.id}: master version ${version} != ${m.version}`);
+    for (const c of a.clips) {
+      if (c.action && !LIBRARY[id][c.action]) throw new Error(`${a.id}: unknown action ${c.action}`);
+      if (!(c.t1 > c.t0)) throw new Error(`${a.id}: clip ${c.action} needs t1 > t0`);
+    }
+    for (const e of a.expressions ?? []) if (!m.expressions.includes(e.name)) throw new Error(`${a.id}: unknown expression ${e.name}`);
+    chars[a.id] = { id, master: m, anchors: anchors(m) };
+  }
+  const props = new Map();
+  for (const pl of bg?.placements ?? []) props.set(pl.id, { ...pl, track: [] });
+  for (const p of scene.props ?? []) props.set(p.id, { ...(props.get(p.id) ?? {}), ...p, track: [...(p.track ?? [])] });
+  for (const p of props.values()) {
+    if (!registry.props[p.asset]) throw new Error(`${p.id}: unknown prop asset ${p.asset}`);
+    p.track.sort((x, y) => (x.t0 ?? x.t) - (y.t0 ?? y.t));
+  }
+  const info = (p) => registry.props[p.asset];
+
+  // ── 이동 궤적: dir/dist/speed → to, 소품 바라보기·따라가기 → 좌표 ──────────
+  const restState = (prop, T) => propState(prop, T, false);
+  const actorsIn = scene.actors.map((a) => {
+    let [x, z] = a.start.pos;
+    const clips = a.clips.map((c) => {
+      const out = { ...c };
+      if (c.dist !== undefined && !c.to) {
+        const dir = c.dir ?? a.start.yaw ?? 0;
+        out.to = [x + Math.sin(dir * D2R) * c.dist, z + Math.cos(dir * D2R) * c.dist];
+      }
+      if (out.to && c.speed) out.t1 = out.t0 + Math.hypot(out.to[0] - x, out.to[1] - z) / c.speed;
+      if (out.to) [x, z] = out.to;
+      if (typeof c.face === 'string' && c.face.startsWith('prop:')) {
+        const s = restState(props.get(c.face.slice(5)), c.t0);
+        out.face = [s.p[0], s.p[2]];
+      }
+      return out;
+    });
+    return { ...a, clips };
+  });
+  const extra = {};
+  for (const p of props.values()) {
+    extra[p.id] = Array.from({ length: frames }, (_, f) => { const s = restState(p, f / fps); return { x: s.p[0], z: s.p[2], yaw: 0, dist: 0, speed: 0 }; });
+  }
+  const traj = trajectories({ ...scene, actors: actorsIn }, frames, fps, extra);
+  // 걸음 위상은 이어지는 이동 클립 사이에서 끊기지 않게 누적 거리를 쓴다(2프레임 넘게 멈추면 새로 시작)
+  for (const a of actorsIn) {
+    let dist = 0, still = 0;
+    for (const row of traj[a.id]) {
+      const step = row.speed / fps;
+      still = step > 0.002 ? 0 : still + 1;
+      if (still > 2) dist = 0;
+      row.dist = dist += step;
+    }
+  }
+
+  // ── 소품 상태 ────────────────────────────────────────────────────────
+  const release = new Map();
+  function propState(prop, T, resolveAttach = true) {
+    let p = [...(prop.pos ?? [0, -20, 0])], rot = [0, prop.yaw ?? 0, 0], q = null;
+    let visible = prop.visible ?? true, open = prop.open ?? 0, attach = null, squash = null;
+    const hide = new Set(prop.hide ?? []);
+    for (const [i, ev] of prop.track.entries()) {
+      const t0 = ev.t0 ?? ev.t, t1 = ev.t1 ?? t0;
+      if (T < t0 - 1e-9) break;
+      const u = t1 > t0 ? clamp((T - t0) / (t1 - t0)) : 1;
+      if (ev.open) open = lerp(ev.open[0], ev.open[1], ease(u));
+      if (ev.set) { p = [...ev.set]; q = null; }
+      if (ev.rotation) { rot = ev.rotation; q = null; }
+      if (ev.visible !== undefined) visible = ev.visible;
+      if (ev.squash) squash = { node: ev.squash.node, v: lerp(ev.squash.range[0], ev.squash.range[1], ease(u)) };
+      for (const n of ev.hide ?? []) hide.add(n);
+      for (const n of ev.show ?? []) hide.delete(n);
+      if (ev.attach) {
+        if (!resolveAttach) continue;
+        if (T < t1 - 1e-9) attach = ev;
+        else {
+          const key = `${prop.id}:${i}`;
+          if (!release.has(key)) {
+            const f = Math.max(0, Math.ceil(t1 * fps - 1e-9) - 1);
+            release.set(key, attached(prop, ev, actorAt(ev.attach.actor, f), f / fps));
+          }
+          p = [...release.get(key).p]; q = release.get(key).q;
+        }
+      }
+      if (ev.move) {
+        const k = ev.ease === 'linear' ? u : ease(u);
+        p = p.map((v, j) => lerp(v, ev.move[j], k));
+        p[1] += (ev.arc ?? 0) * 4 * u * (1 - u);
+        if (ev.roll) { rot = [rot[0] + ev.roll * k, rot[1], rot[2]]; q = null; }
+      }
+    }
+    const quat = q ?? euler(rot).toArray();
+    const state = { p, q: quat, visible, open, hide: [...hide] };
+    if (squash) state.squash = squash;
+    if (attach) {
+      const held = attached(prop, attach, actorAt(attach.attach.actor, Math.round(T * fps)), T);
+      // 잡는 순간의 작은 위치 차이는 짧게 이어 준다
+      const k = attach.blend === 0 || !prop.pos ? 1 : ease((T - attach.t0 + 1 / fps) / (attach.blend ?? 0.14));
+      Object.assign(state, held, { attach: attach.attach });
+      if (k < 1 && p[1] > -5) {
+        state.p = p.map((v, i) => lerp(v, held.p[i], k));
+        state.q = new Quaternion(...quat).slerp(new Quaternion(...held.q), k).toArray();
+      }
+    }
+    return state;
+  }
+
+  function attached(prop, ev, st, T) {
+    const c = chars[ev.attach.actor], an = c.anchors, m = st.world;
+    const grip = V(info(prop).grip ?? [0, info(prop).size[1] / 2, 0]);
+    const yaw = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), st.yaw * D2R);
+    const tilt = euler(ev.tilt ?? [0, 0, 0]);
+    let q = yaw.clone().multiply(tilt), p;
+    const at = ev.attach.at ?? 'hand_R';
+    const J = (s) => m[`${c.master.prefix}_j_${s}`];
+    if (at === 'mouth') {
+      q = new Quaternion().setFromRotationMatrix(J('head')).multiply(tilt);
+      p = an.mouth.clone().add(V([0, -0.01, 0.06])).applyMatrix4(J('head')).sub(grip.applyQuaternion(q));
+    } else if (at === 'both') {
+      // 양손으로 감싼 소품은 두 손의 가운데를 따라간다
+      const l = an.hand.L.clone().applyMatrix4(J('wrist_L')), r = an.hand.R.clone().applyMatrix4(J('wrist_R'));
+      p = l.add(r).multiplyScalar(0.5).sub(new Vector3(0, ev.gripHeight ?? 0.06, 0));
+    } else if (at === 'chest') {
+      p = V(ev.offset ?? [0, 0.2, 0.55]).applyMatrix4(J('torso')).sub(new Vector3(0, grip.y, 0));
+    } else {
+      const side = at.endsWith('L') ? 'L' : 'R';
+      p = an.hand[side].clone().applyMatrix4(J(`wrist_${side}`)).sub(grip.applyQuaternion(q));
+    }
+    if (ev.offset && at !== 'chest') p.add(V(ev.offset).applyQuaternion(yaw));
+    p.y = Math.max(0, p.y);
+    return { p: p.toArray(), q: q.toArray() };
+  }
+
+  // ── 자세 ───────────────────────────────────────────────────────────
+  const carried = (actorId, T) => {
+    const out = [];
+    for (const prop of props.values()) {
+      for (const ev of prop.track) if (ev.attach?.actor === actorId && T >= ev.t0 - 1e-9 && T < ev.t1 - 1e-9) out.push({ prop, ev });
+    }
+    return out;
+  };
+
+  function composePose(actor, T, f) {
+    const c = chars[actor.id], lib = LIBRARY[c.id], tr = traj[actor.id][f];
+    const base = { T, t: T, dur: 1, dist: tr.dist, speed: tr.speed, params: {} };
+    const acc = {}, ik = { L: [], R: [] };
+    const add = (pose, w, scale = 1) => {
+      for (const [k, v] of Object.entries(pose)) {
+        if (Array.isArray(v)) acc[k] = [0, 1, 2].map((i) => lerp(acc[k]?.[i] ?? 0, v[i] * scale, w));
+        else if (typeof v === 'number') acc[k] = lerp(acc[k] ?? 0, v * (k === 'seat' ? 1 : scale), w);
+      }
+      for (const k of Object.keys(acc)) {
+        if (k in pose) continue;
+        acc[k] = Array.isArray(acc[k]) ? acc[k].map((x) => x * (1 - w)) : acc[k] * (1 - w);
+      }
+    };
+    add(lib.idle(base), 1);
+
+    // 들고 있는 소품에 맞춘 팔 자세(동작이 지정하면 그쪽이 우선). 놓은 뒤에는 서서히 푼다. 던지기 중에는 쓰지 않는다.
+    if (c.id === 'GA-CHAR-NOOB') {
+      const throwing = actor.clips.filter((k) => k.action === 'throw').reduce((m, k) => Math.max(m, ease((T - k.t0 + 0.2) / 0.25) * (1 - ease((T - k.t1) / 0.3))), 0);
+      for (const prop of props.values()) {
+        for (const ev of prop.track) {
+          if (ev.attach?.actor !== actor.id || T < ev.t0 - 1e-9 || T >= ev.t1 + 0.35) continue;
+          // 같은 소품이 이어서 다시 붙는 구간은 끊김 없이 유지
+          const next = prop.track.some((n) => n !== ev && n.attach?.actor === actor.id && Math.abs(n.t0 - ev.t1) < 0.02);
+          const prevSame = prop.track.some((n) => n !== ev && n.attach?.actor === actor.id && Math.abs(n.t1 - ev.t0) < 0.02);
+          const out = T < ev.t1 ? 1 : next ? 0 : 1 - ease((T - ev.t1) / 0.35);
+          const w = (prevSame ? 1 : ease((T - ev.t0) / 0.3)) * out * (1 - throwing);
+          if (w <= 1e-3 || (next && T >= ev.t1)) continue;
+          if (ev.attach.at === 'both' || ev.attach.at === 'chest') {
+            const half = info(prop).size[0] / 2 + 0.01, off = ev.offset ?? [0, 0.16, 0.56];
+            ik.L.push({ local: [half, off[1], off[2]], w });
+            ik.R.push({ local: [-half, off[1], off[2]], w });
+          } else if (ev.attach.at?.startsWith('hand')) {
+            const side = ev.attach.at.endsWith('L') ? 'L' : 'R';
+            ik[side].push({ local: [side === 'L' ? 0.4 : -0.4, 0.22, 0.42], w });
+          }
+        }
+      }
+    }
+
+    for (const clip of actor.clips) {
+      if (!clip.action) continue;
+      const fadeIn = clip.fadeIn ?? FADE, fadeOut = clip.fadeOut ?? (clip.action === 'wave' ? 0.42 : 0.26);
+      // 시작·종료 자세: startPose 에서 출발해 동작으로 섞이고, endPose 로 끝나 다음 동작까지 유지한다
+      let end = 0;
+      if (clip.endPose && T >= clip.t1 - fadeIn) {
+        const next = actor.clips.reduce((m, k) => (k !== clip && k.action && k.t0 >= clip.t1 - 1e-9 ? Math.min(m, k.t0) : m), Infinity);
+        end = ease((T - (clip.t1 - fadeIn)) / fadeIn) * (T > next ? 1 - ease((T - next) / fadeIn) : 1);
+      }
+      const still = (id) => {
+        if (!lib[id]) throw new Error(`unknown pose action ${id}`);
+        return lib[id]({ ...base, t: 1.2, dur: 2, params: {} });
+      };
+      if (end > 0) add(still(clip.endPose), end, 1);
+      if (clip.startPose && T >= clip.t0 && T < clip.t0 + fadeIn) add(still(clip.startPose), 1 - ease((T - clip.t0) / fadeIn), 1);
+      if (T < clip.t0 - 1e-9 || T >= clip.t1 + fadeOut) continue;
+      const local = Math.min(T, clip.t1) - clip.t0, dur = clip.t1 - clip.t0;
+      const w = ease((T - clip.t0) / fadeIn) * (T > clip.t1 ? 1 - ease((T - clip.t1) / fadeOut) : 1) * (1 - end);
+      const pose = lib[clip.action]({ ...base, t: local, dur, params: clip });
+      add(pose, w, clip.intensity ?? 1);
+      for (const [side, spec] of Object.entries(pose.ik ?? {})) {
+        if (clip.target && side === (clip.hand ?? 'R')) continue;
+        ik[side].push({ ...(spec.at ? { local: spec.at } : spec), w: spec.w * w * Math.min(1, clip.intensity ?? 1) });
+      }
+      if (clip.target) {
+        const u = (T - clip.t0) / dur, at = clip.contact ?? 0.5;
+        const reach = u < at ? ease(u / at) : clip.hold ? 1 : 1 - ease((u - at) / Math.max(1 - at, 1e-6));
+        const hold = T > clip.t1 ? 1 - ease((T - clip.t1) / fadeOut) : 1;
+        for (const side of clip.hand === 'both' ? ['L', 'R'] : [clip.hand ?? 'R']) {
+          ik[side].push({ target: clip.target, clip, side, w: reach * hold, bend: clip.action !== 'point' });
+        }
+      }
+    }
+
+    // 표정에 따른 몸짓
+    const morph = morphWeights(actor, c.master, T);
+    for (const [name, w] of Object.entries(morph)) {
+      const make = EMOTION[c.id][name];
+      if (!make || w <= 0) continue;
+      for (const [joint, v] of Object.entries(make(T))) acc[joint] = [0, 1, 2].map((i) => (acc[joint]?.[i] ?? 0) + v[i] * w);
+    }
+    for (const k of ['ear_L', 'ear_R']) if (acc[k]) acc[k][0] = clamp(acc[k][0], -82, 36);
+    return { pose: acc, ik, morph, tr };
+  }
+
+  function morphWeights(actor, master, T) {
+    let cur = { name: 'default' }, prev = { name: 'default' };
+    for (const e of actor.expressions ?? []) if (T >= e.t) { prev = cur; cur = e; }
+    const k = cur.t === undefined ? 1 : ease((T - cur.t) / (cur.blend ?? 0.16));
+    const w = Object.fromEntries(master.expressions.slice(1).map((n) => [n, 0]));
+    if (prev.name !== 'default') w[prev.name] += (prev.intensity ?? 1) * (1 - k);
+    if (cur.name !== 'default') w[cur.name] += (cur.intensity ?? 1) * k;
+    return w;
+  }
+
+  function targetWorld(spec, actorId, T) {
+    const t = spec.target;
+    const both = spec.clip?.hand === 'both';
+    // 양손: 배우 기준 좌우에서 소품을 감싼다
+    const around = (center, width) => {
+      const yaw = traj[actorId][Math.round(T * fps)].yaw * D2R;
+      return center.add(new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar((spec.side === 'L' ? 1 : -1) * (width / 2 + 0.01))).add(new Vector3(0, t.height ?? 0.06, 0));
+    };
+    if (t.point) return both ? around(V(t.point), t.width ?? info(props.get(t.of)).size[0]) : V(t.point);
+    const prop = props.get(t.prop);
+    let state = propState(prop, T, false);
+    // 이미 내 손에 있으면 잡기 직전 위치를 겨냥한다
+    const held = carried(actorId, T).find((h) => h.prop === prop);
+    if (held) state = propState(prop, held.ev.t0 - 1e-4, true);
+    else {
+      const last = [...prop.track].reverse().find((ev) => ev.attach && ev.t1 <= T + 1e-9);
+      if (last) state = propState(prop, T, true);
+    }
+    const i = info(prop);
+    if (both) return around(V(state.p), i.size[0]);
+    const local = t.at ?? i.grip ?? [0, i.size[1] / 2, 0];
+    return propPoint(i, state, local, !t.at || t.door);
+  }
+
+  const cache = new Map();
+  function actorAt(actorId, f) {
+    const key = `${actorId}:${f}`;
+    if (cache.has(key)) return cache.get(key);
+    const actor = actorsIn.find((a) => a.id === actorId);
+    const c = chars[actorId], master = c.master, an = c.anchors, T = f / fps;
+    const { pose, ik, morph, tr } = composePose(actor, T, f);
+    const J = (s) => `${master.prefix}_j_${s}`;
+    const nodes = {};
+    for (const j of master.joints) nodes[j.name] = { p: [...j.t], q: euler(pose[j.short] ?? [0, 0, 0]).toArray() };
+    const root = master.joints[0].name, body = J('body');
+    const yawQ = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), tr.yaw * D2R);
+    nodes[root] = { p: [tr.x, 0, tr.z], q: yawQ.toArray() };
+    if (pose.back) nodes[body].p[2] -= pose.back;
+    if (pose.drop) {
+      nodes[body].p[1] -= pose.drop;
+      for (const j of master.joints) if (j.parent === body && /_(hip|leg)_/.test(j.name)) nodes[j.name].p[1] += pose.drop;
+    }
+    for (const [short, key2] of [['hip_L', 'stepL'], ['hip_R', 'stepR'], ['leg_FL', 'stepFL'], ['leg_FR', 'stepFR'], ['leg_BL', 'stepBL'], ['leg_BR', 'stepBR']]) {
+      if (pose[key2] && nodes[J(short)]) nodes[J(short)].p[1] += pose[key2];
+    }
+    // 접지: 팔을 뺀 최저점을 지면에(앉으면 좌면에) 맞춘다
+    const grounded = () => {
+      const world = solve(master, nodes, new Matrix4());
+      const noArms = { ...master, parts: master.parts.filter((p) => !/_m_(upperarm|forearm|hand)_/.test(p.name)) };
+      nodes[root].p[1] = 0;
+      const w0 = solve(master, nodes, new Matrix4());
+      nodes[root].p[1] = -lowestPoint(noArms, w0) + (pose.lift ?? 0) + (pose.seat ?? 0);
+      return world;
+    };
+    grounded();
+
+    if (an.joint('shoulder_R')) applyArmIK();
+
+    function applyArmIK() {
+      const specs = {};
+      for (const side of ['L', 'R']) specs[side] = ik[side].filter((s) => s.w > 1e-3);
+      if (!specs.L.length && !specs.R.length) return;
+      const torso = J('torso');
+      const baseTorso = new Quaternion(...nodes[torso].q);
+      const worldOf = (s, m) => {
+        if (s.local) return V(s.local).applyMatrix4(m[torso]);
+        if (s.self) {
+          const local = an[s.self].clone().add(V(s.offset ?? [0, 0, 0]));
+          if (s.useProp) {
+            // 손에 든 소품의 '쓰는 위치'가 입에 오도록 손 위치를 역산
+            const held = carried(actorId, T).find((h) => h.ev.attach.at?.startsWith('hand'));
+            if (held) {
+              const i = info(held.prop);
+              local.sub(V(i.use ?? [0, i.size[1], 0]).sub(V(i.grip ?? [0, 0, 0])).applyQuaternion(euler(held.ev.tilt ?? [0, 0, 0])));
+            } else local.add(V([-0.04, -0.09, 0.06]));
+          }
+          return local.applyMatrix4(m[J('head')]);
+        }
+        return targetWorld(s, actorId, T);
+      };
+      const reachOf = (side) => {
+        const a = V(an.joint(`elbow_${side}`).t), b = V(an.joint(`wrist_${side}`).t).add(an.hand[side]);
+        return { a, b, max: a.clone().add(b).length() };
+      };
+      // 손이 닿지 않으면 허리를 숙인다
+      let bend = 0;
+      for (const side of ['L', 'R']) {
+        for (const s of specs[side]) {
+          if (!s.bend) continue;
+          let need = 0;
+          for (let pitch = 0; pitch <= 86; pitch += 2) {
+            nodes[torso].q = baseTorso.clone().multiply(euler([pitch, 0, 0])).toArray();
+            const m = solve(master, nodes, new Matrix4());
+            const shoulder = V(an.joint(`shoulder_${side}`).t).applyMatrix4(m[torso]);
+            need = pitch;
+            if (shoulder.distanceTo(worldOf(s, m)) <= reachOf(side).max * 0.985) break;
+          }
+          bend = Math.max(bend, need * s.w);
+        }
+      }
+      nodes[torso].q = baseTorso.clone().multiply(euler([bend, 0, 0])).toArray();
+      const head = J('head');
+      nodes[head].q = new Quaternion(...nodes[head].q).multiply(euler([-0.45 * bend, 0, 0])).toArray();
+      for (const side of ['L', 'R']) {
+        const { a, b } = reachOf(side);
+        const sj = J(`shoulder_${side}`), ej = J(`elbow_${side}`);
+        for (const s of specs[side]) {
+          const m = solve(master, nodes, new Matrix4());
+          const v = worldOf(s, m).applyMatrix4(m[torso].clone().invert()).sub(V(an.joint(`shoulder_${side}`).t));
+          const want = v.length();
+          // 팔꿈치 각도: 어깨-손 거리가 목표와 같아지도록
+          let best = 0, err = Infinity;
+          for (let phi = 0; phi >= -145; phi -= 1) {
+            const d = Math.abs(a.clone().add(b.clone().applyAxisAngle(new Vector3(1, 0, 0), phi * D2R)).length() - want);
+            if (d < err - 1e-9) { err = d; best = phi; }
+          }
+          const chain = a.clone().add(b.clone().applyAxisAngle(new Vector3(1, 0, 0), best * D2R)).normalize();
+          const q = new Quaternion().setFromUnitVectors(chain, v.normalize());
+          nodes[sj].q = new Quaternion(...nodes[sj].q).slerp(q, s.w).toArray();
+          nodes[ej].q = new Quaternion(...nodes[ej].q).slerp(euler([best, 0, 0]), s.w).toArray();
+          nodes[J(`wrist_${side}`)].q = new Quaternion(...nodes[J(`wrist_${side}`)].q).slerp(new Quaternion(), s.w).toArray();
+        }
+      }
+    }
+
+    grounded();
+    const state = { master, nodes, morph, lift: (pose.lift ?? 0) + (pose.seat ?? 0), yaw: tr.yaw, speed: tr.speed, world: solve(master, nodes, new Matrix4()) };
+    cache.set(key, state);
+    return state;
+  }
+
+  // ── 효과(눈물·땀·크림) ────────────────────────────────────────────────
+  function effects(T, actors) {
+    const out = [];
+    for (const actor of actorsIn) {
+      const st = actors[actor.id], c = chars[actor.id], an = c.anchors, m = st.world[`${c.master.prefix}_j_head`];
+      const at = (x, y, z) => V([x, y, z]).applyMatrix4(m).toArray();
+      const big = c.id === 'GA-CHAR-NOOB' ? 1 : 0.8;
+      if ((st.morph.cry ?? 0) > 0.4) {
+        for (const sx of [-1, 1]) {
+          const u = (T * 1.5 + (sx > 0 ? 0.5 : 0)) % 1;
+          out.push({ kind: 'tear', p: at(sx * (c.id === 'GA-CHAR-NOOB' ? 0.085 : 0.075), an.eyes.y - 0.06 - 0.2 * u * big, an.eyes.z + 0.03), s: 0.032 * big * st.morph.cry * (1 - 0.5 * u) });
+        }
+      }
+      if ((st.morph.flustered ?? 0) > 0.4) {
+        const u = (T * 0.9) % 1;
+        out.push({ kind: 'sweat', p: at(an.headHalf * 0.92, an.headTop - 0.08 - 0.09 * u, an.mouth.z - 0.02), s: 0.05 * big * st.morph.flustered });
+      }
+      for (const fx of actor.fx ?? []) {
+        if (T < fx.t0 || T >= fx.t1) continue;
+        if (fx.kind === 'cream') {
+          for (const [dx, dy, r] of [[-0.07, -0.005, 0.034], [-0.035, -0.035, 0.022], [0.085, 0.02, 0.026]]) {
+            out.push({ kind: 'cream', p: at(an.mouth.x + dx, an.mouth.y + dy, an.mouth.z + 0.008), s: r });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  // ── 카메라 ─────────────────────────────────────────────────────────
+  const propStates = new Map();
+  const propAt = (id, f) => {
+    const key = `${id}:${f}`;
+    if (!propStates.has(key)) propStates.set(key, propState(props.get(id), f / fps));
+    return propStates.get(key);
+  };
+  const subjectPoints = (id, part, f) => {
+    if (chars[id]) {
+      const st = actorAt(id, f);
+      return chars[id].master.parts.filter((p) => PARTS[part].test(p.name)).flatMap((p) => p.points.map((q) => V(q).applyMatrix4(st.world[p.joint])));
+    }
+    const prop = props.get(id);
+    if (!prop) throw new Error(`camera subject ${id} 가 없음`);
+    const s = propAt(id, f), [lo, hi] = info(prop).bounds;
+    const out = [];
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) out.push(propPoint(info(prop), s, [x, y, z]));
+    return out;
+  };
+  const range = bg?.camera ?? { azimuth: [-75, 75], maxDistance: 16 };
+  for (const s of scene.camera.shots) if (!PRESETS[s.preset]) throw new Error(`unknown camera preset ${s.preset}`);
+  let track = null;
+  const camera = () => (track ??= cameraTrack({
+    shots: scene.camera.shots, frames, fps, aspect: width / height, range, points: subjectPoints,
+    yawOf: (id, f) => (chars[id] ? ((actorAt(id, f).yaw + 540) % 360) - 180 : 0),
+  }));
+
+  const frame = (f) => {
+    const T = f / fps;
+    const actors = Object.fromEntries(actorsIn.map((a) => [a.id, actorAt(a.id, f)]));
+    const state = {};
+    for (const p of props.values()) state[p.id] = { asset: p.asset, ...propAt(p.id, f) };
+    return { actors, props: state, camera: camera()[f], fx: effects(T, actors) };
+  };
+  return { frames, fps, frame, props, chars, registry, background: bg };
+}
+
+const round = (x) => Math.round(x * 1e5) / 1e5;
+
+export function bake(scene, masters, registry) {
+  const ev = createEvaluator(scene, masters, registry);
+  const out = [];
+  const R = (a) => a.map(round);
+  for (let f = 0; f < ev.frames; f++) {
+    const fr = ev.frame(f);
+    const entry = {
+      actors: Object.fromEntries(Object.entries(fr.actors).map(([id, a]) => [id, {
+        nodes: Object.fromEntries(Object.entries(a.nodes).map(([n, v]) => [n, { p: R(v.p), q: R(v.q) }])),
+        morph: Object.fromEntries(Object.entries(a.morph).map(([n, v]) => [n, round(v)])),
+        lift: round(a.lift),
+      }])),
+      props: Object.fromEntries(Object.entries(fr.props).map(([id, p]) => {
+        const row = { visible: p.visible, p: R(p.p), q: R(p.q) };
+        if (p.asset) Object.assign(row, { asset: p.asset, open: round(p.open), hide: p.hide });
+        if (p.squash) row.squash = { node: p.squash.node, v: round(p.squash.v) };
+        return [id, row];
+      })),
+      camera: { pos: R(fr.camera.pos), target: R(fr.camera.target), fov: round(fr.camera.fov) },
+    };
+    if (fr.camera.preset) Object.assign(entry.camera, { preset: fr.camera.preset, part: fr.camera.part, subjects: fr.camera.subjects });
+    if (fr.camera.hide) entry.camera.hide = fr.camera.hide;
+    if (fr.fx?.length) entry.fx = fr.fx.map((x) => ({ kind: x.kind, p: R(x.p), s: round(x.s) }));
+    out.push(entry);
+  }
+  return out;
+}

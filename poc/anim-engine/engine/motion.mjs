@@ -248,8 +248,8 @@ export function validateScene(scene, masters) {
 }
 
 // 1단계: 루트 궤적(x, z, yaw, 클립 내 누적거리)
-function trajectories(scene, frames, fps) {
-  const out = {};
+export function trajectories(scene, frames, fps, extra = {}) {
+  const out = { ...extra };
   const order = [...scene.actors].sort((a, b) => Number(a.clips.some((c) => c.follow)) - Number(b.clips.some((c) => c.follow)));
   for (const actor of order) {
     const rows = [];
@@ -283,6 +283,7 @@ function trajectories(scene, frames, fps) {
       const face = [...actor.clips].reverse().find((c) => T >= c.t0 - 1e-9 && T < c.t1 && c.face !== undefined);
       if (face) {
         if (typeof face.face === 'number') wantYaw = face.face;
+        else if (Array.isArray(face.face)) wantYaw = Math.atan2(face.face[0] - x, face.face[1] - z) / D2R;
         else {
           const tgt = out[face.face]?.[f] ?? { x: scene.actors.find((a) => a.id === face.face).start.pos[0], z: scene.actors.find((a) => a.id === face.face).start.pos[1] };
           wantYaw = Math.atan2(tgt.x - x, tgt.z - z) / D2R;
@@ -339,7 +340,7 @@ function morphWeights(actor, T) {
 }
 
 // 관절 월드 행렬 계산 (지면 접촉·소품 부착용)
-function solve(master, nodes, rootMatrix) {
+export function solve(master, nodes, rootMatrix) {
   const world = {};
   for (const j of master.joints) {
     const n = nodes[j.name];
@@ -385,7 +386,7 @@ function actorFrame(scene, masters, actor, traj, T) {
   return { master, nodes, lift: pose.lift ?? 0, morph: morphWeights(actor, T) };
 }
 
-function sampleKeys(keys, T, field) {
+export function sampleKeys(keys, T, field) {
   if (T <= keys[0].t) return keys[0][field];
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1], b = keys[i];

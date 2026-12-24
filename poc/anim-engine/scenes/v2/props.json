@@ -1,0 +1,939 @@
+{
+ "schema": "globloani.scene/1",
+ "meta": {
+  "id": "props",
+  "title": "소품 MASTER 30종",
+  "fps": 1,
+  "duration": 30,
+  "width": 360,
+  "height": 360,
+  "motion": 2
+ },
+ "background": null,
+ "environment": {
+  "background": "#dfe9f2",
+  "ambient": {
+   "color": "#e2e8f6",
+   "intensity": 0.72
+  },
+  "sun": {
+   "color": "#fffaf3",
+   "intensity": 1.75,
+   "azimuth": 24,
+   "elevation": 50
+  },
+  "ground": {
+   "color": "#d9dee6",
+   "size": 40,
+   "roughness": 0.95
+  },
+  "static": []
+ },
+ "camera": {
+  "shots": [
+   {
+    "t0": 0,
+    "t1": 1,
+    "preset": "prop_closeup",
+    "subjects": [
+     "sofa"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 1,
+    "t1": 2,
+    "preset": "prop_closeup",
+    "subjects": [
+     "living_table"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 2,
+    "t1": 3,
+    "preset": "prop_closeup",
+    "subjects": [
+     "tv"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 3,
+    "t1": 4,
+    "preset": "prop_closeup",
+    "subjects": [
+     "chair"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 4,
+    "t1": 5,
+    "preset": "prop_closeup",
+    "subjects": [
+     "dining_table"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 5,
+    "t1": 6,
+    "preset": "prop_closeup",
+    "subjects": [
+     "fridge"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 6,
+    "t1": 7,
+    "preset": "prop_closeup",
+    "subjects": [
+     "microwave"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 7,
+    "t1": 8,
+    "preset": "prop_closeup",
+    "subjects": [
+     "sink"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 8,
+    "t1": 9,
+    "preset": "prop_closeup",
+    "subjects": [
+     "stove"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 9,
+    "t1": 10,
+    "preset": "prop_closeup",
+    "subjects": [
+     "bed"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 10,
+    "t1": 11,
+    "preset": "prop_closeup",
+    "subjects": [
+     "pillow"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 11,
+    "t1": 12,
+    "preset": "prop_closeup",
+    "subjects": [
+     "desk"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 12,
+    "t1": 13,
+    "preset": "prop_closeup",
+    "subjects": [
+     "computer"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 13,
+    "t1": 14,
+    "preset": "prop_closeup",
+    "subjects": [
+     "monitor"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 14,
+    "t1": 15,
+    "preset": "prop_closeup",
+    "subjects": [
+     "game_console"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 15,
+    "t1": 16,
+    "preset": "prop_closeup",
+    "subjects": [
+     "toy_box"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 16,
+    "t1": 17,
+    "preset": "prop_closeup",
+    "subjects": [
+     "toilet"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 17,
+    "t1": 18,
+    "preset": "prop_closeup",
+    "subjects": [
+     "washbasin"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 18,
+    "t1": 19,
+    "preset": "prop_closeup",
+    "subjects": [
+     "bathtub"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 19,
+    "t1": 20,
+    "preset": "prop_closeup",
+    "subjects": [
+     "bath_door"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 20,
+    "t1": 21,
+    "preset": "prop_closeup",
+    "subjects": [
+     "cup"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 21,
+    "t1": 22,
+    "preset": "prop_closeup",
+    "subjects": [
+     "plate"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 22,
+    "t1": 23,
+    "preset": "prop_closeup",
+    "subjects": [
+     "spoon"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 23,
+    "t1": 24,
+    "preset": "prop_closeup",
+    "subjects": [
+     "pot"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 24,
+    "t1": 25,
+    "preset": "prop_closeup",
+    "subjects": [
+     "ramen"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 25,
+    "t1": 26,
+    "preset": "prop_closeup",
+    "subjects": [
+     "cake"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 26,
+    "t1": 27,
+    "preset": "prop_closeup",
+    "subjects": [
+     "icecream"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 27,
+    "t1": 28,
+    "preset": "prop_closeup",
+    "subjects": [
+     "carrot"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 28,
+    "t1": 29,
+    "preset": "prop_closeup",
+    "subjects": [
+     "gift_box"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   },
+   {
+    "t0": 29,
+    "t1": 30,
+    "preset": "prop_closeup",
+    "subjects": [
+     "ball"
+    ],
+    "fill": 0.82,
+    "smooth": 0
+   }
+  ]
+ },
+ "actors": [],
+ "props": [
+  {
+   "id": "sofa",
+   "asset": "sofa",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 0,
+     "visible": true
+    },
+    {
+     "t": 1,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "living_table",
+   "asset": "living_table",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 1,
+     "visible": true
+    },
+    {
+     "t": 2,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "tv",
+   "asset": "tv",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 2,
+     "visible": true
+    },
+    {
+     "t": 3,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "chair",
+   "asset": "chair",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 3,
+     "visible": true
+    },
+    {
+     "t": 4,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "dining_table",
+   "asset": "dining_table",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 4,
+     "visible": true
+    },
+    {
+     "t": 5,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "fridge",
+   "asset": "fridge",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 5,
+     "visible": true
+    },
+    {
+     "t": 6,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "microwave",
+   "asset": "microwave",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 6,
+     "visible": true
+    },
+    {
+     "t": 7,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "sink",
+   "asset": "sink",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 7,
+     "visible": true
+    },
+    {
+     "t": 8,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "stove",
+   "asset": "stove",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 8,
+     "visible": true
+    },
+    {
+     "t": 9,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "bed",
+   "asset": "bed",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 9,
+     "visible": true
+    },
+    {
+     "t": 10,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "pillow",
+   "asset": "pillow",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 10,
+     "visible": true
+    },
+    {
+     "t": 11,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "desk",
+   "asset": "desk",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 11,
+     "visible": true
+    },
+    {
+     "t": 12,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "computer",
+   "asset": "computer",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 12,
+     "visible": true
+    },
+    {
+     "t": 13,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "monitor",
+   "asset": "monitor",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 13,
+     "visible": true
+    },
+    {
+     "t": 14,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "game_console",
+   "asset": "game_console",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 14,
+     "visible": true
+    },
+    {
+     "t": 15,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "toy_box",
+   "asset": "toy_box",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 15,
+     "visible": true
+    },
+    {
+     "t": 16,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "toilet",
+   "asset": "toilet",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 16,
+     "visible": true
+    },
+    {
+     "t": 17,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "washbasin",
+   "asset": "washbasin",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 17,
+     "visible": true
+    },
+    {
+     "t": 18,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "bathtub",
+   "asset": "bathtub",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 18,
+     "visible": true
+    },
+    {
+     "t": 19,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "bath_door",
+   "asset": "bath_door",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 19,
+     "visible": true
+    },
+    {
+     "t": 20,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "cup",
+   "asset": "cup",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 20,
+     "visible": true
+    },
+    {
+     "t": 21,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "plate",
+   "asset": "plate",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 21,
+     "visible": true
+    },
+    {
+     "t": 22,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "spoon",
+   "asset": "spoon",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 22,
+     "visible": true
+    },
+    {
+     "t": 23,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "pot",
+   "asset": "pot",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 23,
+     "visible": true
+    },
+    {
+     "t": 24,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "ramen",
+   "asset": "ramen",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 24,
+     "visible": true
+    },
+    {
+     "t": 25,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "cake",
+   "asset": "cake",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 25,
+     "visible": true
+    },
+    {
+     "t": 26,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "icecream",
+   "asset": "icecream",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 26,
+     "visible": true
+    },
+    {
+     "t": 27,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "carrot",
+   "asset": "carrot",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 27,
+     "visible": true
+    },
+    {
+     "t": 28,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "gift_box",
+   "asset": "gift_box",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 28,
+     "visible": true
+    },
+    {
+     "t": 29,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "ball",
+   "asset": "ball",
+   "visible": false,
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "track": [
+    {
+     "t": 29,
+     "visible": true
+    },
+    {
+     "t": 30,
+     "visible": false
+    }
+   ]
+  }
+ ]
+}
