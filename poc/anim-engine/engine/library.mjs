@@ -1,13 +1,14 @@
 // 동작 MASTER (motion 2). 기존 motion.mjs 의 동작을 그대로 쓰고 부족한 동작만 더한다.
 // 반환 형식: { 관절short: [rx,ry,rz](도), lift, drop, back, stepL.. (m, 다리를 몸 안으로 올림),
 //             ik: { L|R: { at: [x,y,z] (몸통 관절 기준 m) | self:'mouth'|'eyes', w } } }
+import { poseAt } from './flow.mjs';
 import { ACTIONS } from './motion.mjs';
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
 const bump = (t) => (t <= 0 || t >= 1 ? 0 : Math.sin(Math.PI * t));
-const sin = Math.sin, PI = Math.PI, TAU = Math.PI * 2, R2D = 180 / Math.PI;
+const sin = Math.sin, cos = Math.cos, PI = Math.PI, TAU = Math.PI * 2, R2D = 180 / Math.PI;
 
 // 반복 동작의 주파수(Hz). repeat 를 주면 동작 시간 안에 그 횟수만큼 반복한다.
 const hz = (c, base) => (c.params.repeat ? c.params.repeat / c.dur : base);
@@ -25,7 +26,7 @@ function swingLeg(phase, amp) {
 const NOOB_LEG = 0.669, GUBBY_LEG = 0.237; // 고관절에서 바닥 접점까지 앞뒤로 움직이는 유효 길이
 
 function noobGait(c, run) {
-  if (c.rig) return kneeGait(c, run); // 무릎 MASTER. 아래는 1.1.0 이하(기존 씬 재현용)
+  if (c.rig) return {}; // 무릎 MASTER 의 걸음은 이동 궤적 전체를 보고 planSteps 가 만든다. 아래는 1.1.0 이하(기존 씬 재현용)
   const amp = run ? 40 : 27;
   const cycle = 4 * NOOB_LEG * sin(amp * PI / 180) * (run ? 1.35 : 1);
   const ph = c.dist / cycle;
@@ -79,55 +80,165 @@ function roll(rig, deg) {
   return { dy: c.y - (c.y * Math.cos(a) - c.z * sin(a)), dz: c.z - (c.y * sin(a) + c.z * Math.cos(a)) + rig.round * a };
 }
 
-function footPath(rig, u, g, cycle) {
-  if (u < g.duty) {
-    const q = u / g.duty;
-    const pitch = q < 0.16 ? -g.heel * (1 - ease(q / 0.16)) : g.toe * ease((q - 0.62) / 0.38);
-    const r = roll(rig, pitch);
-    return { z: g.A - q * 2 * g.A + r.dz, y: r.dy, pitch, air: 0 };
-  }
-  const v = (u - g.duty) / (1 - g.duty), from = roll(rig, g.toe), to = roll(rig, -g.heel);
-  const z0 = -g.A + from.dz, z1 = g.A + to.dz;
-  const m = -cycle * (1 - g.duty) * 0.8; // 뗄 때와 닿을 때 발이 지면에 대해 거의 멈춰 있도록
-  const v2 = v * v, v3 = v2 * v;
-  const z = (2 * v3 - 3 * v2 + 1) * z0 + (v3 - 2 * v2 + v) * m + (-2 * v3 + 3 * v2) * z1 + (v3 - v2) * m;
-  return { z, y: lerp(from.dy, to.dy, ease(v)) + g.lift * sin(PI * Math.pow(v, 0.85)), pitch: lerp(g.toe, -g.heel, ease(v)), air: v };
+// 속도·걷기/달리기에 따른 보행 값을 섞는다(r: 0 걷기 ↔ 1 달리기)
+function gaitMix(pace, r) {
+  const w = { ...GAIT.walk, ...gaitStride(pace, false) }, v = { ...GAIT.run, ...gaitStride(pace, true) };
+  return Object.fromEntries(Object.keys(w).map((k) => [k, lerp(w[k], v[k], r)]));
 }
+const frac = (x) => ((x % 1) + 1) % 1;
+const follow = (x, target, fps, tau) => x + (target - x) * Math.min(1, 1 / (fps * tau));
 
-function kneeGait(c, run) {
-  const kind = run ? 'run' : 'walk', g = { ...GAIT[kind], ...gaitStride(c.pace, run) };
-  const cycle = c.cycle ?? g.cycle;             // 한 주기 이동거리
-  const ph = (c.phase ?? c.dist / cycle) % 1;   // 위상은 stage 가 속도 변화를 따라 누적한다(걷기·달리기 공통)
-  const uL = ph, uR = (ph + 0.5) % 1;
-  const rig = c.rig;
-  const L = footPath(rig, uL, g, cycle), R = footPath(rig, uR, g, cycle);
-  const sway = g.sway * sin(TAU * (ph - g.duty / 2 + 0.25)); // 디딘 발 쪽으로 체중 이동
-  // 골반 높이: 디딘 다리가 목표 무릎 각이 되도록 (선 자세 대비 m)
-  const height = (u) => {
-    const q = Math.min(u / g.duty, 1), f = footPath(rig, Math.min(u, g.duty * 0.9999), g, cycle);
-    const d = rig.len * Math.cos(keys(STANCE_KNEE[kind], q) * PI / 360);
-    return Math.sqrt(Math.max(d * d - f.z * f.z - rig.splay ** 2, 0.04)) + f.y - Math.sqrt(rig.len ** 2 - rig.splay ** 2);
+/**
+ * 걷기·달리기의 걸음을 이동 궤적 전체에서 정한다. 발은 지면(이동 경로) 좌표에 놓고, 몸 기준 위치는 프레임마다 뺀다.
+ * 그래서 속도가 바뀌거나 관성으로 밀려나도 디딘 발은 미끄러지지 않고, 멈추면 뒤에 남은 발을 모아 선다.
+ * rows: 프레임별 {speed}. kind(f): 'walk' | 'run' | 'other'(다른 이동) | null. 결과는 rows[f].loco.
+ */
+export function planSteps(rows, kind, rig, fps) {
+  const dt = 1 / fps, base = Math.sqrt(rig.len ** 2 - rig.splay ** 2);
+  const reach = (len, z) => Math.sqrt(Math.max(len * len - z * z - rig.splay ** 2, 0.04));
+  for (const row of rows) row.loco = null;
+  const average = (f) => { // f 가 속한 걷기·달리기 구간의 평균 속도
+    let a = f, b = f;
+    while (a > 0 && kind(a - 1) === kind(f)) a--;
+    while (b < rows.length - 1 && kind(b + 1) === kind(f)) b++;
+    return rows.slice(a, b + 1).reduce((m, r) => m + r.speed, 0) / (b - a + 1);
   };
-  const half = ph % 0.5, lead = ph < 0.5 ? uL : uR, trail = ph < 0.5 ? uR : uL;
-  let bob;
-  if (!run) {
-    const both = g.duty - 0.5; // 두 발이 닿는 구간: 뒷발에서 앞발로 체중을 넘긴다
-    bob = half < both ? lerp(height(trail), height(lead), ease(half / both)) : height(lead);
-    bob = Math.min(bob, height(lead) + 0.012);
-  } else if (half < g.duty) bob = height(half);
-  else {
-    const v = (half - g.duty) / (0.5 - g.duty); // 두 발이 모두 뜬 구간
-    bob = lerp(height(g.duty * 0.9999), height(0), v) + 0.045 * 4 * v * (1 - v);
+
+  let f = 0, carry = null;
+  while (f < rows.length) {
+    const first = kind(f);
+    if (!(first === 'walk' || first === 'run') || rows[f].speed <= 0.05) { f++; carry = null; continue; }
+
+    // 1) 구간: 걷기·달리기 중이거나 그 뒤 관성으로 밀려가는 동안
+    const f0 = f, frames = [];
+    let s = 0, pace = average(f), r = first === 'run' ? 1 : 0, speed = rows[f].speed, cycle = gaitMix(pace, r).cycle;
+    let phase = gaitMix(pace, r).duty / 2 + 0.5; // 출발: 한 발은 디딤 중간, 다른 발은 바로 뗀다
+    const phase0 = phase;
+    for (; f < rows.length; f++) {
+      const k = kind(f);
+      if (k === 'other' || (f > f0 && rows[f].speed < (k ? 0.05 : 0.25))) break;
+      const moving = k === 'walk' || k === 'run';
+      pace = follow(pace, moving ? average(f) : rows[f].speed, fps, 0.2);
+      r = follow(r, moving ? (k === 'run' ? 1 : 0) : (pace > 2.4 ? 1 : 0), fps, 0.22);
+      speed = follow(speed, rows[f].speed, fps, 0.12);
+      const g = gaitMix(pace, r);
+      cycle = follow(cycle, g.cycle, fps, 0.3);
+      const step = rows[f].speed * dt;
+      s += step;
+      phase += Math.max(step / cycle, 0.9 * dt);
+      frames.push({ f, s, phase, g, r, k: ease(speed / 0.9) });
+    }
+    const tail = []; // 구간 뒤 남은 밀림
+    let end = s;
+    for (let i = f; i < rows.length && !kind(i) && rows[i].speed > 0.005; i++) tail.push((end += rows[i].speed * dt));
+    const posAt = (ph) => { // 그 위상일 때의 이동 거리
+      if (ph >= frames[frames.length - 1].phase) return end;
+      let i = 0;
+      while (frames[i].phase < ph) i++;
+      const a = i ? frames[i - 1] : { phase: phase0, s: 0 }, b = frames[i];
+      return lerp(a.s, b.s, clamp((ph - a.phase) / (b.phase - a.phase)));
+    };
+
+    // 2) 두 발
+    const feet = ['L', 'R'].map((side, i) => {
+      const o = i * 0.5, u = frac(phase0 + o), g = frames[0].g;
+      const at = carry ? carry[i] : 0;
+      return { side, o, u, pos: at, y: 0, pitch: 0, swing: u >= g.duty, from: at, liftU: u, liftPitch: 0 };
+    });
+    const stance = (foot, q, g, k) => {
+      foot.pitch = (q < 0.16 ? -g.heel * (1 - ease(q / 0.16)) : g.toe * ease((q - 0.62) / 0.38)) * k;
+      foot.y = 0;
+    };
+    const record = (fr, i) => {
+      const { g, r: run, k } = fr, legs = { g: 1, soft: 0.014 * run * k };
+      const planted = [];
+      for (const foot of feet) {
+        const d = roll(rig, foot.pitch);
+        const z = foot.pos - fr.s + (foot.swing ? 0 : d.dz), y = foot.y + (foot.swing ? 0 : d.dy);
+        const rel = clamp(z, -0.4, 0.4);
+        Object.assign(legs, { [`gz${foot.side}`]: rel, [`gy${foot.side}`]: y, [`gp${foot.side}`]: foot.pitch });
+        if (!foot.swing) planted.push({ u: foot.u, z: rel, y });
+      }
+      // 골반 높이: 디딘 다리가 목표 무릎 각이 되도록. 두 발이 닿는 동안 뒷발에서 앞발로 체중을 넘긴다
+      const height = (z, q, y) => reach(rig.len * Math.cos(lerp(keys(STANCE_KNEE.walk, q), keys(STANCE_KNEE.run, q), run) * PI / 360), z) + y - base;
+      const at = (p) => height(p.z, clamp(p.u / g.duty), p.y);
+      let bob;
+      if (planted.length === 2) {
+        const [lead, trail] = planted.sort((a, b) => a.u - b.u);
+        bob = Math.min(lerp(at(trail), at(lead), ease(lead.u / Math.max(g.duty - 0.5, 0.06))), at(lead) + 0.012);
+      } else if (planted.length === 1) bob = at(planted[0]);
+      else {
+        const w = clamp((frac(fr.phase * 2) / 2 - g.duty) / Math.max(0.5 - g.duty, 0.02));
+        bob = lerp(height(-g.A, 1, roll(rig, g.toe).dy), height(g.A, 0, 0), w) + 0.045 * 4 * w * (1 - w);
+      }
+      bob *= k;
+      for (const p of planted) bob = Math.min(bob, reach(rig.len * 0.998, p.z) + p.y - base);
+      legs.bob = bob;
+      const shift = sin(TAU * (fr.phase - g.duty / 2 + 0.25));
+      legs.sway = g.sway * shift * k;
+      legs.pyaw = -g.yaw * cos(TAU * fr.phase) * k;
+      legs.proll = lerp(2.2, 1.2, run) * shift * k;
+      // 팔은 후속 움직임에서 늦어지는 만큼 조금 앞선 위상으로 준다
+      const c = cos(TAU * (fr.phase + lerp(0.045, 0.125, run))), h = cos(TAU * fr.phase);
+      const upper = {
+        shoulder_L: [g.arm * c * k, 0, lerp(2, 6, run) * k], shoulder_R: [-g.arm * c * k, 0, -lerp(2, 6, run) * k],
+        elbow_L: [lerp(-14 + 9 * c, -68, run) * k, 0, 0], elbow_R: [lerp(-14 - 9 * c, -68, run) * k, 0, 0],
+        torso: [lerp(3, 9, run) * k, 1.6 * g.yaw * h * k, -lerp(1.6, 0.8, run) * shift * k],
+        head: [-lerp(2, 7, run) * k, -g.yaw * 0.9 * h * k, 0],
+      };
+      rows[i].loco = { legs, upper, from: f0 / fps };
+    };
+
+    for (const fr of frames) {
+      const { g, k } = fr;
+      for (const foot of feet) {
+        const u = frac(fr.phase + foot.o), wrapped = u < foot.u - 0.5;
+        foot.u = u;
+        if (!foot.swing && u >= g.duty && !wrapped) Object.assign(foot, { swing: true, from: foot.pos, liftU: u, liftPitch: foot.pitch });
+        if (foot.swing) {
+          const to = posAt(fr.phase + (1 - u) + g.duty / 2);
+          if (wrapped) { // 착지
+            foot.swing = false;
+            foot.pos = posAt(fr.phase - u + g.duty / 2);
+            stance(foot, u / g.duty, g, k);
+          } else {
+            const v = clamp((u - foot.liftU) / Math.max(1 - foot.liftU, 0.05));
+            const a = roll(rig, foot.liftPitch), b = roll(rig, -g.heel * k);
+            foot.pos = lerp(foot.from + a.dz, to + b.dz, ease(v));
+            foot.y = lerp(a.dy, b.dy, ease(v)) + g.lift * Math.max(k, 0.65) * sin(PI * Math.pow(v, 0.85));
+            foot.pitch = lerp(foot.liftPitch, -g.heel * k, ease(v));
+          }
+        } else stance(foot, u / g.duty, g, k);
+      }
+      record(fr, fr.f);
+    }
+
+    // 3) 마무리: 뜬 발을 내려놓고, 뒤에 남은 발부터 모아 선다
+    const last = frames[frames.length - 1];
+    const goals = feet.filter((foot) => foot.swing || Math.abs(foot.pos - end) > 0.015)
+      .sort((a, b) => Number(b.swing) - Number(a.swing) || Math.abs(end - b.pos) - Math.abs(end - a.pos));
+    let t = 0;
+    const plan = goals.map((foot) => {
+      const step = { foot, t0: t, dur: foot.swing ? 0.22 : 0.3, lift: foot.swing ? 0 : 0.05, from: { pos: foot.pos, y: foot.y, pitch: foot.pitch } };
+      t += step.dur * 0.85;
+      return step;
+    });
+    const total = Math.max(...plan.map((p) => p.t0 + p.dur), 0);
+    for (const foot of feet) if (!foot.swing) Object.assign(foot, { swing: true, pos: foot.pos + roll(rig, foot.pitch).dz, y: roll(rig, foot.pitch).dy });
+    for (const p of plan) p.from = { pos: p.foot.pos, y: p.foot.y, pitch: p.foot.pitch };
+    let kLast = last.k;
+    carry = null;
+    for (let i = f; i < rows.length && !kind(i); i++) {
+      const time = (i - f + 1) * dt;
+      for (const p of plan) {
+        const v = clamp((time - p.t0) / p.dur), e = ease(v);
+        Object.assign(p.foot, { pos: lerp(p.from.pos, end, e), y: lerp(p.from.y, 0, e) + p.lift * sin(PI * v), pitch: p.from.pitch * (1 - e) });
+      }
+      kLast = follow(kLast, 0, fps, 0.12);
+      record({ g: last.g, r: last.r, k: kLast, s: tail[i - f] ?? end, phase: last.phase }, i);
+      if (time >= total + 0.35) break;
+    }
   }
-  const k = Math.cos(TAU * ph); // +1 = 왼발이 앞
-  return {
-    soft: run ? 0.014 : 0, g: 1, gzL: L.z, gyL: L.y, gpL: L.pitch, gzR: R.z, gyR: R.y, gpR: R.pitch, sway, bob,
-    pyaw: -g.yaw * k, proll: (run ? 1.2 : 2.2) * sin(TAU * (ph - g.duty / 2 + 0.25)),
-    shoulder_L: [g.arm * k, 0, run ? 6 : 2], shoulder_R: [-g.arm * k, 0, run ? -6 : -2],
-    elbow_L: [run ? -68 : -14 + 9 * k, 0, 0], elbow_R: [run ? -68 : -14 - 9 * k, 0, 0],
-    torso: [run ? 9 : 3, 1.6 * g.yaw * k, -(run ? 0.8 : 1.6) * sin(TAU * (ph - g.duty / 2 + 0.25))],
-    head: [run ? -7 : -2, -g.yaw * 0.9 * k, 0],
-  };
 }
 
 function gubbyGait(c, run) {
@@ -276,18 +387,6 @@ const NOOB = {
 // ── 무릎 MASTER 의 앉기·일어서기·쪼그리기·점프·계단·차기·넘어지기 ──────────
 // g=1: 발은 선 자세 기준 위치(gz/gy)에 두고 bob·back 으로 골반만 옮긴다. 무릎·고관절·발목 각은 legs.mjs 가 푼다.
 const R = PI / 180;
-/** [[시각, 자세],…] 사이를 부드럽게 잇는다. 빠진 값은 0 */
-function poseAt(frames, t) {
-  let i = 0;
-  while (i < frames.length - 2 && t > frames[i + 1][0]) i++;
-  const [t0, a] = frames[i], [t1, b] = frames[i + 1];
-  const k = ease((t - t0) / (t1 - t0)), out = {};
-  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    const x = a[key], y = b[key];
-    out[key] = Array.isArray(x ?? y) ? [0, 1, 2].map((n) => lerp(x?.[n] ?? 0, y?.[n] ?? 0, k)) : lerp(x ?? 0, y ?? 0, k);
-  }
-  return out;
-}
 const arms = (rx, rz = 0, elbow = 0) => ({ shoulder_L: [rx, 0, rz], shoulder_R: [rx, 0, -rz], elbow_L: [elbow, 0, 0], elbow_R: [elbow, 0, 0] });
 /** 양발을 같은 자리에: z 앞뒤, y 높이, pitch 발끝 숙임(도). 발바닥이 바닥에 닿은 채 구르도록 보정 */
 function feet(rig, z = 0, y = 0, pitch = 0, planted = true) {
@@ -304,26 +403,35 @@ function legAngles(rig, dz, dy, bodyRx = 0) {
 }
 const floorSeat = (rig) => ({ bob: rig.thighHalf + 0.006 - rig.hipY, back: 0.43 }); // 바닥에 앉은 골반 위치
 
+// 키 사이는 flow.poseAt(속도가 끊기지 않는 보간)로 읽는다. 각 동작은 준비 → 본동작 → 잔여 움직임 순이다.
+const seatedFloor = (rig) => { const f = floorSeat(rig); return { g: 1, bob: f.bob, back: f.back, body: [-6, 0, 0], torso: [-1, 0, 0], head: [5, 0, 0], ...arms(30, 18, -20) }; };
+
 function sitFrames(c) {
   const rig = c.rig, seat = c.params.seat;
   const stand = { g: 1 };
   if (seat === undefined) {
-    const f = floorSeat(rig);
+    const f = floorSeat(rig), end = seatedFloor(rig);
     return [
       [0, stand],
-      [0.4, { g: 1, bob: -0.2, back: 0.15, torso: [30, 0, 0], head: [-14, 0, 0], ...arms(-34, 8, -20) }],
-      [0.8, { g: 1, bob: f.bob + 0.03, back: f.back - 0.04, torso: [14, 0, 0], head: [-5, 0, 0], body: [-3, 0, 0], ...arms(8, 16, -18) }],
-      [1.1, { g: 1, bob: f.bob, back: f.back, body: [-6, 0, 0], torso: [-1, 0, 0], head: [5, 0, 0], ...arms(30, 18, -20) }],
+      [0.2, { g: 1, bob: -0.04, back: 0.03, torso: [8, 0, 0], head: [6, 0, 0], ...arms(14, 8, -10) }], // 뒤를 내려다보며 준비
+      [0.58, { g: 1, bob: -0.24, back: 0.17, torso: [32, 0, 0], head: [-12, 0, 0], ...arms(-36, 10, -22) }],
+      [0.95, { g: 1, bob: f.bob + 0.06, back: f.back - 0.04, torso: [18, 0, 0], head: [-8, 0, 0], body: [-2, 0, 0], ...arms(0, 16, -20) }],
+      [1.14, { g: 1, bob: f.bob, back: f.back, body: [-6, 0, 0], torso: [4, 0, 0], head: [2, 0, 0], ...arms(26, 19, -20) }], // 엉덩이가 닿는다
+      [1.38, { ...end, body: [-9, 0, 0], torso: [-7, 0, 0], head: [10, 0, 0], ...arms(36, 20, -22) }], // 관성으로 뒤로 흔들
+      [1.7, end],
     ];
   }
   // 의자·소파: 발을 모아 살짝 뛰어올라 좌면에 앉고 정강이를 앞으로 늘어뜨린다
   const chair = chairSeat(c);
   return [
     [0, stand],
-    [0.38, { g: 1, ...feet(rig), bob: -0.13, back: 0.07, torso: [24, 0, 0], head: [-10, 0, 0], ...arms(28, 12, -15) }],
-    [0.58, { g: 1, ...feet(rig, 0, 0.06, 18, false), bob: chair.bob + 0.09, back: 0.1, torso: [18, 0, 0], head: [-7, 0, 0], ...arms(-20, 12, -25) }],
-    [0.8, { g: 1, ...feet(rig, 0.07, 0.2, 14, false), bob: chair.bob + 0.11, back: chair.back * 0.8, torso: [10, 0, 0], head: [-4, 0, 0], ...arms(-26, 10, -32) }],
-    [1.08, chair.pose],
+    [0.18, { g: 1, ...feet(rig), bob: -0.03, back: -0.01, torso: [8, 0, 0], head: [8, 0, 0], ...arms(10, 8, -10) }],
+    [0.44, { g: 1, ...feet(rig), bob: -0.12, back: -0.015, torso: [26, 0, 0], head: [-9, 0, 0], ...arms(32, 12, -16) }],
+    [0.66, { g: 1, ...feet(rig, 0, 0.07, 18, false), bob: chair.bob + 0.11, back: 0.05, torso: [18, 0, 0], head: [-8, 0, 0], ...arms(-24, 13, -26) }],
+    [0.9, { g: 1, ...feet(rig, 0.08, 0.2, 14, false), bob: chair.bob + 0.11, back: chair.back * 0.8, torso: [8, 0, 0], head: [-4, 0, 0], ...arms(-32, 11, -34) }],
+    [1.12, { ...chair.pose, torso: [2, 0, 0], head: [0, 0, 0], ...arms(-24, 7, -44) }],
+    [1.34, { ...chair.pose, torso: [-11, 0, 0], head: [8, 0, 0], ...arms(-12, 8, -48) }],
+    [1.62, chair.pose],
   ];
 }
 function chairSeat(c) {
@@ -337,20 +445,27 @@ function chairSeat(c) {
 function standFrames(c) {
   const rig = c.rig, stand = { g: 1 };
   if (c.params.seat === undefined) {
-    const f = floorSeat(rig);
+    const f = floorSeat(rig), start = seatedFloor(rig);
     return [
-      [0, { g: 1, bob: f.bob, back: f.back, body: [-6, 0, 0], torso: [-1, 0, 0], head: [5, 0, 0], ...arms(30, 18, -20) }],
-      [0.34, { g: 1, bob: f.bob + 0.05, back: f.back - 0.06, torso: [32, 0, 0], head: [-14, 0, 0], ...arms(-48, 14, -20) }],
-      [0.68, { g: 1, bob: -0.3, back: 0.17, torso: [40, 0, 0], head: [-18, 0, 0], ...arms(-36, 10, -18) }],
-      [1.12, stand],
+      [0, start],
+      [0.22, { ...start, body: [-9, 0, 0], torso: [-8, 0, 0], head: [8, 0, 0], ...arms(42, 18, -28) }], // 반동을 위해 뒤로
+      [0.5, { g: 1, bob: f.bob + 0.06, back: f.back - 0.08, torso: [34, 0, 0], head: [-13, 0, 0], ...arms(-52, 14, -20) }],
+      [0.82, { g: 1, bob: -0.3, back: 0.17, torso: [40, 0, 0], head: [-18, 0, 0], ...arms(-40, 10, -18) }],
+      [1.14, { g: 1, bob: -0.07, back: 0.04, torso: [14, 0, 0], head: [-7, 0, 0], ...arms(-6, 8, -12) }],
+      [1.36, { g: 1, bob: 0, torso: [-5, 0, 0], head: [3, 0, 0], ...arms(10, 7, -6) }],
+      [1.66, stand],
     ];
   }
   const chair = chairSeat(c);
   return [
     [0, chair.pose],
-    [0.3, { ...chair.pose, bob: chair.bob + 0.04, back: chair.back * 0.62, torso: [26, 0, 0], head: [-10, 0, 0], ...arms(10, 14, -25) }],
-    [0.55, { g: 1, ...feet(rig), bob: -0.15, back: 0.08, torso: [24, 0, 0], head: [-9, 0, 0], ...arms(-34, 10, -20) }],
-    [1.0, stand],
+    [0.2, { ...chair.pose, torso: [-10, 0, 0], head: [6, 0, 0], ...arms(14, 10, -40) }],
+    [0.46, { ...chair.pose, bob: chair.bob + 0.04, back: chair.back * 0.66, torso: [28, 0, 0], head: [-10, 0, 0], ...arms(-6, 14, -28) }],
+    [0.64, { g: 1, ...feet(rig, 0.03, 0.05, 6, false), bob: chair.bob + 0.05, back: 0.17, torso: [31, 0, 0], head: [-11, 0, 0], ...arms(-30, 12, -23) }],
+    [0.82, { g: 1, ...feet(rig), bob: chair.bob + 0.03, back: 0.07, torso: [23, 0, 0], head: [-9, 0, 0], ...arms(-36, 10, -20) }],
+    [1.08, { g: 1, ...feet(rig), bob: -0.03, back: 0.01, torso: [8, 0, 0], head: [-3, 0, 0], ...arms(-8, 8, -10) }],
+    [1.26, { g: 1, torso: [-4, 0, 0], head: [2, 0, 0], ...arms(8, 6, -5) }],
+    [1.5, stand],
   ];
 }
 
@@ -358,7 +473,13 @@ const DOWN = { backL: 0.43, L: { hip: -40, knee: 88 }, R: { hip: -28, knee: 55 }
 const downLeg = (side) => [DOWN[side].hip, DOWN[side].knee, -(-84 + DOWN[side].hip + DOWN[side].knee)];
 
 const KNEE = {
-  stop: null, // 아래에서 종전 멈추기에 발 들기를 더한다
+  // 멈추기: 감속·몸의 쏠림은 이동 관성이 만들고, 여기서는 팔과 상체의 남은 흔들림만 더한다
+  stop: (c) => poseAt([
+    [0, {}],
+    [0.22, { torso: [-3, 0, 0], head: [2, 0, 0], ...arms(-16, 6, -14) }],
+    [0.5, { torso: [3, 0, 0], head: [-2, 0, 0], ...arms(7, 4, -6) }],
+    [0.8, {}],
+  ], c.t),
   sit: (c) => {
     const frames = sitFrames(c), end = frames[frames.length - 1][0];
     return poseAt(frames, c.t * Math.max(1, end / c.dur));
@@ -372,51 +493,69 @@ const KNEE = {
     return poseAt(frames, c.t * Math.max(1, end / c.dur));
   },
   crouch: (c) => {
-    const depth = c.params.depth ?? 1;
-    const down = { g: 1, bob: -0.3 * depth, back: 0.16 * depth, torso: [32 * depth, 0, 0], head: [-20 * depth, 0, 0], ...arms(-52 * depth, 10 * depth, -28 * depth) };
-    const hold = sin(c.t * TAU * 0.7) * 0.008;
-    const pose = poseAt([[0, { g: 1 }], [0.55, down], [Math.max(0.56, c.dur - 0.55), down], [c.dur, { g: 1 }]], c.t);
-    return { ...pose, bob: (pose.bob ?? 0) + (c.t > 0.55 && c.t < c.dur - 0.55 ? hold : 0) };
+    const d = c.params.depth ?? 1, T = c.dur;
+    const down = { g: 1, bob: -0.3 * d, back: 0.16 * d, torso: [32 * d, 0, 0], head: [-19 * d, 0, 0], ...arms(-52 * d, 10 * d, -28 * d) };
+    return poseAt([
+      [0, { g: 1 }],
+      [0.16, { g: 1, torso: [-4 * d, 0, 0], head: [3 * d, 0, 0], ...arms(12 * d, 5, -5) }],
+      [0.62, down],
+      [0.82, { ...down, bob: -0.315 * d, torso: [35 * d, 0, 0], head: [-22 * d, 0, 0], ...arms(-46 * d, 11 * d, -32 * d) }],
+      [Math.max(1.1, T - 0.62), { ...down, bob: -0.29 * d, torso: [30 * d, 0, 0] }],
+      [T - 0.16, { g: 1, bob: -0.02, torso: [-4 * d, 0, 0], head: [2 * d, 0, 0], ...arms(9 * d, 6, -6) }],
+      [T, { g: 1 }],
+    ], c.t);
   },
   jump: (c) => {
     const u = clamp(c.t / c.dur), h = c.params.height ?? 0.45, rig = c.rig;
-    const air = bump((u - 0.19) / 0.56);
+    const off = 0.24, on = 0.74, p = clamp((u - off) / (on - off));
     const pose = poseAt([
       [0, { g: 1 }],
-      [0.13, { g: 1, ...feet(rig), bob: -0.18, back: 0.08, torso: [28, 0, 0], head: [-10, 0, 0], ...arms(38, 8, -28) }],
-      [0.23, { g: 1, ...feet(rig, 0, 0, 20), torso: [4, 0, 0], head: [-4, 0, 0], ...arms(-55, 12, -10) }],
-      [0.42, { g: 1, ...feet(rig, -0.04, 0.15, 14, false), torso: [8, 0, 0], head: [-6, 0, 0], ...arms(-140, 14, -8) }],
-      [0.54, { g: 1, ...feet(rig, -0.02, 0.14, 4, false), torso: [6, 0, 0], head: [-4, 0, 0], ...arms(-130, 16, -8) }],
-      [0.73, { g: 1, ...feet(rig, 0, 0.028, -8, false), torso: [8, 0, 0], head: [-2, 0, 0], ...arms(-60, 22, -10) }],
-      [0.78, { g: 1, ...feet(rig), bob: -0.06, back: 0.03, torso: [14, 0, 0], head: [-6, 0, 0], ...arms(-35, 24, -15) }],
-      [0.83, { g: 1, ...feet(rig), bob: -0.19, back: 0.09, torso: [24, 0, 0], head: [-12, 0, 0], ...arms(-30, 26, -20) }],
+      [0.05, { g: 1, torso: [-4, 0, 0], head: [2, 0, 0], ...arms(-12, 6, -8) }],
+      [0.16, { g: 1, ...feet(rig), bob: -0.19, back: 0.09, torso: [30, 0, 0], head: [-9, 0, 0], ...arms(44, 9, -30) }],
+      [0.23, { g: 1, ...feet(rig, 0, 0, 16), bob: -0.05, back: 0.02, torso: [9, 0, 0], head: [-6, 0, 0], ...arms(-40, 11, -16) }],
+      [0.31, { g: 1, ...feet(rig, -0.02, 0.05, 24, false), torso: [2, 0, 0], head: [-6, 0, 0], ...arms(-120, 13, -8) }],
+      [0.46, { g: 1, ...feet(rig, -0.04, 0.16, 14, false), torso: [8, 0, 0], head: [-5, 0, 0], ...arms(-132, 13, -10) }],
+      [0.6, { g: 1, ...feet(rig, -0.01, 0.12, 2, false), torso: [7, 0, 0], head: [-3, 0, 0], ...arms(-144, 20, -18) }],
+      [0.72, { g: 1, ...feet(rig, 0, 0.03, -8, false), torso: [8, 0, 0], head: [-2, 0, 0], ...arms(-62, 26, -12) }],
+      [0.78, { g: 1, ...feet(rig), bob: -0.09, back: 0.05, torso: [17, 0, 0], head: [-6, 0, 0], ...arms(-30, 28, -16) }],
+      [0.84, { g: 1, ...feet(rig), bob: -0.19, back: 0.1, torso: [28, 0, 0], head: [-13, 0, 0], ...arms(2, 24, -24) }],
+      [0.93, { g: 1, ...feet(rig), bob: -0.04, back: 0.015, torso: [2, 0, 0], head: [1, 0, 0], ...arms(-12, 12, -14) }],
       [1, { g: 1 }],
-    ], u);
-    return { ...pose, lift: h * air };
+    ], u, c.dur);
+    return { ...pose, lift: h * 4 * p * (1 - p) }; // 공중은 포물선
   },
   land: (c) => {
-    const u = clamp(c.t / c.dur), air = 1 - clamp(u / 0.35), rig = c.rig;
+    const u = clamp(c.t / c.dur), rig = c.rig, p = clamp(u / 0.34);
     const pose = poseAt([
-      [0, { g: 1, ...feet(rig, 0.02, 0.1, -6, false), torso: [6, 0, 0], ...arms(-30, 30, -10) }],
-      [0.33, { g: 1, ...feet(rig, 0.02, 0.022, -8, false), torso: [6, 0, 0], ...arms(-30, 36, -10) }],
-      [0.4, { g: 1, ...feet(rig), bob: -0.07, back: 0.04, torso: [14, 0, 0], head: [-6, 0, 0], ...arms(-30, 40, -15) }],
-      [0.6, { g: 1, ...feet(rig), bob: -0.22, back: 0.11, torso: [30, 0, 0], head: [-15, 0, 0], ...arms(-40, 40, -25) }],
+      [0, { g: 1, ...feet(rig, 0.02, 0.1, -6, false), torso: [4, 0, 0], ...arms(-44, 34, -10) }],
+      [0.27, { g: 1, ...feet(rig, 0.02, 0.028, -8, false), torso: [6, 0, 0], head: [3, 0, 0], ...arms(-30, 36, -10) }],
+      [0.4, { g: 1, ...feet(rig), bob: -0.1, back: 0.055, torso: [18, 0, 0], head: [-7, 0, 0], ...arms(-24, 40, -16) }],
+      [0.55, { g: 1, ...feet(rig), bob: -0.22, back: 0.12, torso: [33, 0, 0], head: [-15, 0, 0], ...arms(-42, 42, -28) }],
+      [0.74, { g: 1, ...feet(rig), bob: -0.1, back: 0.05, torso: [13, 0, 0], head: [-5, 0, 0], ...arms(4, 24, -18) }],
+      [0.88, { g: 1, ...feet(rig), bob: -0.015, torso: [-4, 0, 0], head: [3, 0, 0], ...arms(-9, 12, -10) }],
       [1, { g: 1 }],
-    ], u);
-    return { ...pose, lift: (c.params.height ?? 0.45) * air * air };
+    ], u, c.dur);
+    return { ...pose, lift: (c.params.height ?? 0.45) * (1 - p * p) }; // 자유 낙하
   },
   stairs: (c) => stairClimb(c),
+  // 차기: 디딤발로 체중 이동 → 뒤로 빼기 → 차기 → 뻗어 나감 → 되돌려 딛기 → 균형 잡기
   kick: (c) => {
     const u = clamp(c.t / c.dur);
-    const back = bump((u - 0.05) / 0.4), swing = bump((u - 0.36) / 0.55), recoil = bump((u - 0.68) / 0.3);
-    const weight = bump(u);
-    return {
-      knee_R: [72 * back + 5 * swing + 30 * recoil, 0, 0], hip_R: [30 * back - 78 * swing, 0, 0], foot_R: [-48 * back + 16 * swing, 0, 0],
-      drop: 0.06 * back + 0.035 * swing, sway: 0.07 * weight, proll: 3 * weight, back: 0.02 * back + 0.05 * swing,
-      torso: [10 * back - 14 * swing, -7 * swing, -3 * weight], head: [7 * swing - 3 * back, 0, 0],
-      shoulder_L: [-58 * swing + 12 * back, 0, 30 * swing], shoulder_R: [44 * swing - 20 * back, 0, -28 * swing], elbow_L: [-18 * swing, 0, 0],
-      stepR: 0.12 * ease(u / 0.1) * (1 - ease((u - 0.36) / 0.2)) + 0.12 * bump((u - 0.62) / 0.4),
-    };
+    const k = (hip, knee, foot, more) => ({ hip_R: [hip, 0, 0], knee_R: [knee, 0, 0], foot_R: [foot, 0, 0], ...more });
+    const hands = (lx, lz, rx, rz, elbow = 0) => ({ shoulder_L: [lx, 0, lz], shoulder_R: [rx, 0, rz], elbow_L: [elbow, 0, 0], elbow_R: [elbow * 0.5, 0, 0] });
+    return poseAt([
+      [0, {}],
+      [0.15, k(0, 4, 0, { sway: 0.055, proll: 2, drop: 0.012, stepR: 0.055, torso: [3, 5, -1], head: [6, 0, 0], ...hands(-8, 9, 10, -12) })],
+      [0.3, k(20, 46, -28, { sway: 0.078, proll: 3, drop: 0.035, stepR: 0.11, torso: [9, 8, -3], head: [5, 0, 0], ...hands(-16, 18, -20, -30, -10) })],
+      [0.44, k(34, 80, -48, { sway: 0.075, proll: 3, drop: 0.058, back: 0.02, torso: [13, 10, -3], head: [1, 0, 0], ...hands(-12, 24, 30, -34, -14) })],
+      [0.55, k(-22, 54, -12, { sway: 0.072, proll: 3, drop: 0.045, stepR: 0.03, back: 0.035, torso: [-1, 0, -3], head: [5, 0, 0], ...hands(-42, 28, 38, -30, -18) })],
+      [0.62, k(-68, 12, 14, { sway: 0.068, proll: 3, drop: 0.034, back: 0.052, torso: [-10, -7, -3], head: [8, 0, 0], ...hands(-58, 31, 44, -28, -20) })],
+      [0.71, k(-82, 17, 18, { sway: 0.064, proll: 2.5, drop: 0.028, back: 0.05, torso: [-15, -11, -2], head: [10, 0, 0], ...hands(-50, 34, 36, -26, -18) })],
+      [0.81, k(-38, 46, -8, { sway: 0.048, proll: 1.5, drop: 0.022, back: 0.02, stepR: 0.09, torso: [-5, -5, -2], head: [2, 0, 0], ...hands(-22, 30, 12, -32, -14) })],
+      [0.9, k(-3, 12, -3, { sway: 0.012, drop: 0.038, stepR: 0.055, torso: [8, 2, 0], head: [-5, 0, 0], ...hands(4, 20, -18, -22, -12) })],
+      [0.95, k(0, 0, 0, { sway: -0.02, proll: -1.2, drop: 0.014, torso: [1, 1, 1.6], head: [1, 0, 0], ...hands(8, 12, -6, -9, -6) })],
+      [1, {}],
+    ], u, c.dur);
   },
   // 뒤로 넘어지기: 발을 딛은 채 무릎이 꺾이며 엉덩이가 내려가고, 이어 무릎을 세운 채 눕는다.
   // 관절각만 지정하고 바닥 높이는 stage 의 자동 접지가 맞춘다(앞부분 각은 발이 제자리에 남도록 역산).
@@ -424,8 +563,7 @@ const KNEE = {
     const rig = c.rig, k = clamp(c.t / 0.52), g = k * k;
     const bounce = c.t > 0.52 ? sin(clamp((c.t - 0.52) / 0.3) * PI) * 9 : 0;
     const settle = c.t > 0.52 ? sin(clamp((c.t - 0.55) / 0.4) * PI) : 0;
-    const flail = bump(c.t / 0.62), buckle = bump(c.t / 0.5);
-    const down = ease(c.t / 0.42), back = DOWN.backL * ease(c.t / 0.42), lie = ease((c.t - 0.38) / 0.3);
+    const down = ease(c.t / 0.42), back = DOWN.backL * ease(c.t / 0.42), lie = ease((c.t - 0.36) / 0.38);
     const body = -84 * g + bounce;
     const planted = legAngles(rig, back, -lerp(rig.hipY - rig.ankleY, 0.13, down), body);
     const leg = (side) => {
@@ -433,33 +571,34 @@ const KNEE = {
       const k2 = lerp(planted.knee, knee, lie) + 14 * settle * (side === 'R' ? 1 : 0.4);
       return { [`hip_${side}`]: [lerp(planted.hip, hip, lie) - 24 * bump((c.t - 0.3) / 0.5), 0, (side === 'L' ? 3 : -3) * lie], [`knee_${side}`]: [k2, 0, 0], [`foot_${side}`]: [lerp(planted.foot, foot, lie), 0, 0] };
     };
-    return {
-      body: [body, 0, 0], head: [22 * g - 8 * flail, 0, 0], torso: [10 * buckle, 0, 0],
-      ...leg('L'), ...leg('R'),
-      shoulder_L: [-105 * flail - 12 * g, 0, 40 * flail + 30 * g], shoulder_R: [-120 * flail - 12 * g, 0, -40 * flail - 30 * g],
-      elbow_L: [-30 * flail, 0, 0], elbow_R: [-30 * flail, 0, 0],
-      back,
-    };
+    const top = poseAt([
+      [0, {}],
+      [0.1, { torso: [9, 0, 0], head: [-6, 0, 0], ...arms(-26, 14, -10) }], // 휘청: 균형을 잡으려 몸을 숙인다
+      [0.28, { torso: [-5, 0, 0], head: [-9, 0, 0], shoulder_L: [-124, 0, 44], shoulder_R: [-140, 0, -40], elbow_L: [-32, 0, 0], elbow_R: [-24, 0, 0] }],
+      [0.5, { torso: [9, 0, 0], head: [12, 0, 0], shoulder_L: [-70, 0, 56], shoulder_R: [-88, 0, -52], elbow_L: [-20, 0, 0], elbow_R: [-30, 0, 0] }],
+      [0.68, { torso: [-4, 0, 0], head: [30, 0, 0], shoulder_L: [-6, 0, 33], shoulder_R: [-18, 0, -36], elbow_L: [-8, 0, 0], elbow_R: [-14, 0, 0] }],
+      [0.92, { torso: [1, 0, 0], head: [19, 0, 0], ...arms(-15, 29, -2) }],
+      [1.2, { head: [22, 0, 0], ...arms(-12, 30, 0) }],
+    ], c.t);
+    return { body: [body, 0, 0], ...leg('L'), ...leg('R'), ...top, back };
   },
   // 일어나기: 누움 → 무릎을 당겨 앉기 → 발을 딛고 상체를 숙여 → 무릎을 펴며 일어섬
   getup: (c) => {
     const u = clamp(c.t / c.dur), rig = c.rig, f = floorSeat(rig);
     const sit = legAngles(rig, f.back, rig.ankleY - (rig.hipY + f.bob), -6); // 바닥에 앉았을 때의 다리 각(일어서기의 시작과 같은 발 위치)
-    if (u < 0.5) {
-      // 0.42 에서 관절각 지정 → 발 위치 지정(g=1)으로 넘긴다. 두 자세는 같은 모양이다
-      const k = ease((u - 0.04) / 0.38), planted = u >= 0.42, pose = planted ? { g: 1, bob: f.bob } : {};
-      for (const side of ['L', 'R']) {
-        const [hip, knee, foot] = downLeg(side);
-        pose[`hip_${side}`] = planted ? [0, 0, 0] : [lerp(hip, sit.hip, k), 0, 0];
-        pose[`knee_${side}`] = planted ? [0, 0, 0] : [lerp(knee, sit.knee, k), 0, 0];
-        pose[`foot_${side}`] = planted ? [0, 0, 0] : [lerp(foot, sit.foot, k), 0, 0];
-      }
-      const lie = arms(-12, 30, 0), seated = arms(30, 18, -20);
-      for (const key of Object.keys(lie)) pose[key] = lie[key].map((v, i) => lerp(v, seated[key][i], k));
-      return { ...pose, back: f.back, body: [lerp(-84, -6, k), 0, 0], head: [lerp(22, 5, k), 0, 0], torso: [lerp(0, -1, k), 0, 0] };
-    }
-    const frames = standFrames({ ...c, params: {} });
-    return poseAt(frames, ((u - 0.5) / 0.5) * frames[frames.length - 1][0]);
+    const legs = (k, extra = 0) => Object.fromEntries(['L', 'R'].flatMap((side) => {
+      const [hip, knee, foot] = downLeg(side);
+      return [[`hip_${side}`, [lerp(hip, sit.hip, k), 0, 0]], [`knee_${side}`, [lerp(knee, sit.knee, k) + extra * (side === 'R' ? 1 : 0.6), 0, 0]], [`foot_${side}`, [lerp(foot, sit.foot, k), 0, 0]]];
+    }));
+    const seated = seatedFloor(rig);
+    const rise = standFrames({ ...c, params: {} }), span = rise[rise.length - 1][0];
+    return poseAt([
+      [0, { ...legs(0), body: [-84, 0, 0], head: [22, 0, 0], back: f.back, ...arms(-12, 30, 0) }],
+      [0.11, { ...legs(0.05, 10), body: [-82, 0, 0], head: [38, 0, 0], torso: [9, 0, 0], back: f.back, ...arms(-24, 34, -6) }], // 고개부터 들고 무릎을 당긴다
+      [0.3, { ...legs(0.75, 8), body: [-42, 0, 0], head: [20, 0, 0], torso: [16, 0, 0], back: f.back, ...arms(16, 30, -28) }],
+      [0.44, { ...seated, ...legs(1), body: [-9, 0, 0], head: [3, 0, 0], torso: [7, 0, 0], ...arms(34, 20, -24) }],
+      ...rise.slice(2).map(([t, pose]) => [0.44 + (t / span) * 0.56, pose]), // 앉은 자리에서 반동 없이 바로 숙여 일어선다
+    ], u, c.dur);
   },
 };
 
@@ -506,11 +645,6 @@ function stairClimb(c) {
 }
 
 // 무릎 MASTER(c.rig)면 무릎 동작을, 아니면 종전 동작을 쓴다
-const plainStop = NOOB.stop;
-KNEE.stop = (c) => {
-  const { hip_L, foot_L, ...pose } = plainStop(c);
-  return { ...pose, stepL: 0.09 * bump(c.t / 0.3), stepR: 0.09 * bump((c.t - 0.06) / 0.3) };
-};
 for (const [name, knee] of Object.entries(KNEE)) {
   const plain = NOOB[name];
   NOOB[name] = (c) => (c.rig ? knee(c) : plain(c));

@@ -148,3 +148,19 @@ node tools/joint_video.mjs out/v2/joint/noob_joint_review.mp4          # 통합 
 
 알려진 한계: 이동 구간의 `t0`·`t1` 이 1/24초 배수가 아니면 경계 한 프레임에서 이동이 빨라집니다.
 계단은 오르기만 지원합니다(`stairPlan` 의 단 높이·폭과 같은 계단을 장면에 놓아야 합니다).
+
+## 동작 연속성 (MASTER `1.3.0-rc1`, 검수 전)
+
+무릎 MASTER 의 자세는 다음 순서로 만듭니다. 무릎이 없는 MASTER(1.1.0 이하)와 구비는 종전 계산 그대로입니다.
+
+- `engine/flow.mjs`: 키 사이를 끊지 않는 단조 3차 보간(관절별 시점 차이 포함), 이동 가감속(임계 감쇠), 상체 관절의 뒤따름 스프링
+- `engine/library.mjs` `planSteps`: 바닥에 고정되는 발자국 계획(속도 변화·멈춤 포함). `KNEE` 동작은 준비 → 동작 → 잔여 움직임 키를 갖습니다
+- 1.3.0 형상: 고관절 원통 대신 골반 블록, 발목 연결부 추가. 생성 코드는 비공개(ZIP 에만 있음)
+
+```bash
+.venv/bin/python -I private/legs_v13.py assets/masters-1.3.0-rc1
+node tools/smooth_check.mjs out/v3/smooth_after.json                          # 대표 연결 동작 5종의 속도·가속도·정지·접지·급회전
+git archive d6414cd . | tar -x -C work/v2/before                              # 수정 전 엔진(node_modules·assets 는 링크)
+node tools/smooth_check.mjs out/v3/smooth_before.json 1.2.0-rc1 work/v2/before/engine
+node tools/flow_video.mjs out/v3/noob_motion_before_after.mp4 work/v2/before  # 전후 비교 영상
+```

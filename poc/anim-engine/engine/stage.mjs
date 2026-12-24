@@ -2,7 +2,8 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { hasKnees, legRig, solveLegs } from './legs.mjs';
 import { createEvaluator as createV1, lowestPoint, solve, trajectories, SCENE_SCHEMA } from './motion.mjs';
-import { gaitStride, LIBRARY, stairPlan } from './library.mjs';
+import { followThrough, inertia } from './flow.mjs';
+import { LIBRARY, planSteps, stairPlan } from './library.mjs';
 import { EMOTION } from './emotion.mjs';
 import { cameraTrack, PRESETS } from './camera.mjs';
 
@@ -30,6 +31,9 @@ export function propPoint(info, state, local, onDoor = false) {
 
 // 강도(intensity)를 곱하면 접지가 깨지는 값
 const UNSCALED = new Set(['seat', 'g', 'gzL', 'gyL', 'gpL', 'gzR', 'gyR', 'gpR', 'sway', 'bob', 'pyaw', 'proll', 'soft']);
+// 다리를 직접 움직이는 동작: 걸음과 겹치면 그만큼 걸음이 물러난다
+const LEG_OWNERS = new Set(['sit', 'sitlaugh', 'standup', 'crouch', 'jump', 'land', 'stairs', 'kick', 'fall', 'getup', 'slip', 'turn', 'angry', 'recoil']);
+const isGait = (action) => action === 'walk' || action === 'run';
 
 function anchors(master) {
   const mean = (re) => {
@@ -102,6 +106,9 @@ export function createEvaluator(scene, masters, registry) {
     extra[p.id] = Array.from({ length: frames }, (_, f) => { const s = restState(p, f / fps); return { x: s.p[0], z: s.p[2], yaw: 0, dist: 0, speed: 0 }; });
   }
   const traj = trajectories({ ...scene, actors: actorsIn }, frames, fps, extra);
+  // 무릎 MASTER: 걷기·달리기의 출발과 멈춤에 가속·감속(관성)을 준다
+  const movingClip = (a, T) => [...a.clips].reverse().find((k) => (k.to || k.follow) && T >= k.t0 - 1e-9);
+  for (const a of actorsIn) if (chars[a.id].rig) inertia(traj[a.id], fps, (T) => isGait(movingClip(a, T)?.action));
   // 걸음 위상은 이어지는 이동 클립 사이에서 끊기지 않게 누적 거리를 쓴다(2프레임 넘게 멈추면 새로 시작)
   for (const a of actorsIn) {
     let dist = 0, still = 0;
@@ -202,7 +209,8 @@ export function createEvaluator(scene, masters, registry) {
 
   function composePose(actor, T, f) {
     const c = chars[actor.id], lib = LIBRARY[c.id], tr = traj[actor.id][f];
-    const base = { T, t: T, dur: 1, dist: tr.dist, speed: tr.speed, params: {}, rig: c.rig, pace: tr.pace, phase: tr.phase, cycle: tr.cycle };
+    const base = { T, t: T, dur: 1, dist: tr.dist, speed: tr.speed, params: {}, rig: c.rig };
+    const owned = {}; let legOwner = 0, footOwner = 0; // 동작이 직접 정한 채널·다리의 비중(걸음이 그만큼 물러난다)
     const acc = {}, ik = { L: [], R: [] };
     const add = (pose, w, scale = 1) => {
       for (const [k, v] of Object.entries(pose)) {
@@ -242,12 +250,12 @@ export function createEvaluator(scene, masters, registry) {
 
     for (const clip of actor.clips) {
       if (!clip.action) continue;
+      if (c.rig && isGait(clip.action)) continue; // 아래에서 걸음 계획(loco)으로 더한다
       // 무릎 MASTER: 앞 동작이 끝 자세를 남기는 연결(앉기→일어서기, 넘어지기→일어나기)은 되돌아가지 않고 바로 잇는다
       const joined = c.rig && (clip.action === 'standup' || clip.action === 'getup') && actor.clips.some((k) => /^(sit|sitlaugh|fall)$/.test(k.action) && Math.abs(k.t1 - clip.t0) < 0.05);
       const climbed = clip.action === 'stairs';
-      // 계단은 선 자세에서 시작하므로 바로 잇는다(섞으면 디딘 발이 몸을 따라 끌린다). 무릎 MASTER 의 걷기는 발이 빨리 뜨게 짧게 섞는다
-      const step = c.rig && (clip.action === 'walk' || clip.action === 'run');
-      const fadeIn = clip.fadeIn ?? (joined || climbed ? 0.001 : step ? 0.12 : FADE), fadeOut = clip.fadeOut ?? (clip.action === 'wave' ? 0.42 : 0.26);
+      // 계단은 선 자세에서 시작하므로 바로 잇는다(섞으면 디딘 발이 몸을 따라 끌린다)
+      const fadeIn = clip.fadeIn ?? (joined || climbed ? 0.001 : FADE), fadeOut = clip.fadeOut ?? (clip.action === 'wave' ? 0.42 : 0.26);
       // 시작·종료 자세: startPose 에서 출발해 동작으로 섞이고, endPose 로 끝나 다음 동작까지 유지한다
       let end = 0;
       if (clip.endPose && T >= clip.t1 - fadeIn) {
@@ -271,6 +279,15 @@ export function createEvaluator(scene, masters, registry) {
       }
       const pose = lib[clip.action]({ ...base, t: local, dur, params: clip, travel });
       add(pose, w, clip.intensity ?? 1);
+      // 먼저 시작한 동작이 마무리되는 중에 걸음이 시작되면 발과 팔은 걸음이 바로 넘겨받는다
+      // (섞으면 디딘 발이 끌리고, 상체가 잠깐 서 있는 것처럼 보인다)
+      const legs = LEG_OWNERS.has(clip.action);
+      const handover = legs && tr.loco && clip.t0 < tr.loco.from - 1e-9 && T >= clip.t1 - 0.2;
+      if (!handover) for (const key of Object.keys(pose)) owned[key] = Math.max(owned[key] ?? 0, w);
+      if (legs) {
+        legOwner = Math.max(legOwner, w);
+        if (!handover) footOwner = Math.max(footOwner, w);
+      }
       for (const [side, spec] of Object.entries(pose.ik ?? {})) {
         if (clip.target && side === (clip.hand ?? 'R')) continue;
         ik[side].push({ ...(spec.at ? { local: spec.at } : spec), w: spec.w * w * Math.min(1, clip.intensity ?? 1) });
@@ -283,6 +300,23 @@ export function createEvaluator(scene, masters, registry) {
           ik[side].push({ target: clip.target, clip, side, w: reach * hold, bend: clip.action !== 'point' });
         }
       }
+    }
+
+    if (c.rig) {
+      const legW = 1 - legOwner;
+      if (tr.loco && (legW > 1e-3 || footOwner < 1)) {
+        for (const [k, v] of Object.entries(tr.loco.legs)) acc[k] = lerp(acc[k] ?? 0, v, /^g[zyp]/.test(k) ? 1 - footOwner : legW);
+        for (const [k, v] of Object.entries(tr.loco.upper)) {
+          const w = (1 - footOwner) * (1 - (owned[k] ?? 0));
+          acc[k] = [0, 1, 2].map((i) => (acc[k]?.[i] ?? 0) + v[i] * w);
+        }
+      }
+      // 무게중심: 빨라질 때 앞으로, 멈출 때 뒤로 기운다
+      const prev = traj[actor.id][Math.max(f - 1, 0)], lean = clamp((tr.speed - prev.speed) * scene.meta.fps * 1.3, -8, 8) * legW;
+      // 가만히 있어도 숨 쉬는 만큼은 움직인다
+      const breath = Math.sin(T * TAU * 0.34);
+      const more = { torso: [lean + 0.9 * breath, 0, 0], head: [-0.5 * lean - 0.6 * breath, 0.7 * Math.sin(T * TAU * 0.17), 0], shoulder_L: [0, 0, 0.9 * breath], shoulder_R: [0, 0, -0.9 * breath] };
+      for (const [k, v] of Object.entries(more)) acc[k] = [0, 1, 2].map((i) => (acc[k]?.[i] ?? 0) + v[i]);
     }
 
     // 표정에 따른 몸짓
@@ -330,30 +364,26 @@ export function createEvaluator(scene, masters, registry) {
     return propPoint(i, state, local, !t.at || t.door);
   }
 
-  // 무릎 MASTER 의 보행 위상: 속도에 따라 보폭이 달라지므로 주기를 나눠 누적한다
+  // 무릎 MASTER: 걸음은 궤적 전체를 보고 미리 정한다
   for (const a of actorsIn) {
     if (!chars[a.id].rig) continue;
-    let pace = 0, phase = 0, cycle = 0, still = 0;
-    const average = (clip) => {
-      const rows = traj[a.id].slice(Math.round(clip.t0 * fps), Math.round(clip.t1 * fps));
-      return rows.reduce((m, r) => m + r.speed, 0) / Math.max(rows.length, 1);
-    };
-    const paces = new Map(a.clips.filter((k) => k.action === 'walk' || k.action === 'run').map((k) => [k, average(k)]));
-    traj[a.id].forEach((row, f) => {
-      const T = f / fps, clip = [...paces.keys()].reverse().find((k) => T >= k.t0 - 1e-9 && T < k.t1);
-      const want = clip ? paces.get(clip) : pace;
-      const step = row.speed / fps;
-      still = step > 0.002 ? 0 : still + 1;
-      const ease1 = f === 0 || still > 2 ? 1 : Math.min(1, 1 / (fps * 0.45));
-      // 새로 걷기 시작할 때는 디딘 발이 몸 아래에 오는 위상(디딤 중간)에서 출발해 발이 끌리지 않게 한다
-      if (f === 0 || still > 2) phase = gaitStride(want, clip?.action === 'run').duty / 2;
-      pace += (want - pace) * ease1;
-      // 걷기와 달리기가 같은 위상을 써야 섞이는 동안 발이 튀지 않는다
-      const next = gaitStride(pace, clip?.action === 'run').cycle;
-      cycle = cycle ? cycle + (next - cycle) * ease1 : next;
-      phase += step / cycle;
-      Object.assign(row, { pace, phase, cycle });
-    });
+    planSteps(traj[a.id], (f) => {
+      const T = f / fps, gait = a.clips.find((k) => isGait(k.action) && T >= k.t0 - 1e-9 && T < k.t1);
+      if (gait) return gait.action;
+      return a.clips.some((k) => k.action === 'stairs' && T >= k.t0 - 1e-9 && T < k.t1) ? 'other' : null;
+    }, chars[a.id].rig, fps);
+  }
+
+  // 무릎 MASTER: 자세를 처음부터 끝까지 만든 뒤 상체에 후속 움직임(관성·잔여 흔들림)을 준다
+  const flows = new Map();
+  function flowPose(actor, f) {
+    if (!flows.has(actor.id)) {
+      const list = Array.from({ length: frames }, (_, i) => composePose(actor, i / fps, i));
+      const poses = list.map((x) => x.pose);
+      followThrough(poses, fps);
+      flows.set(actor.id, list);
+    }
+    return flows.get(actor.id)[f];
   }
 
   const cache = new Map();
@@ -362,7 +392,7 @@ export function createEvaluator(scene, masters, registry) {
     if (cache.has(key)) return cache.get(key);
     const actor = actorsIn.find((a) => a.id === actorId);
     const c = chars[actorId], master = c.master, an = c.anchors, T = f / fps;
-    const { pose, ik, morph, tr } = composePose(actor, T, f);
+    const { pose, ik, morph, tr } = chars[actorId].rig ? flowPose(actor, f) : composePose(actor, T, f);
     const J = (s) => `${master.prefix}_j_${s}`;
     const nodes = {};
     for (const j of master.joints) nodes[j.name] = { p: [...j.t], q: euler(pose[j.short] ?? [0, 0, 0]).toArray() };

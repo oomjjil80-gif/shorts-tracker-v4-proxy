@@ -1,12 +1,12 @@
 // 무릎 MASTER 가 기존 동작 50종에 주는 영향: 같은 동작을 1.1.0 과 1.2.0 으로 계산해 비교한다.
-//   node tools/knee_impact.mjs [out.json]
+//   node tools/knee_impact.mjs [out.json] [비교할 무릎 MASTER 버전]
 import { writeFileSync } from 'node:fs';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { createEvaluator } from '../engine/stage.mjs';
 import { CATALOG } from '../engine/library.mjs';
 import { loadAssets } from '../engine/assets.mjs';
 
-const VERSIONS = ['1.1.0-rc1', '1.2.0-rc1'];
+const VERSIONS = ['1.1.0-rc1', process.argv[3] ?? '1.2.0-rc1'];
 const assets = VERSIONS.map((v) => loadAssets({ meta: { motion: 2 }, actors: [{ master: `GA-CHAR-NOOB@${v}` }] }));
 const rows = [], fails = [];
 
@@ -45,7 +45,7 @@ for (const [char, list] of Object.entries(CATALOG)) {
       for (const p of assets[1].masters.characters[noob ? 'noob' : 'gubby'].parts) {
         const m = /_m_(foot|hand)_([LR])$/.exec(p.name);
         const pts = () => p.points.map((v) => new Vector3(...v).applyMatrix4(y.world[p.joint]));
-        if (noob && /_m_(foot|thigh|shin)_/.test(p.name)) low = Math.min(low, ...pts().map((v) => v.y));
+        if (noob && /_m_(foot|thigh|shin|ankle|pelvis)_/.test(p.name)) low = Math.min(low, ...pts().map((v) => v.y));
         if (!m) continue;
         const centre = (st) => p.points.reduce((s, v) => s.add(new Vector3(...v).applyMatrix4(st.world[p.joint])), new Vector3()).divideScalar(p.points.length);
         const d = centre(x).distanceTo(centre(y));

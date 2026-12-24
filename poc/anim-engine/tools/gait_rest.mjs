@@ -1,12 +1,13 @@
 // 서 있는 자세의 외형 비교: 두 MASTER 를 4방향으로 그려 둔다(픽셀 비교는 gait_rest.py).
-//   node tools/gait_rest.mjs
+//   node tools/gait_rest.mjs [이전 버전] [새 버전]
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 mkdirSync('work/v2/gait', { recursive: true });
-for (const version of ['1.1.0-rc1', '1.2.0-rc1']) {
+const [oldVersion = '1.1.0-rc1', newVersion = '1.2.0-rc1'] = process.argv.slice(2);
+for (const version of [oldVersion, newVersion]) {
   for (const yaw of [0, 45, 90, 180]) {
     const file = `work/v2/gait/rest_${version}_${yaw}.json`;
     writeFileSync(file, JSON.stringify({

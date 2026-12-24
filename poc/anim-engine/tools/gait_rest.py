@@ -1,4 +1,4 @@
-"""서 있는 자세 외형·크기 비교 (1.1.0 ↔ 1.2.0). 사용: python gait_rest.py <out.json>  (gait_rest.mjs 실행 뒤)"""
+"""서 있는 자세 외형·크기 비교. 사용: python gait_rest.py <out.json> [이전 버전 새 버전 비교그림]  (gait_rest.mjs 실행 뒤)"""
 import json
 import os
 import sys
@@ -21,8 +21,10 @@ def bbox(m, names):
     return [[round(min(q[i] for q in pts), 4) for i in range(3)], [round(max(q[i] for q in pts), 4) for i in range(3)]]
 
 
-old, new = (json.load(open(os.path.join(ROOT, "assets", d, "masters.json")))["characters"] for d in ("masters-1.1.0-rc1", "masters-1.2.0-rc1"))
-legs = lambda n: any(k in n for k in ("_m_leg_", "_m_thigh_", "_m_shin_"))
+OLD, NEW = (sys.argv[2:4] if len(sys.argv) > 3 else ("1.1.0-rc1", "1.2.0-rc1"))
+SHEET = sys.argv[4] if len(sys.argv) > 4 else os.path.join(ROOT, "out/v2/gait/rest_compare.png")
+old, new = (json.load(open(os.path.join(ROOT, "assets", "masters-" + v, "masters.json")))["characters"] for v in (OLD, NEW))
+legs = lambda n: any(k in n for k in ("_m_leg_", "_m_thigh_", "_m_shin_", "_m_ankle_", "_m_pelvis_"))
 out = {
     "bbox_all_old": bbox(old["noob"], lambda n: True), "bbox_all_new": bbox(new["noob"], lambda n: True),
     "bbox_legs_old": bbox(old["noob"], legs), "bbox_legs_new": bbox(new["noob"], legs),
@@ -33,7 +35,7 @@ out = {
 }
 strips = []
 for yaw in (0, 45, 90, 180):
-    a, b = (Image.open(os.path.join(ROOT, f"work/v2/gait/rest_{v}_{yaw}/f_0000.png")).convert("RGB") for v in ("1.1.0-rc1", "1.2.0-rc1"))
+    a, b = (Image.open(os.path.join(ROOT, f"work/v2/gait/rest_{v}_{yaw}/f_0000.png")).convert("RGB") for v in (OLD, NEW))
     d = ImageChops.difference(a, b).convert("L")
     changed = d.point(lambda x: 255 if x > 40 else 0)
     n = sum(1 for x in changed.getdata() if x)
@@ -47,6 +49,6 @@ for yaw in (0, 45, 90, 180):
 sheet = Image.new("RGB", (strips[0].width, strips[0].height * len(strips)), "white")
 for i, s in enumerate(strips):
     sheet.paste(s, (0, i * s.height))
-sheet.resize((sheet.width // 2, sheet.height // 2)).save(os.path.join(ROOT, "out/v2/gait/rest_compare.png"))
+sheet.resize((sheet.width // 2, sheet.height // 2)).save(SHEET)
 json.dump(out, open(sys.argv[1], "w"), indent=1)
 print(json.dumps(out))
