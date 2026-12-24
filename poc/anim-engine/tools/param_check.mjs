@@ -1,12 +1,13 @@
 // 동작 파라미터 검사: 50개 동작을 시간·강도·반복을 바꿔 실행해
 // (1) 값이 유한한지 (2) 관절 위치 이동이 어느 관절에서 얼마나 생기는지(메시는 강체라 크기는 변하지 않음) (3) 요청한 거리·속도대로 움직이는지 본다.
-//   node tools/param_check.mjs [out.json]
+//   node tools/param_check.mjs [out.json] [MASTER 버전]
 import { writeFileSync } from 'node:fs';
 import { createEvaluator } from '../engine/stage.mjs';
 import { CATALOG } from '../engine/library.mjs';
 import { loadAssets } from '../engine/assets.mjs';
 
-const assets = loadAssets({ meta: { motion: 2 }, actors: [{ master: 'GA-CHAR-NOOB@1.1.0-rc1' }] });
+const VERSION = process.argv[3] ?? '1.1.0-rc1';
+const assets = loadAssets({ meta: { motion: 2 }, actors: [{ master: `GA-CHAR-NOOB@${VERSION}` }] });
 const VARIANTS = [
   ['default', 1, {}], ['fast', 0.6, {}], ['slow', 1.6, {}], ['weak', 1, { intensity: 0.5 }], ['strong', 1, { intensity: 1.3 }], ['repeat3', 1, { repeat: 3 }],
 ];
@@ -21,9 +22,9 @@ for (const [char, rows] of Object.entries(CATALOG)) {
       runs++;
       const dur = row.dur * k;
       const clip = { action: row.id, t0: 0.2, t1: 0.2 + dur, ...extra, ...(row.move ? { dist: row.move, dir: 40 } : {}) };
-      const actors = [{ id: 'a', master: `${char}@1.1.0-rc1`, start: { pos: [0, 0], yaw: 40 }, clips: [clip] }];
+      const actors = [{ id: 'a', master: `${char}@${VERSION}`, start: { pos: [0, 0], yaw: 40 }, clips: [clip] }];
       if (row.followNoob) {
-        actors.push({ id: 'noob', master: 'GA-CHAR-NOOB@1.1.0-rc1', start: { pos: [1.2, 0], yaw: 90 }, clips: [{ action: 'walk', t0: 0.2, t1: 0.2 + dur, to: [2.4, 0] }] });
+        actors.push({ id: 'noob', master: `GA-CHAR-NOOB@${VERSION}`, start: { pos: [1.2, 0], yaw: 90 }, clips: [{ action: 'walk', t0: 0.2, t1: 0.2 + dur, to: [2.4, 0] }] });
         Object.assign(clip, { follow: 'noob', offset: [-0.9, 0.6], lag: 0.3, maxSpeed: 1.8 });
       }
       const props = [];
@@ -63,7 +64,7 @@ for (const [char, rows] of Object.entries(CATALOG)) {
 // speed 지정: 거리/속도로 종료 시각이 정해지는지
 {
   const scene = { schema: 'globloani.scene/1', meta: { id: 'speed', motion: 2, fps: 24, duration: 4, width: 360, height: 640 }, background: null, environment: {}, camera: { shots: [{ t0: 0, t1: 4, preset: 'full_front', subjects: ['a'] }] },
-    actors: [{ id: 'a', master: 'GA-CHAR-NOOB@1.1.0-rc1', start: { pos: [0, 0], yaw: 90 }, clips: [{ action: 'walk', t0: 0, t1: 9, dist: 2, dir: 90, speed: 1 }] }], props: [] };
+    actors: [{ id: 'a', master: `GA-CHAR-NOOB@${VERSION}`, start: { pos: [0, 0], yaw: 90 }, clips: [{ action: 'walk', t0: 0, t1: 9, dist: 2, dir: 90, speed: 1 }] }], props: [] };
   const ev = createEvaluator(scene, assets.masters, assets.registry);
   const x = (s) => ev.frame(Math.round(s * 24)).actors.a.nodes.NOOB_j_root.p[0];
   runs++;
@@ -73,7 +74,7 @@ for (const [j, d] of Object.entries(shift)) if (d > 0.2) fails.push(`${j}: joint
 // startPose / endPose: 지정한 자세에서 출발하고, 지정한 자세로 끝나 유지되는지
 {
   const make = (clips) => createEvaluator({ schema: 'globloani.scene/1', meta: { id: 'pose', motion: 2, fps: 24, duration: 4, width: 360, height: 640 }, background: null, environment: {},
-    camera: { shots: [{ t0: 0, t1: 4, preset: 'full_front', subjects: ['a'] }] }, actors: [{ id: 'a', master: 'GA-CHAR-NOOB@1.1.0-rc1', start: { pos: [0, 0], yaw: 0 }, clips }], props: [] }, assets.masters, assets.registry);
+    camera: { shots: [{ t0: 0, t1: 4, preset: 'full_front', subjects: ['a'] }] }, actors: [{ id: 'a', master: `GA-CHAR-NOOB@${VERSION}`, start: { pos: [0, 0], yaw: 0 }, clips }], props: [] }, assets.masters, assets.registry);
   const q = (ev, s) => ev.frame(Math.round(s * 24)).actors.a.nodes.NOOB_j_hip_L.q;
   const diff = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
   const sitting = q(make([{ action: 'sit', t0: 0, t1: 4 }]), 2);

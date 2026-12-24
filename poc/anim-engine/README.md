@@ -120,3 +120,17 @@ node tools/validate2.mjs scenes/v2/video_a.json scenes/v2/video_b.json
 node tools/param_check.mjs
 tools/render_final.sh
 ```
+
+## 뉴비 무릎 관절과 보행 (MASTER `1.2.0-rc1`)
+
+`knee_L/R` 관절이 있는 MASTER 는 `engine/legs.mjs` 가 발목 목표에서 고관절·무릎·발목 각을 풉니다.
+걷기·달리기(교차 보행), 몸 낮춤(`drop`), 발 들기(`step*`)가 무릎을 굽혀 처리됩니다.
+무릎이 없는 MASTER(1.1.0 이하)는 종전 계산을 그대로 씁니다. 1.2.0 생성 코드는 1.1.0 과 같은 이유로 비공개입니다.
+
+```bash
+.venv/bin/python -I private/legs_v12.py assets/masters-1.2.0-rc1     # ZIP 에만 있음
+node tools/gait_check.mjs 1.2.0-rc1                                  # 팔·다리 위상, 무릎 각, 발 미끄러짐·접지
+node tools/knee_impact.mjs                                           # 동작 50종을 1.1.0 과 비교
+node tools/gait_rest.mjs && .venv/bin/python -I tools/gait_rest.py out/v2/measurements/gait_rest.json
+node tools/gait_video.mjs out/v2/gait/noob_gait_before_after.mp4     # 수정 전후 비교 영상
+```

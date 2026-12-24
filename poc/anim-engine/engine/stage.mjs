@@ -1,5 +1,6 @@
 // motion 2 씬 평가: 배경·소품·IK·표정 몸짓·카메라 프리셋. motion 1 씬은 motion.mjs 로 그대로 처리한다.
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
+import { hasKnees, legRig, solveLegs } from './legs.mjs';
 import { createEvaluator as createV1, lowestPoint, solve, trajectories, SCENE_SCHEMA } from './motion.mjs';
 import { LIBRARY } from './library.mjs';
 import { EMOTION } from './emotion.mjs';
@@ -26,6 +27,9 @@ export function propPoint(info, state, local, onDoor = false) {
   }
   return p.applyQuaternion(new Quaternion(...state.q)).add(V(state.p));
 }
+
+// 강도(intensity)를 곱하면 접지가 깨지는 값
+const UNSCALED = new Set(['seat', 'g', 'gzL', 'gyL', 'gpL', 'gzR', 'gyR', 'gpR', 'sway', 'bob', 'pyaw', 'proll']);
 
 function anchors(master) {
   const mean = (re) => {
@@ -62,7 +66,7 @@ export function createEvaluator(scene, masters, registry) {
       if (!(c.t1 > c.t0)) throw new Error(`${a.id}: clip ${c.action} needs t1 > t0`);
     }
     for (const e of a.expressions ?? []) if (!m.expressions.includes(e.name)) throw new Error(`${a.id}: unknown expression ${e.name}`);
-    chars[a.id] = { id, master: m, anchors: anchors(m) };
+    chars[a.id] = { id, master: m, anchors: anchors(m), rig: hasKnees(m) ? legRig(m) : null };
   }
   const props = new Map();
   for (const pl of bg?.placements ?? []) props.set(pl.id, { ...pl, track: [] });
@@ -198,12 +202,12 @@ export function createEvaluator(scene, masters, registry) {
 
   function composePose(actor, T, f) {
     const c = chars[actor.id], lib = LIBRARY[c.id], tr = traj[actor.id][f];
-    const base = { T, t: T, dur: 1, dist: tr.dist, speed: tr.speed, params: {} };
+    const base = { T, t: T, dur: 1, dist: tr.dist, speed: tr.speed, params: {}, rig: c.rig };
     const acc = {}, ik = { L: [], R: [] };
     const add = (pose, w, scale = 1) => {
       for (const [k, v] of Object.entries(pose)) {
         if (Array.isArray(v)) acc[k] = [0, 1, 2].map((i) => lerp(acc[k]?.[i] ?? 0, v[i] * scale, w));
-        else if (typeof v === 'number') acc[k] = lerp(acc[k] ?? 0, v * (k === 'seat' ? 1 : scale), w);
+        else if (typeof v === 'number') acc[k] = lerp(acc[k] ?? 0, v * (UNSCALED.has(k) ? 1 : scale), w);
       }
       for (const k of Object.keys(acc)) {
         if (k in pose) continue;
@@ -329,20 +333,26 @@ export function createEvaluator(scene, masters, registry) {
     const yawQ = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), tr.yaw * D2R);
     nodes[root] = { p: [tr.x, 0, tr.z], q: yawQ.toArray() };
     if (pose.back) nodes[body].p[2] -= pose.back;
-    if (pose.drop) {
-      nodes[body].p[1] -= pose.drop;
-      for (const j of master.joints) if (j.parent === body && /_(hip|leg)_/.test(j.name)) nodes[j.name].p[1] += pose.drop;
+    const knees = hasKnees(master);
+    if (knees) solveLegs(master, nodes, pose); // 낮추기·발 들기·보행은 무릎을 굽혀 처리한다
+    else {
+      if (pose.drop) {
+        nodes[body].p[1] -= pose.drop;
+        for (const j of master.joints) if (j.parent === body && /_(hip|leg)_/.test(j.name)) nodes[j.name].p[1] += pose.drop;
+      }
+      for (const [short, key2] of [['hip_L', 'stepL'], ['hip_R', 'stepR'], ['leg_FL', 'stepFL'], ['leg_FR', 'stepFR'], ['leg_BL', 'stepBL'], ['leg_BR', 'stepBR']]) {
+        if (pose[key2] && nodes[J(short)]) nodes[J(short)].p[1] += pose[key2];
+      }
     }
-    for (const [short, key2] of [['hip_L', 'stepL'], ['hip_R', 'stepR'], ['leg_FL', 'stepFL'], ['leg_FR', 'stepFR'], ['leg_BL', 'stepBL'], ['leg_BR', 'stepBR']]) {
-      if (pose[key2] && nodes[J(short)]) nodes[J(short)].p[1] += pose[key2];
-    }
+    // 보행 중(무릎 MASTER)에는 발 위치를 IK 가 정하므로 자동 접지를 쓰지 않는다(달리기의 뜨는 구간 유지)
+    const gait = knees ? clamp(pose.g ?? 0) : 0;
     // 접지: 팔을 뺀 최저점을 지면에(앉으면 좌면에) 맞춘다
     const grounded = () => {
       const world = solve(master, nodes, new Matrix4());
       const noArms = { ...master, parts: master.parts.filter((p) => !/_m_(upperarm|forearm|hand)_/.test(p.name)) };
       nodes[root].p[1] = 0;
       const w0 = solve(master, nodes, new Matrix4());
-      nodes[root].p[1] = -lowestPoint(noArms, w0) + (pose.lift ?? 0) + (pose.seat ?? 0);
+      nodes[root].p[1] = -lowestPoint(noArms, w0) * (1 - gait) + (pose.lift ?? 0) + (pose.seat ?? 0);
       return world;
     };
     grounded();

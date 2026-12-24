@@ -25,6 +25,7 @@ function swingLeg(phase, amp) {
 const NOOB_LEG = 0.669, GUBBY_LEG = 0.237; // 고관절에서 바닥 접점까지 앞뒤로 움직이는 유효 길이
 
 function noobGait(c, run) {
+  if (c.rig) return kneeGait(c, run); // 무릎 MASTER. 아래는 1.1.0 이하(기존 씬 재현용)
   const amp = run ? 40 : 27;
   const cycle = 4 * NOOB_LEG * sin(amp * PI / 180) * (run ? 1.35 : 1);
   const ph = c.dist / cycle;
@@ -38,6 +39,80 @@ function noobGait(c, run) {
     elbow_L: [run ? -68 : -12 + 8 * s, 0, 0], elbow_R: [run ? -68 : -12 - 8 * s, 0, 0],
     torso: [run ? 9 : 2.5, (run ? 7 : 4) * s, 0], head: [run ? -7 : -1.5, -(run ? 6 : 3) * s, 0],
     lift,
+  };
+}
+
+// ── 무릎 MASTER 의 걷기·달리기 ─────────────────────────────────────────
+// 다리 각도 대신 발목 궤적을 주고 legs.mjs 가 고관절·무릎·발목을 푼다. 디딘 발은 접점이 지면에 고정된다.
+// 위상 0 = 왼발 착지, 0.5 = 오른발 착지. 팔은 반대쪽 다리와 함께 앞으로 간다.
+const GAIT = {
+  walk: { A: 0.23, duty: 0.58, lift: 0.085, heel: 7, toe: 24, sway: 0.022, arm: 26, yaw: 3 },
+  run: { A: 0.24, duty: 0.36, lift: 0.19, heel: 0, toe: 30, sway: 0.008, arm: 46, yaw: 4.5 },
+};
+const keys = (pts, x) => { // [[x,y],…] 사이를 부드럽게 잇는다
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    if (x <= pts[i][0]) return lerp(pts[i - 1][1], pts[i][1], ease((x - pts[i - 1][0]) / (pts[i][0] - pts[i - 1][0])));
+  }
+  return pts[pts.length - 1][1];
+};
+// 디딘 동안의 목표 무릎 굽힘(도): 착지 때 거의 펴고, 체중을 받으며 살짝 굽혔다 편 뒤, 밀어낼 때 굽힌다
+const STANCE_KNEE = { walk: [[0, 6], [0.18, 18], [0.55, 9], [0.78, 14], [1, 42]], run: [[0, 22], [0.45, 46], [1, 18]] };
+
+/** 발바닥 둥근 모서리를 따라 지면 위를 구를 때 발목이 평평한 착지 위치에서 벗어나는 양 */
+function roll(rig, deg) {
+  const a = deg * PI / 180, c = a < 0 ? rig.heel : rig.toe;
+  return { dy: c.y - (c.y * Math.cos(a) - c.z * sin(a)), dz: c.z - (c.y * sin(a) + c.z * Math.cos(a)) + rig.round * a };
+}
+
+function footPath(rig, u, g, cycle) {
+  if (u < g.duty) {
+    const q = u / g.duty;
+    const pitch = q < 0.16 ? -g.heel * (1 - ease(q / 0.16)) : g.toe * ease((q - 0.62) / 0.38);
+    const r = roll(rig, pitch);
+    return { z: g.A - q * 2 * g.A + r.dz, y: r.dy, pitch, air: 0 };
+  }
+  const v = (u - g.duty) / (1 - g.duty), from = roll(rig, g.toe), to = roll(rig, -g.heel);
+  const z0 = -g.A + from.dz, z1 = g.A + to.dz;
+  const m = -cycle * (1 - g.duty) * 0.8; // 뗄 때와 닿을 때 발이 지면에 대해 거의 멈춰 있도록
+  const v2 = v * v, v3 = v2 * v;
+  const z = (2 * v3 - 3 * v2 + 1) * z0 + (v3 - 2 * v2 + v) * m + (-2 * v3 + 3 * v2) * z1 + (v3 - v2) * m;
+  return { z, y: lerp(from.dy, to.dy, ease(v)) + g.lift * sin(PI * Math.pow(v, 0.85)), pitch: lerp(g.toe, -g.heel, ease(v)), air: v };
+}
+
+function kneeGait(c, run) {
+  const kind = run ? 'run' : 'walk', g = GAIT[kind];
+  const cycle = 2 * g.A / g.duty;               // 한 주기 이동거리
+  const ph = (((c.dist / cycle) % 1) + 1) % 1;
+  const uL = ph, uR = (ph + 0.5) % 1;
+  const rig = c.rig;
+  const L = footPath(rig, uL, g, cycle), R = footPath(rig, uR, g, cycle);
+  const sway = g.sway * sin(TAU * (ph - g.duty / 2 + 0.25)); // 디딘 발 쪽으로 체중 이동
+  // 골반 높이: 디딘 다리가 목표 무릎 각이 되도록 (선 자세 대비 m)
+  const height = (u) => {
+    const q = Math.min(u / g.duty, 1), f = footPath(rig, Math.min(u, g.duty * 0.9999), g, cycle);
+    const d = rig.len * Math.cos(keys(STANCE_KNEE[kind], q) * PI / 360);
+    return Math.sqrt(Math.max(d * d - f.z * f.z - rig.splay ** 2, 0.04)) + f.y - Math.sqrt(rig.len ** 2 - rig.splay ** 2);
+  };
+  const half = ph % 0.5, lead = ph < 0.5 ? uL : uR, trail = ph < 0.5 ? uR : uL;
+  let bob;
+  if (!run) {
+    const both = g.duty - 0.5; // 두 발이 닿는 구간: 뒷발에서 앞발로 체중을 넘긴다
+    bob = half < both ? lerp(height(trail), height(lead), ease(half / both)) : height(lead);
+    bob = Math.min(bob, height(lead) + 0.012);
+  } else if (half < g.duty) bob = height(half);
+  else {
+    const v = (half - g.duty) / (0.5 - g.duty); // 두 발이 모두 뜬 구간
+    bob = lerp(height(g.duty * 0.9999), height(0), v) + 0.07 * 4 * v * (1 - v);
+  }
+  const k = Math.cos(TAU * ph); // +1 = 왼발이 앞
+  return {
+    g: 1, gzL: L.z, gyL: L.y, gpL: L.pitch, gzR: R.z, gyR: R.y, gpR: R.pitch, sway, bob,
+    pyaw: -g.yaw * k, proll: (run ? 1.2 : 2.2) * sin(TAU * (ph - g.duty / 2 + 0.25)),
+    shoulder_L: [g.arm * k, 0, run ? 6 : 2], shoulder_R: [-g.arm * k, 0, run ? -6 : -2],
+    elbow_L: [run ? -68 : -14 + 9 * k, 0, 0], elbow_R: [run ? -68 : -14 - 9 * k, 0, 0],
+    torso: [run ? 9 : 3, 1.6 * g.yaw * k, -(run ? 0.8 : 1.6) * sin(TAU * (ph - g.duty / 2 + 0.25))],
+    head: [run ? -7 : -2, -g.yaw * 0.9 * k, 0],
   };
 }
 
@@ -89,7 +164,7 @@ const NOOB = {
     return {
       lift: h * air, drop: 0.07 * (crouch + land), torso: [16 * crouch + 12 * land - 4 * air, 0, 0], head: [-6 * air, 0, 0],
       shoulder_L: [30 * crouch - 140 * air - 25 * land, 0, 14 * air], shoulder_R: [30 * crouch - 140 * air - 25 * land, 0, -14 * air],
-      elbow_L: [-25 * crouch, 0, 0], elbow_R: [-25 * crouch, 0, 0], hip_L: [-18 * air, 0, 5 * air], hip_R: [10 * air, 0, -5 * air],
+      elbow_L: [-25 * crouch, 0, 0], elbow_R: [-25 * crouch, 0, 0], hip_L: [-18 * air, 0, 5 * air], hip_R: [10 * air, 0, -5 * air], knee_L: [42 * air, 0, 0], knee_R: [26 * air, 0, 0],
     };
   },
   land: (c) => {
@@ -158,7 +233,7 @@ const NOOB = {
   kick: (c) => {
     const u = clamp(c.t / c.dur);
     const back = bump(u / 0.45), swing = bump((u - 0.36) / 0.55);
-    return { hip_R: [34 * back - 74 * swing, 0, 0], foot_R: [-10 * back + 20 * swing, 0, 0], torso: [8 * back - 13 * swing, -6 * swing, 0], head: [6 * swing, 0, 0], shoulder_L: [-55 * swing, 0, 24 * swing], shoulder_R: [42 * swing - 20 * back, 0, -24 * swing], stepR: 0.05 * back };
+    return { knee_R: [64 * back + 8 * swing, 0, 0], hip_R: [34 * back - 74 * swing, 0, 0], foot_R: [-10 * back + 20 * swing, 0, 0], torso: [8 * back - 13 * swing, -6 * swing, 0], head: [6 * swing, 0, 0], shoulder_L: [-55 * swing, 0, 24 * swing], shoulder_R: [42 * swing - 20 * back, 0, -24 * swing], stepR: 0.05 * back };
   },
   slip: (c) => {
     // 발이 앞으로 빠지며 뒤로 → 엉덩방아
