@@ -408,12 +408,26 @@ export function createEvaluator(scene, masters) {
   const { fps, duration } = scene.meta;
   const frames = Math.round(fps * duration);
   const traj = trajectories(scene, frames, fps);
+  const actorsAt = (f) => Object.fromEntries(scene.actors.map((a) => [a.id, actorFrame(scene, masters, a, traj[a.id][f], f / fps)]));
+  // 손에서 놓는 소품(pos 없는 구간)은 직전 부착 위치에서 이어 받는다 → 순간이동 방지
+  const resolved = {
+    ...scene,
+    props: (scene.props ?? []).map((p) => ({
+      ...p,
+      track: p.track.map((seg, i) => {
+        if (seg.pos || seg.attach) return seg;
+        const prev = p.track[i - 1];
+        if (!prev?.attach) throw new Error(`${p.id}: pos 가 없는 구간은 attach 구간 뒤에만 올 수 있음`);
+        const f = Math.max(0, Math.ceil(prev.t1 * fps - 1e-9) - 1);
+        return { ...seg, pos: propFrame(scene, p, f / fps, actorsAt(f)).p };
+      }),
+    })),
+  };
   const frame = (f) => {
     const T = f / fps;
-    const actors = {};
-    for (const a of scene.actors) actors[a.id] = actorFrame(scene, masters, a, traj[a.id][f], T);
+    const actors = actorsAt(f);
     const props = {};
-    for (const p of scene.props ?? []) props[p.id] = propFrame(scene, p, T, actors);
+    for (const p of resolved.props) props[p.id] = propFrame(resolved, p, T, actors);
     const camera = {
       pos: sampleKeys(scene.camera.keys, T, 'pos'),
       target: sampleKeys(scene.camera.keys, T, 'target'),

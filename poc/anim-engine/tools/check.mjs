@@ -29,5 +29,13 @@ assert.deepEqual(a, bake(compare, masters).map((f) => JSON.stringify(f)), '같�
 const b = bake(read('scenes/compare_edit.json'), masters).map((f) => JSON.stringify(f));
 const changed = a.map((_, i) => i).filter((i) => a[i] !== b[i]);
 assert.ok(changed.length > 0 && changed[0] >= 4 * 24, '수정 구간 앞 프레임이 바뀜');
-console.log(JSON.stringify({ ok: true, editedSeconds: [4, 6], changedFrames: changed.length, totalFrames: a.length,
+// 보이는 소품은 한 프레임에 0.35 m 넘게 움직이지 않아야 한다(순간이동 검사)
+const story = bake(read('scenes/story.json'), masters);
+let maxPropStep = 0;
+for (let i = 1; i < story.length; i++) for (const [id, p] of Object.entries(story[i].props)) {
+  const q = story[i - 1].props[id];
+  if (p.visible && q.visible) maxPropStep = Math.max(maxPropStep, Math.hypot(...p.p.map((v, k) => v - q.p[k])));
+}
+assert.ok(maxPropStep < 0.35, `소품 순간이동 ${maxPropStep.toFixed(2)} m`);
+console.log(JSON.stringify({ ok: true, editedSeconds: [4, 6], changedFrames: changed.length, totalFrames: a.length, maxPropStepM: +maxPropStep.toFixed(3),
   changedRanges: spans(changed).map(([s, e]) => ({ frames: [s, e], seconds: [+(s / 24).toFixed(2), +((e + 1) / 24).toFixed(2)] })) }));
