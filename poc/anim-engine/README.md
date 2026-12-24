@@ -134,3 +134,17 @@ node tools/knee_impact.mjs                                           # 동작 50
 node tools/gait_rest.mjs && .venv/bin/python -I tools/gait_rest.py out/v2/measurements/gait_rest.json
 node tools/gait_video.mjs out/v2/gait/noob_gait_before_after.mp4     # 수정 전후 비교 영상
 ```
+
+### 관절 연동 동작 (TASK 05 보완)
+
+무릎 MASTER 에서 앉기·일어서기·넘어지기·일어나기·쪼그려 앉기(`crouch`)·점프·착지·계단 오르기(`stairs`)·발 차기는
+`library.mjs` 의 `KNEE` 정의를 씁니다(IK 는 `legs.mjs` 그대로). 걷기·달리기의 보폭·걸음 빈도는 `gaitStride(속도)` 가 정합니다.
+무릎이 없는 MASTER 와 구비의 동작은 바뀌지 않습니다.
+
+```bash
+node tools/joint_check.mjs 1.2.0-rc1                                   # 관절 범위·접지·미끄러짐·관통·무게중심
+node tools/joint_video.mjs out/v2/joint/noob_joint_review.mp4          # 통합 검수 영상(옆 + 비스듬히)
+```
+
+알려진 한계: 이동 구간의 `t0`·`t1` 이 1/24초 배수가 아니면 경계 한 프레임에서 이동이 빨라집니다.
+계단은 오르기만 지원합니다(`stairPlan` 의 단 높이·폭과 같은 계단을 장면에 놓아야 합니다).

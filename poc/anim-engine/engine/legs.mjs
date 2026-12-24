@@ -15,13 +15,15 @@ export function legRig(master, round = 0.04) {
   const pts = master.parts.filter((p) => /_m_foot_L$/.test(p.name)).flatMap((p) => p.points);
   const min = (i) => Math.min(...pts.map((p) => p[i])), max = (i) => Math.max(...pts.map((p) => p[i]));
   const y = +(min(1) + round).toFixed(4);
-  return { len: a.length() + b.length(), splay: Math.abs(a.x + b.x), heel: { z: +(min(2) + round).toFixed(4), y }, toe: { z: +(max(2) - round).toFixed(4), y }, round };
+  const ankle = joint('body').t[1] + joint('hip_L').t[1] + joint('knee_L').t[1] + joint('foot_L').t[1];
+  const thigh = master.parts.find((p) => /_m_thigh_L$/.test(p.name)).points;
+  return { hipY: joint('body').t[1] + joint('hip_L').t[1], ankleY: ankle, thighHalf: Math.max(...thigh.map((p) => p[2])), bone: a.length(), len: a.length() + b.length(), splay: Math.abs(a.x + b.x), heel: { z: +(min(2) + round).toFixed(4), y }, toe: { z: +(max(2) - round).toFixed(4), y }, round };
 }
 
 /** 뼈 a(허벅지), b(정강이), 고관절→발목 목표 v (부모 좌표). 반환: 고관절 회전, 무릎 굽힘(rad) */
-export function twoBone(a, b, v) {
+export function twoBone(a, b, v, soft = 0) {
   const la = a.length(), lb = b.length();
-  const d = clamp(v.length(), Math.abs(la - lb) + 1e-4, (la + lb) * 0.99995);
+  const d = clamp(v.length(), Math.abs(la - lb) + 1e-4, (la + lb) * (0.99995 - soft));
   const bend = Math.acos(clamp((d * d - la * la - lb * lb) / (2 * la * lb), -1, 1)); // 0 = 곧게 편 상태, 음수 없음
   const c = b.clone().applyAxisAngle(X, bend).add(a);
   const t = v.clone().setLength(d);
@@ -34,8 +36,10 @@ export function twoBone(a, b, v) {
 
 /**
  * nodes(관절별 p, q)를 고쳐 쓴다. pose 의 다리 관련 값:
- *   g(보행 비중), gzL/gyL/gpL(발목 앞뒤·높이·발 기울기°), sway/bob(골반 좌우·상하 m), pyaw/proll(골반 회전°),
- *   drop(몸 낮춤 m), stepL/stepR(발 들기 m)
+ *   g(발 위치 지정 비중: 0 = 지금 자세(FK)의 발, 1 = 선 자세 기준 위치), gzL/gyL/gpL(발목 앞뒤·높이·발 기울기°),
+ *   sway/bob(골반만 좌우·상하 m), pyaw/proll(골반 회전°), drop(몸 낮춤 m), stepL/stepR(발 들기 m)
+ *   soft(다리를 완전히 펴지 않는 여유, 길이 비율),
+ *   g 가 1 이면 back(몸을 뒤로)은 골반만 옮기고 발은 제자리에 남는다.
  */
 export function solveLegs(master, nodes, pose) {
   const has = (k) => Math.abs(pose[k] ?? 0) > 1e-6;
@@ -51,7 +55,10 @@ export function solveLegs(master, nodes, pose) {
     const m = [body, J(`hip_${side}`), J(`knee_${side}`), J(`foot_${side}`)].reduce((acc, n) => acc.multiply(local(n)), new Matrix4());
     const p = new Vector3(), q = new Quaternion();
     m.decompose(p, q, new Vector3());
-    ref[side] = { p, q };
+    // 선 자세의 발목 위치(관절 기본값의 합)
+    const rest = [body, J(`hip_${side}`), J(`knee_${side}`), J(`foot_${side}`)].reduce((v, n) => v.add(new Vector3(...master.joints.find((j) => j.name === n).t)), new Vector3());
+    const k = clamp(pose.g ?? 0, 0, 1);
+    ref[side] = { p: p.lerp(rest, k), q: q.slerp(new Quaternion(), k) };
   }
   // 2) 골반(body) 이동·회전
   nodes[body].p = [nodes[body].p[0] + (pose.sway ?? 0), nodes[body].p[1] + (pose.bob ?? 0) - (pose.drop ?? 0), nodes[body].p[2]];
@@ -63,7 +70,7 @@ export function solveLegs(master, nodes, pose) {
   for (const side of ['L', 'R']) {
     const target = ref[side].p.clone().add(new Vector3(0, (pose[`gy${side}`] ?? 0) + (pose[`step${side}`] ?? 0), pose[`gz${side}`] ?? 0));
     const v = target.applyMatrix4(inv).sub(new Vector3(...nodes[J(`hip_${side}`)].p));
-    const { hip, bend } = twoBone(new Vector3(...joint(`knee_${side}`).t), new Vector3(...joint(`foot_${side}`).t), v);
+    const { hip, bend } = twoBone(new Vector3(...joint(`knee_${side}`).t), new Vector3(...joint(`foot_${side}`).t), v, pose.soft ?? 0);
     const knee = new Quaternion().setFromAxisAngle(X, bend);
     nodes[J(`hip_${side}`)].q = hip.toArray();
     nodes[J(`knee_${side}`)].q = knee.toArray();

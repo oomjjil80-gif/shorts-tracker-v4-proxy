@@ -2,7 +2,7 @@
 
 `tools/make_docs.mjs` 가 코드와 `assets/env/registry.json` 에서 생성합니다. 직접 고치지 않습니다.
 
-## 동작 — GA-CHAR-NOOB (30종)
+## 동작 — GA-CHAR-NOOB (32종)
 
 | # | ID | 이름 | 기본 시간(s) |
 |---|---|---|---|
@@ -36,6 +36,8 @@
 | 28 | `angry` | 화내기 | 2 |
 | 29 | `kick` | 발로 차기 | 1.2 |
 | 30 | `slip` | 미끄러지기 | 1.6 |
+| 31 | `crouch` | 쪼그려 앉기 | 1.8 |
+| 32 | `stairs` | 계단 오르기 | 3.2 |
 
 ## 동작 — GA-CHAR-GUBBY (20종)
 
