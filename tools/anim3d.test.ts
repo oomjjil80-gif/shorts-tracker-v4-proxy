@@ -158,6 +158,7 @@ test('check → approve → render → edit → recover', { skip: hasAssets ? fa
     assert.equal(sha256(mp4), s.cuts[0].sha256)
     assert.equal((await w.post({ taskType: 'job_anim3d_download', jobId: s.jobId, cutId: 'a' }, 'z'.repeat(32))).data.error.code, 'NOT_FOUND')
     assert.deepEqual(await w.work(true), { ran: false })
+    assert.ok((await w.blobs.getJson(`anim3d/${ws}/scenes/${first.hash}.json`) as any)?.actors?.length, 'the approved scene is kept')
   })
   await t.test('an edit needs a new approval and re-renders only the changed CUT (a shot shared by both would change both)', async () => {
     const ops = [{ type: 'expression', actor: 'gubby', t: firstCuts[1].from / 30 + 0.4, name: 'surprise' }]

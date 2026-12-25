@@ -21,7 +21,7 @@ type Env = Record<string, string | undefined>
 type Cut = { id: string; from: number; to: number; note: string; seconds: number; sfx: Array<{ name: string; offset: number }> }
 export type Anim3dSummary = { approvalHash: string; locked: Record<string, unknown>; masters: Record<string, string>; duration: number; frames: number; fps: number; cuts: Cut[] }
 type Plan = { schema: 'anim3d-job/1'; ws: string; projectId: string; source: { plan: unknown; ops: unknown[]; minSeconds: Record<string, number> }; summary: Anim3dSummary; masterVersion: string; assetPack: string | null; approvedAt: string; approval: Approval }
-export type Anim3dOutput = { schema: 'anim3d-result/1'; approvalHash: string; cuts: Array<Cut & { path: string; sha256: string; bytes: number; reused: boolean }>; render: { seconds: number; framesRendered: number; workers: number; peakMB: number; renderer: string } }
+export type Anim3dOutput = { schema: 'anim3d-result/1'; approvalHash: string; scenePath: string; cuts: Array<Cut & { path: string; sha256: string; bytes: number; reused: boolean }>; render: { seconds: number; framesRendered: number; workers: number; peakMB: number; renderer: string } }
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const RUN = join(HERE, '../anim3d/run.mjs'), RENDER = join(HERE, '../anim3d/three/render.mjs')
@@ -241,6 +241,9 @@ export function anim3dExecutor(env: Env = process.env): StageExecutor {
         const made = await compute<{ ok: boolean; summary: Anim3dSummary; keys: Record<string, string> }>({ op: 'prepare', masterVersion: plan.masterVersion, ...plan.source, out: scene, renderer }, assets, { signal, limit: 9 })
         // 승인 당시와 MASTER·엔진·설정이 하나라도 다르면 렌더하지 않는다
         if (!made.ok || made.summary.approvalHash !== plan.summary.approvalHash) throw new StageError('ANIM3D_APPROVAL_CHANGED', '승인 이후 MASTER·엔진·렌더 설정이 바뀌어 렌더하지 않았습니다. 다시 승인해 주세요.')
+        // 승인한 연출로 컴파일한 장면을 결과와 함께 남긴다(복구·확인용)
+        const scenePath = `anim3d/${job.workspaceId}/scenes/${plan.summary.approvalHash}.json`
+        await blobs.putJson(scenePath, JSON.parse(await readFile(scene, 'utf8')), { overwrite: true })
         const total = made.summary.cuts.length, out = join(dir, 'cuts'), statsFile = join(dir, 'stats.json')
         const done = new Map<string, Anim3dOutput['cuts'][number]>()
         const stats = { framesRendered: 0, peakMB: 0 }
@@ -287,7 +290,7 @@ export function anim3dExecutor(env: Env = process.env): StageExecutor {
         }
         const cuts = made.summary.cuts.map((c) => done.get(c.id)!)
         const seconds = Math.round((Date.now() - started) / 100) / 10
-        const output: Anim3dOutput = { schema: 'anim3d-result/1', approvalHash: plan.summary.approvalHash, cuts, render: { seconds, framesRendered: stats.framesRendered, workers: machine.workers, peakMB: stats.peakMB, renderer } }
+        const output: Anim3dOutput = { schema: 'anim3d-result/1', approvalHash: plan.summary.approvalHash, scenePath, cuts, render: { seconds, framesRendered: stats.framesRendered, workers: machine.workers, peakMB: stats.peakMB, renderer } }
         const saved = await blobs.putJson(`anim3d/${job.workspaceId}/results/${job.id}.json`, output, { overwrite: true })
         return { outputRef: saved.path, outputHash: saved.sha256, result: { cuts: cuts.map((c) => ({ id: c.id, reused: c.reused })), render: output.render }, costUsd: Math.min(job.budgetUsd, Math.round(seconds * USD_PER_SECOND * 1e4) / 1e4), provider: 'tracker', model: `three.js/${renderer}` }
       } finally { await rm(dir, { recursive: true, force: true }) }
