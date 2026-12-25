@@ -80,6 +80,15 @@ export const VERBS = {
   wait: { name: '기다리기', who: 'any', params: 'duration' },
 };
 
+const COMMON = ['actor', 'do', 'id', 'after', 'at', 'delay', 'parallel'];
+export const VERB_PARAMS = {
+  walk: ['to', 'speed'], run: ['to', 'speed'], approach: ['target', 'distance', 'gait'], together: ['with', 'to', 'gait'],
+  follow: ['target', 'duration', 'distance'], look: ['target', 'prop', 'point', 'duration'], action: ['action', 'duration'],
+  expression: ['name', 'duration'], rejoice: ['duration'], give: ['target', 'prop'], take: ['from', 'prop'], eat: ['prop'],
+  pet: ['target', 'duration'], hug: ['target', 'duration'], push: ['target', 'distance'], drop: ['prop'],
+  throw: ['prop', 'to', 'time'], chase: ['prop'], wait: ['duration'],
+};
+
 class Invalid extends Error {
   constructor(code, field, message, fix) { super(message); Object.assign(this, { code, field, fix }); }
 }
@@ -240,7 +249,7 @@ export function compile(spec, assets) {
       const rad = (yawOf(dir) + turn) / R2D;
       return clampArea(add(b.pos, [Math.sin(rad), Math.cos(rad)], distance));
     }).find((q) => loose().every((o) => len(sub(q, o.pos)) >= RADIUS_BODY[a.char] + 0.05 + o.r)) ?? clampArea(add(b.pos, dir, distance));
-    if (len(sub(spot, a.pos)) > 0.12) t = move(a, spot, t, len(sub(a.pos, b.pos)) - distance < 1.2 ? 'walk' : gait);
+    if (len(sub(spot, a.pos)) > 0.12) t = move(a, spot, t, len(sub(a.pos, b.pos)) - distance < 1.7 ? 'walk' : gait);
     dir = unit(sub(a.pos, b.pos));
     // 한 손을 뻗을 때는 그 손의 어깨 앞에 상대가 오도록 선다(몸은 자연히 카메라 쪽으로 열린다)
     if (HANDS[a.char]) face(a, yawOf(sub(b.pos, a.pos)) + (hand ? (hand === 'R' ? 24 : -24) : 0), t);
@@ -576,13 +585,15 @@ export function compile(spec, assets) {
 
   // ── 3) 시간표 실행 ────────────────────────────────────────────────
   let now = 0;
-  const starts = new Map();
+  const starts = new Map(), steps = [];
   if (!errors.length) {
     for (const [i, s] of (spec.timeline ?? []).entries()) {
       const path = `timeline[${i}]`;
       try {
         const verb = VERBS[s.do];
         if (!verb) throw new Invalid('UNKNOWN_VERB', 'do', `구현되지 않은 동사: ${s.do}`, `사용 가능: ${Object.keys(VERBS).join(', ')}`);
+        const extra = Object.keys(s).find((k) => !COMMON.includes(k) && !VERB_PARAMS[s.do].includes(k));
+        if (extra) throw new Invalid('UNSUPPORTED_FIELD', extra, `${s.do} 는 ${extra} 값을 지원하지 않습니다`, `사용 가능: ${VERB_PARAMS[s.do].join(', ')}`);
         const list = (Array.isArray(s.actor) ? s.actor : [s.actor]).map((id) => actorOf(id, 'actor'));
         for (const a of list) if (verb.who === 'hands' && !HANDS[a.char]) throw new Invalid('NO_HANDS', 'actor', `${a.id} 는 손이 없어 ${verb.name} 를 할 수 없습니다`, 'noob 를 주체로');
         const others = [s.target, s.with, s.from].filter(Boolean).map((id) => actorOf(id, 'target'));
@@ -599,6 +610,7 @@ export function compile(spec, assets) {
         for (const a of list) a.free = end;
         for (const a of others) a.free = Math.max(a.free, s.do === 'look' ? a.free : end);
         const info = { t0, t1: end };
+        steps[i] = { t0: r3(t0), t1: r3(end) };
         starts.set('#prev', info);
         if (s.id) starts.set(s.id, info);
         now = Math.max(now, end);
@@ -631,9 +643,25 @@ export function compile(spec, assets) {
     merged[0].t0 = 0;
     cuts = merged.map((s, i) => ({ ...s, t1: i + 1 < merged.length ? merged[i + 1].t0 : duration }));
   }
-  if (spec.camera?.shots) return { ok: true, errors: [], scene: build(duration, cuts), events }; // 지정한 카메라는 그대로 쓴다
-  const scene = build(duration, addReactions(cuts, [...actors.values()], events, duration).map((c) => ({ ...c })));
+  if (spec.camera?.shots) return { ok: true, errors: [], scene: build(duration, cuts), events, steps }; // 지정한 카메라는 그대로 쓴다
+  let auto = addReactions(cuts, [...actors.values()], events, duration);
+  // 장면 단위 카메라 지정(연출 계획): 해당 사건 구간의 컷을 바꿔 넣는다. 방위각을 주면 그대로 두고, 없으면 자동 선택
+  for (const o of spec.camera?.overrides ?? []) {
+    if (!PRESETS[o.preset] || !steps[o.from] || !steps[o.to]) continue;
+    const t0 = r3(steps[o.from].t0), t1 = r3(o.to === spec.timeline.length - 1 ? duration : Math.max(...steps.slice(o.from, o.to + 1).map((x) => x.t1)));
+    const under = auto.find((c) => c.t0 <= t0 && c.t1 > t0) ?? auto[0];
+    const cut = { t0, t1, preset: o.preset, subjects: o.subjects ?? under.subjects, ...(o.fill !== undefined ? { fill: o.fill } : {}), ...(o.azimuth !== undefined ? { azimuth: o.azimuth, fixed: true } : {}) };
+    auto = auto.flatMap((c) => (c.t1 <= t0 || c.t0 >= t1 ? [c] : [...(c.t0 < t0 ? [{ ...c, t1: t0 }] : []), ...(c.t1 > t1 ? [{ ...c, t0: t1 }] : [])]));
+    auto = [...auto, cut].sort((x, y) => x.t0 - y.t0);
+  }
+  // 지정 컷을 넣고 남은 1초 미만 자투리는 앞 컷(맨 앞이면 뒤 컷)에 붙인다
+  for (let i = 0; i < auto.length && auto.length > 1; i++) {
+    if (auto[i].t1 - auto[i].t0 >= 1) continue;
+    if (i > 0) auto[i - 1] = { ...auto[i - 1], t1: auto[i].t1 }; else auto[1] = { ...auto[1], t0: auto[0].t0 };
+    auto.splice(i--, 1);
+  }
+  const scene = build(duration, auto.map((c) => ({ ...c })));
   const contacts = events.filter((e) => ['take', 'handover', 'pet', 'hug', 'push', 'pickup'].includes(e.type)).map((e) => ({ t: e.t, end: e.until ?? e.t, actors: [...actors.keys()] }));
   const camera = planShots(scene, masters, registry, { contacts, scenery: assets.triangles?.(scene.background) });
-  return { ok: true, errors: [], scene, events, camera };
+  return { ok: true, errors: [], scene, events, camera, steps };
 }

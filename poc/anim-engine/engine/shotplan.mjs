@@ -125,7 +125,9 @@ export function planShots(scene, masters, registry, { contacts = [], scenery = n
     const samples = [];
     for (let f = a; f < b; f += 4) samples.push({ f, snap: snapshot(ev, scene, f) });
     const rows = [];
-    for (let az = Math.max(range.azimuth[0], -55); az <= Math.min(range.azimuth[1], 55) + 1e-6; az += 5) {
+    const angles = [];
+    for (let az = Math.max(range.azimuth[0], -55); az <= Math.min(range.azimuth[1], 55) + 1e-6; az += 5) angles.push(az);
+    for (const az of shot.fixed ? [shot.azimuth] : angles) { // 지정한 각도는 바꾸지 않는다
       const track = cameraTrack({ shots: [{ ...shot, azimuth: az }], frames: ev.frames, fps, aspect, range, points, yawOf: () => 0 });
       let face = 0, worst = 0, prop = 0, dist = 0, clear = 0;
       const each = Object.fromEntries(cast.map((id) => [id, 0]));

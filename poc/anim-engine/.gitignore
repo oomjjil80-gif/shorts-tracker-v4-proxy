@@ -13,3 +13,4 @@ REPORT.md
 private/
 # 연출 JSON 에서 만들어지는 엔진 장면
 scenes/director/*.scene.json
+scenes/plan/*.scene.json

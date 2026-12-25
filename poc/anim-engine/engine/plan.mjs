@@ -1,0 +1,159 @@
+// 구조화된 연출 계획(globloani.plan/1) → 연출 JSON → 장면. 향후 Tracker AI 연출 감독이 이 형식을 만들면 된다.
+// 지원하지 않는 값은 만들어 내거나 버리지 않고 {code, path, message, fix, suggest} 로 돌려준다.
+import { compile, DIRECTOR_SCHEMA, VERBS, VERB_PARAMS } from './director.mjs';
+import { CHAR_KEY } from './stage.mjs';
+import { CATALOG } from './library.mjs';
+import { EXPRESSION_LIST } from './emotion.mjs';
+import { PRESETS } from './camera.mjs';
+
+export const PLAN_SCHEMA = 'globloani.plan/1';
+/** 효과음은 이름과 시각만 기록한다. 권리가 확인된 음원이 정해지기 전에는 소리를 붙이지 않는다. */
+export const SFX = ['boing', 'pop', 'whoosh', 'squeak', 'gulp', 'crunch', 'thud', 'ding', 'sad_trombone', 'giggle', 'gasp', 'step'];
+export const TRANSITIONS = { cut: null, zoom: 'slow_zoom_in', snap: 'snap_zoom' };
+/** 코미디 박자: 앞 멈춤(pause)과 뒤 여운(hold), 초 */
+export const BEATS = { setup: { pause: 0, hold: 0 }, action: { pause: 0, hold: 0 }, twist: { pause: 0.35, hold: 0 }, reaction: { pause: 0.15, hold: 0.7 } };
+
+const SYNONYMS = {
+  dance: ['rejoice', 'action:joy', 'action:laugh'], celebrate: ['rejoice'], fly: ['action:jump'], hop: ['action:jump'], sleep: ['action:lie', 'action:sit'],
+  kiss: ['hug', 'pet'], grab: ['chase', 'take'], pickup: ['chase'], steal: ['take'], punch: ['push'], hit: ['push'], carry: ['walk'],
+  offer: ['give'], feed: ['give', 'eat'], smile: ['expression:smile'], cry: ['expression:cry'], laugh: ['rejoice'], fade: ['cut'], dissolve: ['cut'], wipe: ['cut'],
+};
+
+const distance = (a, b) => {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0]++;
+    for (let j = 1; j <= b.length; j++) [prev, row[j]] = [row[j], Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1))];
+  }
+  return row[b.length];
+};
+/** 모르는 낱말에 대한 대체 제안: 정해 둔 뜻 → 철자가 가까운 것 */
+export function suggest(word, pool) {
+  const w = String(word).toLowerCase();
+  const known = (SYNONYMS[w] ?? []).filter((x) => pool.includes(x.split(':').at(-1)));
+  if (known.length) return known;
+  return pool.map((p) => [p, distance(w, p.toLowerCase())]).filter(([p, d]) => d <= Math.max(2, p.length / 3)).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([p]) => p);
+}
+
+const characterId = (c) => {
+  const [id] = String(c ?? '').split('@');
+  if (CHAR_KEY[id]) return id;
+  return Object.keys(CHAR_KEY).find((k) => CHAR_KEY[k] === id) ?? null;
+};
+
+/** 계획 → 연출 JSON. 오류가 있으면 spec 은 null */
+export function planToSpec(plan, assets) {
+  const errors = [], sfx = [], map = [];
+  const fail = (code, path, message, fix, extra) => errors.push({ code, path, message, fix, ...(extra?.length ? { suggest: extra } : {}) });
+  const only = (obj, keys, path) => { for (const k of Object.keys(obj ?? {})) if (!keys.includes(k)) fail('UNSUPPORTED_FIELD', `${path}.${k}`, `지원하지 않는 항목: ${k}`, `사용 가능: ${keys.join(', ')}`, suggest(k, keys)); };
+  if (plan?.schema !== PLAN_SCHEMA) fail('BAD_SCHEMA', 'schema', `schema 는 ${PLAN_SCHEMA} 여야 합니다`, `"schema": "${PLAN_SCHEMA}"`);
+  only(plan, ['schema', 'meta', 'background', 'cast', 'props', 'scenes'], '$');
+  only(plan?.meta, ['id', 'title', 'fps', 'width', 'height', 'duration'], 'meta');
+
+  const actors = (plan?.cast ?? []).map((c, i) => {
+    only(c, ['id', 'character', 'pos', 'yaw'], `cast[${i}]`);
+    const id = characterId(c.character);
+    if (!id) { fail('UNKNOWN_CHARACTER', `cast[${i}].character`, `없는 캐릭터: ${c.character}`, `사용 가능: ${Object.values(CHAR_KEY).join(', ')}`, suggest(c.character, Object.values(CHAR_KEY))); return null; }
+    const version = String(c.character).split('@')[1] ?? assets.masters.characters[CHAR_KEY[id]].version;
+    return { id: c.id, master: `${id}@${version}`, start: { pos: c.pos ?? [i ? 1 : -1, 0.3], yaw: c.yaw ?? (i ? -30 : 60) } };
+  }).filter(Boolean);
+  for (const [i, p] of (plan?.props ?? []).entries()) only(p, ['id', 'asset', 'pos', 'rotation', 'heldBy'], `props[${i}]`);
+
+  const timeline = [], overrides = [];
+  let carry = 0; // 앞 장면의 여운
+  for (const [n, scene] of (plan?.scenes ?? []).entries()) {
+    const path = `scenes[${n}]`;
+    only(scene, ['id', 'beat', 'note', 'pause', 'hold', 'transition', 'camera', 'sfx', 'steps'], path);
+    if (scene.beat !== undefined && !BEATS[scene.beat]) fail('BAD_PARAM', `${path}.beat`, `없는 박자: ${scene.beat}`, `사용 가능: ${Object.keys(BEATS).join(', ')}`, suggest(scene.beat, Object.keys(BEATS)));
+    const timing = BEATS[scene.beat] ?? BEATS.action;
+    if (!scene.steps?.length) { fail('BAD_PARAM', `${path}.steps`, '장면에 행동이 없습니다', 'steps 에 1개 이상(가만히 있으려면 wait)'); continue; }
+    const from = timeline.length;
+    for (const [k, step] of scene.steps.entries()) {
+      const at = `${path}.steps[${k}]`;
+      if (!VERBS[step.do]) fail('UNKNOWN_VERB', `${at}.do`, `지원하지 않는 행동: ${step.do}`, `사용 가능: ${Object.keys(VERBS).join(', ')}`, suggest(step.do, [...Object.keys(VERBS), ...new Set(Object.values(CATALOG).flat().map((r) => r.id))]));
+      else for (const key of Object.keys(step)) if (!['actor', 'do', 'id', 'after', 'at', 'delay', 'parallel', ...VERB_PARAMS[step.do]].includes(key)) fail('UNSUPPORTED_FIELD', `${at}.${key}`, `${step.do} 는 ${key} 값을 지원하지 않습니다`, `사용 가능: ${VERB_PARAMS[step.do].join(', ')}`);
+      const who = actors.find((a) => a.id === [step.actor].flat()[0]);
+      if (step.do === 'action' && who) {
+        const ids = CATALOG[who.master.split('@')[0]].map((r) => r.id);
+        if (!ids.includes(step.action)) fail('UNKNOWN_ACTION', `${at}.action`, `${who.id} 에 없는 동작: ${step.action}`, `사용 가능: ${ids.join(', ')}`, suggest(step.action, ids));
+      }
+      if (step.do === 'expression' && !EXPRESSION_LIST.some(([id]) => id === step.name)) fail('UNKNOWN_EXPRESSION', `${at}.name`, `없는 표정: ${step.name}`, `사용 가능: ${EXPRESSION_LIST.map(([id]) => id).join(', ')}`, suggest(step.name, EXPRESSION_LIST.map(([id]) => id)));
+      const pause = k === 0 ? carry + (scene.pause ?? timing.pause) : 0;
+      map.push(at);
+      timeline.push({ ...step, ...(pause ? { delay: Math.round(((step.delay ?? 0) + pause) * 1000) / 1000 } : {}) });
+    }
+    carry = scene.hold ?? timing.hold;
+
+    const to = timeline.length - 1;
+    if (scene.transition !== undefined && !(scene.transition in TRANSITIONS)) fail('UNSUPPORTED_TRANSITION', `${path}.transition`, `지원하지 않는 장면 전환: ${scene.transition}`, `사용 가능: ${Object.keys(TRANSITIONS).join(', ')}`, suggest(scene.transition, Object.keys(TRANSITIONS)));
+    only(scene.camera, ['preset', 'azimuth', 'fill', 'subjects'], `${path}.camera`);
+    const preset = scene.camera?.preset ?? TRANSITIONS[scene.transition];
+    if (scene.camera?.preset && !PRESETS[scene.camera.preset]) fail('BAD_PARAM', `${path}.camera.preset`, `없는 카메라: ${scene.camera.preset}`, `사용 가능: ${Object.keys(PRESETS).join(', ')}`, suggest(scene.camera.preset, Object.keys(PRESETS)));
+    if (preset) overrides.push({ from, to, ...scene.camera, preset });
+    for (const [k, s] of (scene.sfx ?? []).entries()) {
+      only(s, ['name', 'offset'], `${path}.sfx[${k}]`);
+      if (!SFX.includes(s.name)) fail('UNKNOWN_SFX', `${path}.sfx[${k}].name`, `없는 효과음 이름: ${s.name}`, `사용 가능: ${SFX.join(', ')}`, suggest(s.name, SFX));
+      sfx.push({ step: from, offset: s.offset ?? 0, name: s.name });
+    }
+  }
+  if (errors.length) return { ok: false, errors, spec: null };
+  const spec = {
+    schema: DIRECTOR_SCHEMA, meta: { fps: 24, ...plan.meta }, background: plan.background ?? null,
+    actors, props: plan.props ?? [], timeline, ...(overrides.length ? { camera: { overrides } } : {}),
+  };
+  return { ok: true, errors: [], spec, sfx, map };
+}
+
+/** 계획 → 검증 → 장면. 연출 엔진의 오류는 계획의 위치로 바꿔 돌려준다. */
+export function compilePlan(plan, assets) {
+  const made = planToSpec(plan, assets);
+  if (!made.ok) return { ok: false, errors: made.errors, scene: null };
+  const result = compile(made.spec, assets);
+  if (!result.ok) {
+    const errors = result.errors.map((e) => ({ ...e, path: e.path.replace(/^timeline\[(\d+)\]/, (_, i) => made.map[+i]).replace(/^actors\[/, 'cast[') }));
+    return { ok: false, errors, scene: null };
+  }
+  const events = [...result.events, ...made.sfx.map((s) => ({ type: 'sfx', t: Math.round((result.steps[s.step].t0 + s.offset) * 1000) / 1000, name: s.name }))].sort((a, b) => a.t - b.t);
+  return { ok: true, errors: [], scene: { ...result.scene, events }, spec: made.spec };
+}
+
+/** AI 연출 감독에게 줄 목록: 쓸 수 있는 MASTER 와 값만 */
+export function catalog({ masters, registry }) {
+  return {
+    schema: PLAN_SCHEMA,
+    characters: Object.entries(CHAR_KEY).map(([id, key]) => ({ id: key, master: `${id}@${masters.characters[key].version}`, actions: CATALOG[id].map((r) => r.id) })),
+    backgrounds: Object.entries(registry.backgrounds).map(([id, b]) => ({ id, name: b.name, walk: b.walk, slots: Object.keys(b.slots ?? {}) })),
+    props: Object.entries(registry.props).map(([id, p]) => ({ id, name: p.name })),
+    verbs: Object.entries(VERBS).map(([id, v]) => ({ id, name: v.name, who: v.who, params: VERB_PARAMS[id] })),
+    expressions: EXPRESSION_LIST.map(([id, name]) => ({ id, name })),
+    cameraPresets: Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name })),
+    transitions: Object.keys(TRANSITIONS), beats: Object.keys(BEATS), sfx: SFX,
+  };
+}
+
+/** 구조화 출력(도구 입력) 제약에 쓰는 JSON Schema. 목록은 catalog() 에서 가져온다. */
+export function planJsonSchema(c) {
+  const str = (values) => ({ type: 'string', ...(values ? { enum: values } : {}) });
+  const num = { type: 'number' }, pair = { type: 'array', items: num, minItems: 2, maxItems: 2 };
+  const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+  const list = (items) => ({ type: 'array', items });
+  const params = { to: pair, speed: num, target: str(), distance: num, gait: str(['walk', 'run']), with: str(), duration: num, prop: str(), point: { type: 'array', items: num, minItems: 3, maxItems: 3 }, action: str([...new Set(c.characters.flatMap((x) => x.actions))]), name: str(c.expressions.map((x) => x.id)), from: str(), time: num };
+  const common = { actor: { anyOf: [str(), list(str())] }, id: str(), after: str(), at: num, delay: num, parallel: { type: 'boolean' } };
+  const step = { anyOf: c.verbs.map((v) => obj({ ...common, do: { const: v.id }, ...Object.fromEntries(v.params.map((p) => [p, params[p]])) }, ['actor', 'do'])) };
+  return {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    ...obj({
+      schema: { const: PLAN_SCHEMA },
+      meta: obj({ id: str(), title: str(), fps: num, width: num, height: num, duration: num }, ['id']),
+      background: str(c.backgrounds.map((b) => b.id)),
+      cast: list(obj({ id: str(), character: str(c.characters.map((x) => x.id)), pos: pair, yaw: num }, ['id', 'character'])),
+      props: list(obj({ id: str(), asset: str(c.props.map((p) => p.id)), pos: { type: 'array', items: num, minItems: 3, maxItems: 3 }, rotation: { type: 'array', items: num }, heldBy: obj({ actor: str(), at: str(['hand_L', 'hand_R', 'both', 'mouth']) }, ['actor']) }, ['id', 'asset'])),
+      scenes: list(obj({
+        id: str(), beat: str(c.beats), note: str(), pause: num, hold: num, transition: str(c.transitions),
+        camera: obj({ preset: str(c.cameraPresets.map((p) => p.id)), azimuth: num, fill: num, subjects: list(str()) }),
+        sfx: list(obj({ name: str(c.sfx), offset: num }, ['name'])),
+        steps: list(step),
+      }, ['steps'])),
+    }, ['schema', 'meta', 'cast', 'scenes']),
+  };
+}
