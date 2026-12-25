@@ -704,6 +704,7 @@ export function bake(scene, masters, registry) {
         const row = { visible: p.visible, p: R(p.p), q: R(p.q) };
         if (p.asset) Object.assign(row, { asset: p.asset, open: round(p.open), hide: p.hide });
         if (p.squash) row.squash = { node: p.squash.node, v: round(p.squash.v) };
+        if (p.center) row.center = R(p.center); // 접지 그림자 위치를 정한다(렌더 캐시 키에 필요)
         return [id, row];
       })),
       camera: { pos: R(fr.camera.pos), target: R(fr.camera.target), fov: round(fr.camera.fov) },

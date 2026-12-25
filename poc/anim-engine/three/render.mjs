@@ -1,14 +1,18 @@
 // Headless Chromium + Three.js 영상 출력.
 //   node three/render.mjs frames   <scene.json> <out.mp4> [--res WxH] [--frames a-b] [--stats f.json] [--keep dir]
+//        [--workers N] [--segment 30] [--cache dir] [--require-approval approval.json]
 //   node three/render.mjs stills   <scene.json> <outdir> --list 0,12,30 [--res WxH]
 //   node three/render.mjs realtime <scene.json> <out.webm> [--res WxH] [--stats f.json]
-// --ss 1.5: 1.5배 크기로 그려 lanczos 축소(계단 현상 감소). --cache dir: 바뀌지 않은 프레임은 다시 그리지 않는다.
-// frames: 프레임 번호를 지정해 한 장씩 그려 인코딩(결정적). realtime: 화면을 실시간 녹화.
+// --ss 1.5: 1.5배 크기로 그려 lanczos 축소(계단 현상 감소).
+// frames: 구간(기본 30프레임)으로 나눠 작업자(브라우저) 여러 개가 그리고, 구간 영상을 다시 인코딩 없이 잇는다.
+//   구간 파일은 "그 안의 프레임 + 렌더러 + 자산 + 설정" 해시를 이름에 담는다. 같은 이름이 있으면 건너뛰므로
+//   중단 뒤 다시 실행하면 이어서 하고, --cache dir 를 주면 바뀐 구간만 다시 그린다. realtime: 화면을 실시간 녹화.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, freemem } from 'node:os';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { loadAssets, sha, staticKey } from '../engine/assets.mjs';
@@ -25,6 +29,26 @@ const [W, H] = (opt.res ?? `${sceneData.meta.width}x${sceneData.meta.height}`).s
 const SS = Number(opt.ss ?? 1);
 const [RW, RH] = [Math.round(W * SS), Math.round(H * SS)];
 const assets = loadAssets(sceneData);
+const ENCODE = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p'];
+// 승인 확인: 승인한 장면 파일과 한 글자라도 다르면 렌더하지 않는다
+if (opt['require-approval']) {
+  const approval = existsSync(opt['require-approval']) ? JSON.parse(readFileSync(opt['require-approval'])) : null;
+  if (approval?.scene !== sha(readFileSync(sceneFile))) { console.error('승인되지 않은 장면입니다: node tools/approve.mjs <장면.json>'); process.exit(3); }
+}
+const encoders = new Map(); // 실행 중인 ffmpeg → 임시 파일
+// 같은 출력 파일을 두 번 동시에 만들지 않는다(중복 비용 방지). 죽은 프로세스의 잠금은 무시
+const lock = `${outFile}.lock`;
+if (mode === 'frames') {
+  try { writeFileSync(lock, String(process.pid), { flag: 'wx' }); } catch {
+    const other = Number(readFileSync(lock, 'utf8'));
+    try { process.kill(other, 0); console.error(`이미 렌더 중입니다(pid ${other}): ${outFile}`); process.exit(2); } catch { writeFileSync(lock, String(process.pid)); }
+  }
+  process.on('exit', () => {
+    for (const [child, tmp] of encoders) { child.kill('SIGKILL'); rmSync(tmp, { force: true }); } // 중단해도 인코더와 임시 파일을 남기지 않는다
+    rmSync(lock, { force: true });
+  });
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
+}
 
 // 프로세스 트리의 PSS(공유 메모리 중복 제거) 합을 주기적으로 측정
 function treePss() {
@@ -69,33 +93,38 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const page = await browser.newPage({ viewport: { width: RW, height: RH } });
 const errors = [];
-page.on('pageerror', (e) => errors.push(e.message));
-page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-await page.goto(`http://127.0.0.1:${server.address().port}/`);
-const info = await page.evaluate(async ([w, h]) => {
-  const { createPlayer } = await import('/player.js');
-  const json = (u) => fetch(u).then((r) => r.json());
-  const masters = await json('/masters.json');
-  const scene = await json('/scene.json');
-  window.player = await createPlayer({
-    canvas: document.getElementById('c'), scene, masters, width: w, height: h,
-    registry: (scene.meta.motion ?? 1) >= 2 ? await json('/env/registry.json') : null,
-    loadGlb: (key) => fetch('/char/' + masters.characters[key].glb).then((r) => r.arrayBuffer()),
-    loadAsset: (path) => fetch('/' + path).then((r) => r.arrayBuffer()),
-  });
-  window.player.renderFrame(0);
-  return { gpu: window.player.gpu, frames: window.player.frames, fps: window.player.fps, ...window.player.stats() };
-}, [RW, RH]);
+async function openWorker() {
+  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const page = await browser.newPage({ viewport: { width: RW, height: RH } });
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const info = await page.evaluate(async ([w, h]) => {
+    const { createPlayer } = await import('/player.js');
+    const json = (u) => fetch(u).then((r) => r.json());
+    const masters = await json('/masters.json');
+    const scene = await json('/scene.json');
+    window.player = await createPlayer({
+      canvas: document.getElementById('c'), scene, masters, width: w, height: h,
+      registry: (scene.meta.motion ?? 1) >= 2 ? await json('/env/registry.json') : null,
+      loadGlb: (key) => fetch('/char/' + masters.characters[key].glb).then((r) => r.arrayBuffer()),
+      loadAsset: (path) => fetch('/' + path).then((r) => r.arrayBuffer()),
+    });
+    window.player.renderFrame(0);
+    return { gpu: window.player.gpu, frames: window.player.frames, fps: window.player.fps, ...window.player.stats() };
+  }, [RW, RH]);
+  return { browser, page, info };
+}
+const first = await openWorker();
+const { browser, page, info } = first;
 const loadSeconds = (performance.now() - t0) / 1000;
 const stats = {
   engine: 'three.js 0.185.1', mode, browser: `Chromium ${browser.version()}`, gpu: info.gpu, resolution: `${W}x${H}`,
   drawCalls: info.calls, triangles: info.triangles, loadSeconds: +loadSeconds.toFixed(2), supersample: SS,
 };
 
-const grab = (i) => page.evaluate((f) => {
+const grab = (i, on = page) => on.evaluate((f) => {
   const t = performance.now();
   window.player.renderFrame(f);
   const canvas = document.getElementById('c');
@@ -106,7 +135,10 @@ const grab = (i) => page.evaluate((f) => {
   return { url, render: t2 - t, read: performance.now() - t2 };
 }, i);
 const toPng = (url) => Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
-const scale = SS === 1 ? [] : ['-vf', `scale=${W}:${H}:flags=lanczos`];
+const ffmpeg = (args, stdin = 'ignore') => {
+  const child = spawn('ffmpeg', ['-y', '-v', 'error', ...args], { stdio: [stdin, 'inherit', 'inherit'] });
+  return { child, done: new Promise((res, rej) => child.on('close', (code) => (code === 0 ? res() : rej(new Error(`ffmpeg exit ${code}`))))) };
+};
 
 if (mode === 'stills') {
   mkdirSync(outFile, { recursive: true });
@@ -117,47 +149,92 @@ if (mode === 'stills') {
   stats.stills = opt.list.split(',').length;
 } else if (mode === 'frames') {
   const [a, b] = (opt.frames ?? `0-${info.frames - 1}`).split('-').map(Number);
-  if (opt.keep) mkdirSync(opt.keep, { recursive: true });
-  // 프레임 캐시: 동작·카메라·자산·렌더러 코드·해상도가 같은 프레임은 재사용
-  let keys = null, manifest = {};
-  const manifestFile = opt.cache && join(opt.cache, 'manifest.json');
-  if (opt.cache) {
-    mkdirSync(opt.cache, { recursive: true });
-    const frames = (sceneData.meta.motion ?? 1) < 2 ? bakeV1(sceneData, assets.masters) : bakeV2(sceneData, assets.masters, assets.registry);
-    const base = staticKey(sceneData, assets) + sha(bundle) + `${RW}x${RH}`;
-    keys = frames.map((f) => sha(base + JSON.stringify(f)));
-    if (existsSync(manifestFile)) manifest = JSON.parse(readFileSync(manifestFile));
-  }
-  const ff = spawn('ffmpeg', ['-y', '-v', 'error', '-f', 'image2pipe', '-framerate', String(info.fps), '-i', '-', ...scale,
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', outFile],
-    { stdio: ['pipe', 'inherit', 'inherit'] });
-  let renderMs = 0, readMs = 0, drawn = 0, reused = 0;
   const start = performance.now();
-  for (let f = a; f <= b; f++) {
-    const cached = opt.cache && join(opt.cache, `f_${String(f).padStart(4, '0')}.png`);
-    let png;
-    if (cached && manifest[f] === keys[f] && existsSync(cached)) {
-      png = readFileSync(cached);
-      reused++;
-    } else {
-      const r = await grab(f);
-      renderMs += r.render;
-      readMs += r.read;
-      drawn++;
-      png = toPng(r.url);
-      if (cached) { writeFileSync(cached, png); manifest[f] = keys[f]; }
-    }
-    if (opt.keep) writeFileSync(join(opt.keep, `f_${String(f).padStart(4, '0')}.png`), png);
-    if (!ff.stdin.write(png)) await new Promise((res) => ff.stdin.once('drain', res));
+  const baked = (sceneData.meta.motion ?? 1) < 2 ? bakeV1(sceneData, assets.masters) : bakeV2(sceneData, assets.masters, assets.registry);
+  // 결과에 영향을 주는 것: 장면 환경·GLB(staticKey), 배경·소품 등록 정보, MASTER, 렌더러 코드, 브라우저, 크기, 인코딩
+  const used = assets.registry ? [sceneData.background && assets.registry.backgrounds[sceneData.background], ...(sceneData.props ?? []).map((p) => assets.registry.props[p.asset])] : [];
+  const base = sha(JSON.stringify([staticKey(sceneData, assets), sha(bundle), used, sha(JSON.stringify(assets.masters)), browser.version(), RW, RH, W, H, ENCODE, info.fps]));
+  const keys = baked.map((f) => sha(base + JSON.stringify(f)));
+  const size = Number(opt.segment ?? 30);
+  const dir = opt.cache ?? `${outFile}.parts`;
+  mkdirSync(dir, { recursive: true });
+  if (opt.keep) mkdirSync(opt.keep, { recursive: true });
+  const segments = [];
+  for (let s = a; s <= b;) { // 절대 프레임 번호에 맞춰 잘라 범위가 달라도 재사용된다
+    const e = Math.min(b, (Math.floor(s / size) + 1) * size - 1);
+    segments.push({ s, e, file: join(dir, `seg_${String(s).padStart(5, '0')}_${sha(keys.slice(s, e + 1).join())}.mp4`) });
+    s = e + 1;
   }
-  const tEnc = performance.now();
-  ff.stdin.end();
-  const code = await new Promise((res) => ff.on('close', res));
-  if (code !== 0) throw new Error(`ffmpeg exit ${code}`);
-  if (opt.cache) writeFileSync(manifestFile, JSON.stringify(manifest));
+  const todo = segments.filter((g) => !existsSync(g.file));
+  const reused = segments.reduce((n, g) => n + (todo.includes(g) ? 0 : g.e - g.s + 1), 0);
+  const wanted = Number(opt.workers ?? Math.min(availableParallelism(), Math.max(1, Math.floor(freemem() / 1.4e9))));
+  const count = Math.max(1, Math.min(wanted, todo.length));
+  let renderMs = 0, readMs = 0, drawn = 0, repeated = 0, retries = 0, next = 0, failed = null;
+
+  async function encode(worker, g) {
+    const tmp = `${g.file}.tmp.mp4`;
+    const scale = SS === 1 ? [] : ['-vf', `scale=${W}:${H}:flags=lanczos`];
+    const ff = ffmpeg(['-f', 'image2pipe', '-framerate', String(info.fps), '-i', '-', ...scale, ...ENCODE, tmp], 'pipe');
+    ff.done.catch(() => {});
+    ff.child.stdin.on('error', () => {});
+    encoders.set(ff.child, tmp);
+    let last = null;
+    const write = async (buf) => {
+      last = buf;
+      if (!ff.child.stdin.write(buf)) await new Promise((res) => ff.child.stdin.once('drain', res));
+    };
+    try {
+      for (let f = g.s; f <= g.e; f++) {
+        if (f > g.s && keys[f] === keys[f - 1]) { await write(last); repeated++; continue; } // 완전히 같은 프레임은 다시 그리지 않는다
+        const r = await grab(f, worker.page);
+        renderMs += r.render; readMs += r.read; drawn++;
+        await write(toPng(r.url));
+      }
+      ff.child.stdin.end();
+      await ff.done;
+      renameSync(tmp, g.file); // 끝까지 만든 구간만 남는다
+    } finally {
+      // 실패한 시도의 ffmpeg 는 입력 파이프를 닫고 강제로 끝낸다(SIGTERM 만으로는 읽기에 묶여 남는다)
+      if (ff.child.exitCode === null) { ff.child.stdin.destroy(); ff.child.kill('SIGKILL'); }
+      rmSync(tmp, { force: true });
+      encoders.delete(ff.child);
+    }
+  }
+  async function run(id) {
+    let worker = id === 0 ? first : null;
+    while (!failed && next < todo.length) {
+      const g = todo[next++];
+      for (let attempt = 1; ; attempt++) {
+        try {
+          worker ??= await openWorker();
+          await encode(worker, g);
+          break;
+        } catch (e) { // 브라우저가 죽으면 새로 띄워 그 구간만 다시
+          console.error(`구간 ${g.s}-${g.e} 실패(${attempt}/3): ${e.message.split('\n')[0]}`);
+          await worker?.browser.close().catch(() => {});
+          worker = null;
+          if (attempt >= 3) { failed = e; return; }
+          retries++;
+        }
+      }
+    }
+    if (worker && worker !== first) await worker.browser.close();
+  }
+  if (todo.length) await Promise.all(Array.from({ length: count }, (_, id) => run(id)));
+  if (failed) throw new Error(`렌더 실패: ${failed.message}. 끝난 구간은 ${dir} 에 남아 있어 다시 실행하면 이어서 합니다`);
+
+  const tJoin = performance.now();
+  const list = join(dir, `list_${process.pid}.txt`);
+  writeFileSync(list, segments.map((g) => `file '${resolve(g.file).replaceAll("'", "'\\''")}'`).join('\n'));
+  await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', `${outFile}.tmp.mp4`]).done;
+  renameSync(`${outFile}.tmp.mp4`, outFile);
+  rmSync(list);
+  if (opt.keep) await ffmpeg(['-i', outFile, '-start_number', String(a), join(opt.keep, 'f_%04d.png')]).done;
+  if (!opt.cache) rmSync(dir, { recursive: true, force: true });
   Object.assign(stats, {
-    framesRendered: drawn, framesReused: reused, meanRenderMs: +(renderMs / Math.max(drawn, 1)).toFixed(1), meanReadbackMs: +(readMs / Math.max(drawn, 1)).toFixed(1),
-    totalSeconds: +((performance.now() - start) / 1000).toFixed(2), encodeFlushSeconds: +((performance.now() - tEnc) / 1000).toFixed(2),
+    workers: todo.length ? count : 0, segments: segments.length, segmentsRendered: todo.length, framesRendered: drawn, framesRepeated: repeated, framesReused: reused, retries,
+    meanRenderMs: +(renderMs / Math.max(drawn, 1)).toFixed(1), meanReadbackMs: +(readMs / Math.max(drawn, 1)).toFixed(1),
+    joinSeconds: +((performance.now() - tJoin) / 1000).toFixed(2), totalSeconds: +((performance.now() - start) / 1000).toFixed(2),
   });
 } else {
   const r = await page.evaluate(async () => {

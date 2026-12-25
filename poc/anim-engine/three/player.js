@@ -35,9 +35,9 @@ function group(parts, pos = [0, 0, 0]) {
 /**
  * @param {{canvas, scene, masters, loadGlb:(key)=>Promise<ArrayBuffer>, width, height}} opts
  */
-export async function createPlayer({ canvas, scene: data, masters, registry, loadGlb, loadAsset, width, height }) {
+export async function createPlayer({ canvas, scene: data, masters, registry, loadGlb, loadAsset, width, height, antialias = true }) {
   const v2 = (data.meta.motion ?? 1) >= 2;
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
   renderer.setSize(width, height, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
