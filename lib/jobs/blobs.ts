@@ -61,6 +61,9 @@ export function createMemoryBlobStore(): JobBlobStore & { files: Map<string, str
   }
 }
 
+// 3D 결과와 에피소드 저장본은 처음부터 R2 에만 있다(동기화 API 와 같은 기준). 없을 때 옛 Vercel Blob 을 찾지 않는다.
+const r2Only = (path: string) => /^(anim3d|tracker-sync\/[0-9a-f]{64}\/episodes)\//.test(path)
+
 // Private Vercel Blob, create-once (allowOverwrite:false). "already exists" is success: the path is content-addressed.
 export function createVercelJobBlobStore(deps?: { put?: any; get?: any; head?: any; issueSignedToken?: any; presignUrl?: any }): JobBlobStore {
   const lazy = async () => (deps?.put && deps?.get ? deps : objectStorage)
@@ -68,7 +71,7 @@ export function createVercelJobBlobStore(deps?: { put?: any; get?: any; head?: a
     const mod: any = await lazy()
     if (typeof mod.head === 'function') {
       try {
-        const found = await mod.head(path, { legacyFallback: !sameContent })
+        const found = await mod.head(path, { legacyFallback: !sameContent && !r2Only(path) })
         return Boolean(found)
       } catch (e: any) {
         const detail = `${String(e?.name || '')} ${String(e?.code || '')} ${String(e?.message || e)}`
@@ -97,7 +100,7 @@ export function createVercelJobBlobStore(deps?: { put?: any; get?: any; head?: a
     },
     async getJson(path) {
       const { get } = await lazy()
-      const result: any = await get(path, { access: 'private', useCache: false })
+      const result: any = await get(path, { access: 'private', useCache: false, ...(r2Only(path) ? { legacyFallback: false } : {}) })
       if (!result || result.statusCode !== 200 || !result.stream) return null
       return JSON.parse(await new Response(result.stream).text())
     },
@@ -122,7 +125,7 @@ export function createVercelJobBlobStore(deps?: { put?: any; get?: any; head?: a
     },
     async getBytes(path) {
       const { get } = await lazy()
-      const result: any = await get(path, { access: 'private', useCache: false })
+      const result: any = await get(path, { access: 'private', useCache: false, ...(r2Only(path) ? { legacyFallback: false } : {}) })
       if (!result || result.statusCode !== 200 || !result.stream) return null
       return Buffer.from(await new Response(result.stream).arrayBuffer())
     },

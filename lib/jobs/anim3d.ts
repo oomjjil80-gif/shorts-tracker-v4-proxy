@@ -117,8 +117,8 @@ async function compute<T = any>(input: Record<string, unknown>, assets: string, 
 }
 
 // ── 비용(추정) ──────────────────────────────────────────────────────
-// 검증 환경 실측 0.46초/프레임(작업자 1, lavapipe). Railway 공개 단가 vCPU $20·메모리 $10/GB·월 기준으로 4 vCPU·1.2GB 를 가정한 추정치다.
-const SECONDS_PER_FRAME = 0.46, USD_PER_SECOND = (4 * 20 + 1.2 * 10) / (30 * 86400)
+// 검증 환경 실측: 작업자 1개·lavapipe 에서 0.51(마당)~0.65(거실)초/프레임. Railway 공개 단가 vCPU $20·메모리 $10/GB·월에 4 vCPU·1.2GB 를 가정한 추정치다.
+const SECONDS_PER_FRAME = 0.65, USD_PER_SECOND = (4 * 20 + 1.2 * 10) / (30 * 86400)
 export function anim3dQuote(frames: number) {
   const seconds = Math.ceil(frames * SECONDS_PER_FRAME + 15)
   return { task: anim3dProfile, calls: 0, usd: Math.max(0.01, Math.ceil(seconds * USD_PER_SECOND * 100) / 100), note: `Three.js 서버 렌더 · 약 ${Math.ceil(seconds / 60)}분 · AI 호출 없음 · 서버 사용량 추정치`, seconds }
@@ -241,37 +241,51 @@ export function anim3dExecutor(env: Env = process.env): StageExecutor {
         const made = await compute<{ ok: boolean; summary: Anim3dSummary; keys: Record<string, string> }>({ op: 'prepare', masterVersion: plan.masterVersion, ...plan.source, out: scene, renderer }, assets, { signal, limit: 9 })
         // 승인 당시와 MASTER·엔진·설정이 하나라도 다르면 렌더하지 않는다
         if (!made.ok || made.summary.approvalHash !== plan.summary.approvalHash) throw new StageError('ANIM3D_APPROVAL_CHANGED', '승인 이후 MASTER·엔진·렌더 설정이 바뀌어 렌더하지 않았습니다. 다시 승인해 주세요.')
-        const cuts: Anim3dOutput['cuts'] = [], total = made.summary.cuts.length
+        const total = made.summary.cuts.length, out = join(dir, 'cuts'), statsFile = join(dir, 'stats.json')
+        const done = new Map<string, Anim3dOutput['cuts'][number]>()
         const stats = { framesRendered: 0, peakMB: 0 }
-        const report = (done: number) => blobs.putJson(progressPath(job.workspaceId, job.id), { done, total }, { overwrite: true }).catch(() => null)
-        for (const cut of made.summary.cuts) {
-          await report(cuts.length)
-          signal.throwIfAborted()
-          const path = `anim3d/${job.workspaceId}/cuts/${made.keys[cut.id]}.mp4`
-          let bytes = await blobs.getBytes(path)
-          const reused = !!bytes
-          if (!bytes) {
-            const left = limitMs - (Date.now() - started)
-            if (left < 1000) throw new StageError('ANIM3D_TIMEOUT', `렌더가 제한 시간 ${Math.round(limitMs / 60_000)}분을 넘었습니다. 끝난 CUT 은 보존됩니다.`)
-            const out = join(dir, `${cut.id}.mp4`), statsFile = join(dir, 'stats.json')
-            const r = await child([RENDER, 'frames', scene, out, '--frames', `${cut.from}-${cut.to}`, '--workers', String(machine.workers), '--max-mb', String(machine.maxMb), '--stats', statsFile], { assets, env, timeoutMs: left, signal })
-            if (r.stopped === 'abort') throw new Error('cancel requested')
-            if (r.stopped) throw new StageError('ANIM3D_TIMEOUT', `렌더가 제한 시간 ${Math.round(limitMs / 60_000)}분을 넘었습니다. 끝난 CUT 은 보존됩니다.`)
-            if (r.code === 4) throw new StageError('ANIM3D_MEMORY', `렌더 메모리가 한도(${machine.maxMb}MB)를 넘어 중단했습니다.`)
-            if (r.code !== 0) throw new StageError('ANIM3D_RENDER', `3D 렌더 실패(${cut.id}): ${r.stderr.split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300)}`, true)
-            const s = JSON.parse(await readFile(statsFile, 'utf8'))
-            if (s.errors?.length) throw new StageError('ANIM3D_RENDER', `3D 렌더 오류(${cut.id}): ${String(s.errors[0]).slice(0, 200)}`, true)
-            stats.framesRendered += s.framesRendered + s.framesRepeated
-            stats.peakMB = Math.max(stats.peakMB, s.peakPssMB)
-            const probe = await runFfmpeg(['-v', 'error', '-i', out, '-map', '0:v:0', '-progress', 'pipe:1', '-f', 'null', '-'], { signal, timeoutMs: 60_000 })
+        const report = () => blobs.putJson(progressPath(job.workspaceId, job.id), { done: done.size, total }, { overwrite: true }).catch(() => null)
+        const pathOf = (cut: Cut) => `anim3d/${job.workspaceId}/cuts/${made.keys[cut.id]}.mp4`
+        const nameOf = (cut: Cut) => `cut${made.summary.cuts.indexOf(cut)}` // 파일 이름에는 사용자가 정한 id 를 쓰지 않는다
+        const keep = (cut: Cut, bytes: Buffer, reused: boolean) => done.set(cut.id, { ...cut, path: pathOf(cut), sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length, reused })
+        for (const cut of made.summary.cuts) { const bytes = await blobs.getBytes(pathOf(cut)); if (bytes) keep(cut, bytes, true) }
+        await report()
+        const todo = made.summary.cuts.filter((cut) => !done.has(cut.id))
+        // 다 그린 CUT 부터 검사해 저장한다: 중간에 멈춰도 다음 실행이 나머지만 그린다
+        const collect = async () => {
+          for (const cut of todo) {
+            const file = join(out, `${nameOf(cut)}.mp4`)
+            if (done.has(cut.id) || !existsSync(file)) continue
+            const probe = await runFfmpeg(['-v', 'error', '-i', file, '-map', '0:v:0', '-progress', 'pipe:1', '-f', 'null', '-'], { timeoutMs: 60_000 })
             const frames = Number([...probe.stdout.toString().matchAll(/^frame=(\d+)$/gm)].at(-1)?.[1])
             if (probe.code !== 0 || frames !== cut.to - cut.from + 1) throw new StageError('ANIM3D_RENDER', `만든 영상의 프레임 수가 다릅니다(${cut.id}: ${frames}).`, true)
-            bytes = await readFile(out)
-            await blobs.putBytes(path, bytes, 'video/mp4')
+            const bytes = await readFile(file)
+            await blobs.putBytes(pathOf(cut), bytes, 'video/mp4')
+            keep(cut, bytes, false)
+            await report()
           }
-          cuts.push({ ...cut, path, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length, reused })
         }
-        await report(total)
+        if (todo.length) {
+          const stop = new AbortController(), either = AbortSignal.any([signal, stop.signal])
+          const timeoutText = `렌더가 제한 시간 ${Math.round(limitMs / 60_000)}분을 넘었습니다. 끝난 CUT 은 보존됩니다.`
+          const left = limitMs - (Date.now() - started)
+          if (left < 1000) throw new StageError('ANIM3D_TIMEOUT', timeoutText)
+          let running = true
+          const rendering = child([RENDER, 'frames', scene, out, '--ranges', todo.map((c) => `${nameOf(c)}:${c.from}-${c.to}`).join(','), '--workers', String(machine.workers), '--max-mb', String(machine.maxMb), '--stats', statsFile], { assets, env, timeoutMs: left, signal: either }).finally(() => { running = false })
+          const watching = (async () => { while (running) { await collect(); await new Promise((ok) => setTimeout(ok, 2000)) } })().catch((e) => { stop.abort(); return e })
+          const r = await rendering, broken = await watching
+          if (broken) throw broken
+          signal.throwIfAborted()
+          await collect()
+          if (r.stopped) throw new StageError('ANIM3D_TIMEOUT', timeoutText)
+          if (r.code === 4) throw new StageError('ANIM3D_MEMORY', `렌더 메모리가 한도(${machine.maxMb}MB)를 넘어 중단했습니다.`)
+          if (r.code !== 0) throw new StageError('ANIM3D_RENDER', `3D 렌더 실패: ${r.stderr.split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300)}`, true)
+          const s = JSON.parse(await readFile(statsFile, 'utf8'))
+          if (s.errors?.length) throw new StageError('ANIM3D_RENDER', `3D 렌더 오류: ${String(s.errors[0]).slice(0, 200)}`, true)
+          Object.assign(stats, { framesRendered: s.framesRendered + s.framesRepeated, peakMB: s.peakPssMB })
+          if (done.size !== total) throw new StageError('ANIM3D_RENDER', '만들어지지 않은 CUT 이 있습니다.', true)
+        }
+        const cuts = made.summary.cuts.map((c) => done.get(c.id)!)
         const seconds = Math.round((Date.now() - started) / 100) / 10
         const output: Anim3dOutput = { schema: 'anim3d-result/1', approvalHash: plan.summary.approvalHash, cuts, render: { seconds, framesRendered: stats.framesRendered, workers: machine.workers, peakMB: stats.peakMB, renderer } }
         const saved = await blobs.putJson(`anim3d/${job.workspaceId}/results/${job.id}.json`, output, { overwrite: true })

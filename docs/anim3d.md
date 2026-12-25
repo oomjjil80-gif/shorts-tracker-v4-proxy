@@ -25,4 +25,10 @@
 | `ANIM3D_TIMEOUT_MS`, `ANIM3D_MAX_MB` | 20분, 작업자 수에 비례 | 넘으면 중단. 끝난 CUT 은 보존 |
 | `ANIM3D_GL` | 자동 | `mesa-vulkan-drivers` 가 있으면 lavapipe, 없으면 SwiftShader(약 4배 느림) |
 
-렌더 중(20초 영상 약 4~5분)에는 그 Worker 가 다른 Job 을 처리하지 못한다. Worker 가 하나뿐이면 켜기 전에 이 점을 정해야 한다.
+렌더 중에는 그 Worker 가 다른 Job 을 처리하지 못한다. Worker 가 하나뿐이면 켜기 전에 이 점을 정해야 한다.
+Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="... mesa-vulkan-drivers"` 가 필요하다(운영에서 확인 전).
+
+## 켜는 순서
+1. 권리 확인 → `ANIM3D_RIGHTS_CONFIRMED=yes` 로 `tools/anim3d-assets.ts` 업로드(기본은 목록만 확인).
+2. API 와 Worker 에 `ANIM3D_MODE=on`, `ANIM3D_ASSETS_PACK`, 맡길 Worker 에만 `ANIM3D_WORKER=on`.
+3. 화면은 기기마다 `?anim3d=1` 로 켠다(`?anim3d=0` 으로 끈다). 끄려면 `ANIM3D_MODE` 만 지우면 되고 이미 적용한 CUT 영상은 그대로다.
