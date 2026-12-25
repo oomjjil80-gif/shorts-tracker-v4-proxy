@@ -1,6 +1,7 @@
 import { derivedBillingStop, isDerivedWisdomBrief, quoteAssetRecovery, recoveryPath, type AssetRecoveryApproval } from './assetRecovery.js'
 import { notifyProductionWorker, isDatabaseQuota } from './workerWake.js'
 import { clipHttp, readClip } from './sceneClip.js'
+import { anim3dDownload, anim3dHttp } from './anim3d.js'
 import { styleApprovalRef, imageStyleFeatures, thumbnailTextOf, parseLongformThumbnailStyle } from '../generative/styleApproval.js'
 import { summaryUsd } from '../generative/usageLedger.js'
 import { wisdomUploadText } from '../generative/wisdomUploadText.js'
@@ -111,6 +112,7 @@ export const PROMISE_LOCK_TASK = 'promise_lock', PROMISE_FINAL_TASK = 'promise_f
 export const isJobTaskType = (t: unknown): boolean => typeof t === 'string' && (t.startsWith('job_') || [VOICE_PREVIEW_TASK, CREATIVE_RESOLVE_TASK, TTS_CLIPS_TASK, TTS_ASSEMBLE_TASK, TTS_AUDIO_TASK, PROMISE_LOCK_TASK, PROMISE_FINAL_TASK].includes(t))
 
 const STATUS_BY_CODE: Record<string, number> = {
+  ANIM3D_DISABLED: 403, ANIM3D_UNAVAILABLE: 503, ANIM3D_BUSY: 503, ANIM3D_TIMEOUT: 422, ANIM3D_COMPUTE_FAILED: 422, ANIM3D_CLOUD_SNAPSHOT_REQUIRED: 409, ANIM3D_APPROVAL_CHANGED: 409,
   METHOD_NOT_ALLOWED: 405, UNAUTHORIZED: 401, NOT_FOUND: 404, BAD_REQUEST: 400, IDEMPOTENCY_KEY_REUSED: 409, NOT_AWAITING_DECISION: 409, JOB_CLOSED: 409,
   JOB_BUSY: 409, STALE_APPROVAL: 409, JOB_ALREADY_STARTED: 409, NOT_AWAITING_APPROVAL: 409, NOT_EDITABLE: 409, PLAN_REV_CONFLICT: 409, UNKNOWN_MANIFEST: 422, QC_NOT_PASSED: 422, SOURCE_ASSET_NOT_FOUND: 404, JOBS_DB_NOT_CONFIGURED: 503, PROMISE_SIGNING_NOT_CONFIGURED: 503,
   VOICE_PREVIEW_UNAVAILABLE: 403, PREVIEW_IN_PROGRESS: 409, PREVIEW_STATE_UNKNOWN: 409, PROVIDER_BILLING: 503, PROVIDER_STOP: 503, PROVIDER_DOWN: 503, PREVIEW_FAILED: 502, TTS_FAILED: 502, TTS_IN_PROGRESS: 409, TTS_STATE_UNKNOWN: 409, TTS_APPROVAL_EXCEEDED: 402, NOT_RENDER_RETRYABLE: 409, NOT_AWAITING_THUMBNAIL: 409, NO_THUMBNAIL: 409, PREREQUISITE_MISSING: 409, THUMBNAIL_BUSY: 409, THUMBNAIL_LOCKED: 409, NOT_RESUMABLE: 409, ASSET_OUTCOME_UNKNOWN: 409, BUDGET_TOO_LOW: 409, NOT_UPLOAD_RECOVERABLE: 409, NOT_SLEEP_RECOVERABLE: 409, RECOVERY_ALREADY_IMPORTED: 409, NOT_ASSET_BILLING_RECOVERABLE: 409, UPLOAD_TEXT_REFUSED: 502
@@ -221,6 +223,16 @@ export function createJobsHttp(deps: JobsDeps) {
       const workspaceId = workspaceOf(req)
       const input: any = req.method === 'GET' ? req.query || {} : req.body && typeof req.body === 'object' ? req.body : {}
       let taskType = String(input.taskType || '')
+      if (taskType.startsWith('job_anim3d')) {
+        if (req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED','POST required')
+        if (taskType === 'job_anim3d_download') return res.type('video/mp4').send(await anim3dDownload(await deps.getStore(),deps.blobs,workspaceId,input))
+        if (!['job_anim3d','job_anim3d_check','job_anim3d_status'].includes(taskType)) throw new JobError('BAD_REQUEST','지원하지 않는 3D 작업입니다.')
+        try { return res.status(200).json({ok:true,...await anim3dHttp(deps.getStore,deps.blobs,workspaceId,input,deps.notifyWorker)}) }
+        catch (e) {
+          if (e instanceof ApprovalError) return res.status(e.code === 'APPROVAL_USED' ? 409 : 402).json({ok:false,error:{code:e.code,message:e.message},...e.extra})
+          throw e
+        }
+      }
       if (taskType === 'job_scene_clip_download') {
         if (req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED','POST required')
         const store = await deps.getStore()

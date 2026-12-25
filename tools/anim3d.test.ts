@@ -1,0 +1,197 @@
+// 3D 애니메이션 Job: 플래그·소유·승인·중복·취소·복구. 캐릭터 자산은 비공개라 저장소에 없으므로, 실제 계산·렌더 검사는 자산이 있는 곳에서만 돈다.
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { createMemoryBlobStore, sha256 } from '../lib/jobs/blobs.js'
+import { createJobStore } from '../lib/jobs/store.js'
+import { createJobsHttp } from '../lib/jobs/http.js'
+import { anim3dAssets, anim3dQuote, anim3dState, renderWorkers } from '../lib/jobs/anim3d.js'
+import { firstStage, nextStage } from '../lib/jobs/pipeline.js'
+import { parseFillDirectionsInput, fillDirectionsPrompt, pickAnim3dPlan } from '../lib/story/sceneDirection.js'
+import { runOnce } from '../worker/runJob.js'
+import { createTestDb } from './testDb.js'
+
+const ASSETS = fileURLToPath(new URL('../poc/anim-engine/assets', import.meta.url))
+const hasAssets = existsSync(ASSETS + '/env/registry.json')
+const KEY = 'k'.repeat(32), ws = sha256(KEY)
+const setEnv = (e: Record<string, string>) => { for (const k of ['ANIM3D_MODE', 'ANIM3D_WORKER', 'ANIM3D_ASSETS_DIR', 'ANIM3D_TIMEOUT_MS', 'ANIM3D_MAX_MB']) delete process.env[k]; Object.assign(process.env, e) }
+const ON = { ANIM3D_MODE: 'test', ANIM3D_WORKER: 'on', ANIM3D_ASSETS_DIR: ASSETS }
+
+async function world() {
+  const db = await createTestDb(), store = createJobStore(db), blobs = createMemoryBlobStore()
+  const handler = createJobsHttp({ getStore: async () => store, blobs } as any)
+  const post = async (body: any, key = KEY) => {
+    let status = 200, data: any
+    const res: any = { setHeader() { return res }, status(s: number) { status = s; return res }, json(d: any) { data = d; return res }, type() { return res }, send(d: any) { data = d; return res } }
+    await handler({ method: 'POST', headers: { 'x-sync-key': key }, body, query: {} } as any, res)
+    return { status, data }
+  }
+  const save = async (anim3d: any, extra: any = {}) => {
+    const ep = { id: 'ep1', productionMasterBrief: { episodeExtensions: { globloAni: { productionType: 'globloani-silent-comedy' } } }, anim3d, ...extra }
+    const header = Buffer.from(JSON.stringify({ episodes: [ep], assets: [] })), prefix = Buffer.from('SPB1    ')
+    prefix.writeUInt32LE(header.length, 4)
+    const bytes = Buffer.concat([prefix, header]), revision = sha256(bytes).slice(0, 12), slot = 'u' + sha256(bytes).slice(0, 32)
+    await blobs.putJson(`tracker-sync/${ws}/episodes/ep1.json`, { episodeId: 'ep1', revision, activeSlot: slot, byteLength: bytes.length }, { overwrite: true })
+    await blobs.putBytes(`tracker-sync/${ws}/episodes/ep1/${slot}/chunk-0.bin`, bytes, 'application/octet-stream')
+    return revision
+  }
+  const work = (anim3d: boolean, heartbeatMs?: number) => runOnce({ store, blobs, workerId: 'w1', anim3d, heartbeatMs, executors: [{ stage: 'RENDER', estimateUsd: () => 0, inputHash: () => 'x', run: async () => ({ outputRef: 'other' }) }], resolveSourceAsset: async () => { throw new Error('unused') } })
+  return { db, store, blobs, post, save, work }
+}
+const plan = (name = 'smile') => ({
+  schema: 'globloani.plan/1', meta: { id: 't', title: 't' }, background: 'house_yard',
+  cast: [{ id: 'noob', character: 'noob', pos: [-0.8, 0.3], yaw: 40 }, { id: 'gubby', character: 'gubby', pos: [0.8, 0.4], yaw: -30 }],
+  scenes: [{ id: 'a', beat: 'setup', steps: [{ actor: 'noob', do: 'action', action: 'wave', duration: 1.5 }] }, { id: 'b', beat: 'action', camera: { preset: 'upper_body', subjects: ['gubby'] }, sfx: [{ name: 'pop' }], steps: [{ actor: 'gubby', do: 'expression', name, duration: 0.6 }] }],
+})
+
+test('flag is off by default, needs rights in production and never runs test mode there', async () => {
+  assert.equal(anim3dState({}).enabled, false)
+  assert.equal(anim3dState({ ANIM3D_MODE: 'on' }).enabled, false)
+  assert.equal(anim3dState({ ANIM3D_MODE: 'on', ANIM3D_RIGHTS_CONFIRMED: 'yes' }).enabled, true)
+  assert.equal(anim3dState({ ANIM3D_MODE: 'test', RAILWAY_ENVIRONMENT_NAME: 'production' }).enabled, false)
+  setEnv({})
+  const w = await world()
+  assert.equal((await w.post({ taskType: 'job_anim3d_check', probe: true })).data.enabled, false)
+  for (const taskType of ['job_anim3d_check', 'job_anim3d', 'job_anim3d_status']) assert.equal((await w.post({ taskType, projectId: 'ep1', approvalHash: 'a'.repeat(64), plan: plan() })).data.error.code, 'ANIM3D_DISABLED')
+})
+
+test('worker count follows CPU and memory; the quote never promises zero cost', () => {
+  assert.equal(renderWorkers({}, { cpus: 8, availableMb: 16000 }).workers, 1)
+  assert.equal(renderWorkers({ ANIM3D_RENDER_WORKERS: '4' }, { cpus: 4, availableMb: 16000 }).workers, 2)
+  assert.equal(renderWorkers({ ANIM3D_RENDER_WORKERS: '4' }, { cpus: 8, availableMb: 2000 }).workers, 1)
+  assert.equal(renderWorkers({}, { cpus: 2, availableMb: 900 }).enough, false)
+  assert.ok(anim3dQuote(600).usd >= 0.01)
+})
+
+test('existing workers never claim a 3D job and a 3D worker takes other jobs first', async () => {
+  const w = await world()
+  assert.equal(firstStage('tracker_anim3d', true), 'RENDER')
+  assert.equal(nextStage('tracker_anim3d', 'RENDER'), null)
+  const mk = (profile: string, key: string) => w.store.createJob({ workspaceId: ws, profile, sourceAssetId: 's', idempotencyKey: key, planRef: 'p', budgetUsd: 1 })
+  const three = (await mk('tracker_anim3d', 'k1')).job
+  assert.deepEqual(await w.work(false), { ran: false })
+  assert.equal(await w.store.nextClaimAt(['RENDER']), null)
+  assert.ok(await w.store.nextClaimAt(['RENDER'], true))
+  const other = (await mk('source_shorts', 'k2')).job
+  await w.db.query(`UPDATE production_jobs SET stage='RENDER' WHERE id=$1`, [other.id])
+  assert.equal((await w.store.claimJob({ workerId: 'w', stages: ['RENDER'], anim3d: true }))?.id, other.id)
+  assert.equal((await w.store.claimJob({ workerId: 'w', stages: ['RENDER'], anim3d: true }))?.id, three.id)
+  assert.equal((await w.store.listJobs(ws, 10)).some((j) => j.id === three.id), false)
+})
+
+test('private asset pack is verified file by file', async () => {
+  setEnv({})
+  const blobs = createMemoryBlobStore(), file = Buffer.from('glb')
+  await blobs.putJson('anim3d/masters/p1/manifest.json', { files: [{ path: 'env/a.glb', sha256: 'bad' }] })
+  await blobs.putBytes('anim3d/masters/p1/env/a.glb', file, 'model/gltf-binary')
+  await assert.rejects(anim3dAssets(blobs, { ANIM3D_ASSETS_PACK: 'p1' }), /손상/)
+  await blobs.putJson('anim3d/masters/p1/manifest.json', { files: [{ path: 'env/a.glb', sha256: sha256(file) }] }, { overwrite: true })
+  assert.ok(existsSync((await anim3dAssets(blobs, { ANIM3D_ASSETS_PACK: 'p1' })) + '/env/a.glb'))
+})
+
+test('the existing director call can carry a 3D plan; without it nothing changes', () => {
+  const scenes = [{ label: '자랑', narration: '', prompt: '' }]
+  assert.ok('error' in parseFillDirectionsInput({ scenes, targets: [1] }))
+  const p = parseFillDirectionsInput({ scenes, targets: [1], anim3d: { guide: '목록만 사용' } }) as any
+  assert.match(fillDirectionsPrompt(p), /anim3dPlanJson[\s\S]*목록만 사용/)
+  assert.doesNotMatch(fillDirectionsPrompt({ ...p, anim3dGuide: undefined }), /3D/)
+  assert.deepEqual(pickAnim3dPlan({ anim3dPlanJson: '{"unsupported":["비행"]}' }), { unsupported: ['비행'] })
+  assert.ok('error' in pickAnim3dPlan({ anim3dPlanJson: 'x' }))
+  assert.deepEqual(pickAnim3dPlan({ anim3dPlanJson: '{"schema":"globloani.plan/1"}' }), { plan: { schema: 'globloani.plan/1' } })
+})
+
+test('check → approve → render → edit → recover', { skip: hasAssets ? false : '비공개 자산 없음', timeout: 600_000 }, async (t) => {
+  setEnv(ON)
+  const w = await world()
+  const check = async (body: any) => (await w.post({ taskType: 'job_anim3d_check', ...body })).data
+  const approve = async (source: any) => {
+    const c = await check(source)
+    assert.equal(c.valid, true, JSON.stringify(c.errors))
+    const hash = c.summary.approvalHash as string
+    return { hash, summary: c.summary, cloudRevision: await w.save({ ...source, approval: { hash, at: 'now' } }) }
+  }
+  const start = async (a: any, extra: any = {}) => {
+    const body = { taskType: 'job_anim3d', projectId: 'ep1', approvalHash: a.hash, cloudRevision: a.cloudRevision, ...extra }
+    const q = await w.post(body)
+    if (q.status !== 402) return q
+    return w.post({ ...body, costApproved: true, approvedUsd: q.data.estimate.usd, approvalId: q.data.approval.approvalId })
+  }
+  const status = async (hash: string, run?: number) => (await w.post({ taskType: 'job_anim3d_status', projectId: 'ep1', approvalHash: hash, ...(run ? { run } : {}) })).data
+  let first: any, firstCuts: any
+
+  await t.test('invalid values are explained, never rendered', async () => {
+    const c = await check({ plan: plan('laughing') })
+    assert.equal(c.valid, false)
+    assert.equal(c.errors[0].code, 'UNKNOWN_EXPRESSION')
+    assert.equal((await check({ plan: { ...plan(), cast: [{ id: 'noob', character: 'noob@9.9.9' }] } })).errors[0].code, 'UNKNOWN_MASTER')
+    assert.equal((await check({ plan: { ...plan(), scenes: [{ steps: [{ actor: 'noob', do: 'wait', duration: 1e9 }] }] } })).errors[0].code, 'BAD_PARAM')
+    assert.equal((await check({ plan: plan(), ops: [{ type: 'expression', actor: 'nobody', t: 0, name: 'smile' }] })).errors[0].code, 'BAD_OPS')
+  })
+  await t.test('only the saved, approved project of this workspace can start a job', async () => {
+    first = await approve({ plan: plan(), ops: [] })
+    const body = { taskType: 'job_anim3d', projectId: 'ep1', approvalHash: first.hash, cloudRevision: first.cloudRevision }
+    assert.equal((await w.post(body, 'z'.repeat(32))).data.error.code, 'ANIM3D_CLOUD_SNAPSHOT_REQUIRED')
+    assert.equal((await w.post({ ...body, cloudRevision: 'old' })).data.error.code, 'ANIM3D_CLOUD_SNAPSHOT_REQUIRED')
+    const forged = await w.save({ plan: plan('cry'), ops: [], approval: { hash: first.hash } })
+    assert.equal((await w.post({ ...body, cloudRevision: forged })).data.error.code, 'ANIM3D_APPROVAL_CHANGED')
+    first = await approve({ plan: plan(), ops: [] })
+    assert.equal((await status(first.hash)).status, 'NOT_STARTED')
+  })
+  await t.test('one approval makes one job; repeated requests return it', async () => {
+    const a = await start(first), b = await start(first)
+    assert.equal(a.data.status, 'QUEUED')
+    assert.equal(b.data.jobId, a.data.jobId)
+    assert.equal((await start(first, { run: 2 })).data.error.code, 'JOB_BUSY')
+    assert.deepEqual(await w.work(false), { ran: false })
+  })
+  await t.test('renders every CUT with exact frame counts', async () => {
+    const out: any = await w.work(true)
+    assert.equal(out.outcome, 'completed', JSON.stringify((await w.store.listStageRuns(out.jobId)).at(-1)?.error))
+    const s = await status(first.hash)
+    assert.equal(s.status, 'COMPLETE')
+    assert.deepEqual(s.cuts.map((c: any) => [c.id, c.reused]), [['a', false], ['b', false]])
+    assert.equal(s.cuts[1].from, s.cuts[0].to + 1)
+    assert.equal(s.cuts[1].sfx[0].name, 'pop')
+    firstCuts = s.cuts
+    const mp4 = (await w.post({ taskType: 'job_anim3d_download', jobId: s.jobId, cutId: 'a' })).data
+    assert.equal(sha256(mp4), s.cuts[0].sha256)
+    assert.equal((await w.post({ taskType: 'job_anim3d_download', jobId: s.jobId, cutId: 'a' }, 'z'.repeat(32))).data.error.code, 'NOT_FOUND')
+    assert.deepEqual(await w.work(true), { ran: false })
+  })
+  await t.test('an edit needs a new approval and re-renders only the changed CUT (a shot shared by both would change both)', async () => {
+    const ops = [{ type: 'expression', actor: 'gubby', t: firstCuts[1].from / 30 + 0.4, name: 'surprise' }]
+    const next = await approve({ plan: plan(), ops })
+    assert.notEqual(next.hash, first.hash)
+    assert.equal((await start(next)).data.status, 'QUEUED')
+    assert.equal(((await w.work(true)) as any).outcome, 'completed')
+    const s = await status(next.hash)
+    assert.deepEqual(s.cuts.map((c: any) => c.reused), [true, false])
+    assert.equal(s.cuts[0].sha256, firstCuts[0].sha256)
+  })
+  await t.test('cancel stops a running render and a retry continues it', async () => {
+    const next = await approve({ plan: plan('cry'), ops: [{ type: 'expression', actor: 'noob', t: 0.3, name: 'happy' }] })
+    const jobId = (await start(next)).data.jobId
+    const running = w.work(true, 300)
+    await new Promise((r) => setTimeout(r, 7000))
+    await w.post({ taskType: 'job_cancel', jobId })
+    assert.equal(((await running) as any).outcome, 'cancelled')
+    assert.equal((await start(next)).data.status, 'CANCELLED')
+    const again = await start(next, { run: 2 })
+    assert.equal(again.data.status, 'QUEUED')
+    assert.equal(((await w.work(true)) as any).outcome, 'completed')
+    assert.equal((await status(next.hash, 2)).status, 'COMPLETE')
+  })
+  await t.test('time and memory limits fail the job without a partial result', async () => {
+    for (const [env, code] of [[{ ANIM3D_TIMEOUT_MS: '3000' }, 'ANIM3D_TIMEOUT'], [{ ANIM3D_MAX_MB: '100' }, 'ANIM3D_MEMORY']] as const) {
+      const next = await approve({ plan: plan('angry'), ops: [{ type: 'expression', actor: 'noob', t: 0.3, name: code === 'ANIM3D_TIMEOUT' ? 'sad' : 'tired' }] })
+      assert.equal((await start(next)).data.status, 'QUEUED')
+      setEnv({ ...ON, ...env })
+      assert.equal(((await w.work(true)) as any).outcome, 'failed')
+      setEnv(ON)
+      const s = await status(next.hash)
+      assert.equal(s.error.code, code)
+      assert.equal(s.cuts, undefined)
+    }
+  })
+})

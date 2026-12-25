@@ -43,19 +43,25 @@ export function preserveDirections(original: any, revised: any): any {
 // 나레이션·수동 프롬프트·라벨은 입력 맥락일 뿐 응답으로 돌려받지 않는다. 요청한 장면 번호의 연출만 인정한다.
 export const FILL_MAX_SCENES = 60
 export type FillScene = { sceneIndex: number; label: string; narration: string; prompt: string; direction: string }
-export function parseFillDirectionsInput(input: any): { scenes: FillScene[]; targets: number[]; title: string; summary: string } | { error: string } {
+// 3D 제작(선택): 같은 호출에서 3D 연출 계획도 함께 받는다(추가 AI 호출 없음). guide 는 job_anim3d_check 가 실제 자산에서 만든 지시문이고,
+// 받은 계획은 여기서 믿지 않는다. 쓸 수 있는 값인지는 job_anim3d_check 가 실제 자산으로 검사한다.
+export const ANIM3D_GUIDE_MAX = 12_000
+export function parseFillDirectionsInput(input: any): { scenes: FillScene[]; targets: number[]; title: string; summary: string; anim3dGuide?: string } | { error: string } {
   const list = Array.isArray(input?.scenes) ? input.scenes : []
   if (!list.length || list.length > FILL_MAX_SCENES) return { error: `scenes must contain 1-${FILL_MAX_SCENES} scenes` }
   const scenes: FillScene[] = list.map((s: any, i: number) => ({
     sceneIndex: Number(s?.sceneIndex ?? i + 1), label: String(s?.label ?? '').slice(0, 200), narration: String(s?.narration ?? '').trim().slice(0, 4000),
     prompt: String(s?.prompt ?? '').trim().slice(0, 2000), direction: normalizeDirection(s?.direction) || ''
   }))
-  if (scenes.some((s, i) => s.sceneIndex !== i + 1 || !s.narration)) return { error: 'every scene needs its number (1..n in order) and narration' }
+  const guide = input?.anim3d?.guide
+  if (guide !== undefined && (typeof guide !== 'string' || !guide.trim() || guide.length > ANIM3D_GUIDE_MAX)) return { error: 'anim3d.guide is invalid' }
+  // 무언 코미디에는 내레이션이 없으므로 3D 요청에서는 장면 이름이나 설명이 있으면 된다
+  if (scenes.some((s, i) => s.sceneIndex !== i + 1 || !(s.narration || (guide && (s.label || s.prompt))))) return { error: 'every scene needs its number (1..n in order) and narration' }
   const targets = [...new Set((Array.isArray(input?.targets) ? input.targets : []).map(Number))] as number[]
   if (!targets.length || targets.some((t) => !Number.isInteger(t) || t < 1 || t > scenes.length)) return { error: 'targets must be scene numbers within the given scenes' }
-  return { scenes, targets: targets.sort((a, b) => a - b), title: String(input?.title ?? '').slice(0, 200), summary: String(input?.summary ?? '').slice(0, 1500) }
+  return { scenes, targets: targets.sort((a, b) => a - b), title: String(input?.title ?? '').slice(0, 200), summary: String(input?.summary ?? '').slice(0, 1500), ...(guide ? { anim3dGuide: guide } : {}) }
 }
-export function fillDirectionsPrompt(p: { scenes: FillScene[]; targets: number[]; title: string; summary: string }): string {
+export function fillDirectionsPrompt(p: { scenes: FillScene[]; targets: number[]; title: string; summary: string; anim3dGuide?: string }): string {
   return [
     '당신은 영상 연출가다. 확정된 장면별 나레이션을 읽고, 지정된 장면의 시각 연출(direction)만 작성한다.',
     `- 지정된 장면 번호(${p.targets.join(', ')})의 direction만 돌려준다. 다른 장면과 나레이션·제목·라벨은 쓰지 않는다.`,
@@ -64,7 +70,8 @@ export function fillDirectionsPrompt(p: { scenes: FillScene[]; targets: number[]
     '- 앞뒤 장면과 이어지게(같은 인물·장소의 연속성) 쓴다.',
     p.title ? `[제목] ${p.title}` : '', p.summary ? `[요약]\n${p.summary}` : '',
     '[장면 목록]',
-    JSON.stringify(p.scenes.map((s) => ({ sceneIndex: s.sceneIndex, label: s.label, narration: s.narration, ...(s.prompt ? { manualPrompt: s.prompt } : {}), ...(s.direction ? { existingDirection: s.direction } : {}), needsDirection: p.targets.includes(s.sceneIndex) })), null, 2)
+    JSON.stringify(p.scenes.map((s) => ({ sceneIndex: s.sceneIndex, label: s.label, narration: s.narration, ...(s.prompt ? { manualPrompt: s.prompt } : {}), ...(s.direction ? { existingDirection: s.direction } : {}), needsDirection: p.targets.includes(s.sceneIndex) })), null, 2),
+    p.anim3dGuide ? `[3D 연출 계획]\n위 장면 목록과 같은 순서·같은 개수의 scenes 로 3D 연출 계획을 만들어 anim3dPlanJson 에 JSON 문자열로 넣는다.\n${p.anim3dGuide}` : ''
   ].filter(Boolean).join('\n')
 }
 export const FILL_DIRECTIONS_SCHEMA = {
@@ -80,4 +87,16 @@ export function pickRequestedDirections(parsed: any, targets: number[]): { ok: t
   }
   const missing = targets.filter((t) => !got.has(t))
   return missing.length ? { ok: false, missing } : { ok: true, directions: targets.map((sceneIndex) => ({ sceneIndex, direction: got.get(sceneIndex)! })) }
+}
+
+export const FILL_DIRECTIONS_ANIM3D_SCHEMA = {
+  ...FILL_DIRECTIONS_SCHEMA, required: ['directions', 'anim3dPlanJson'],
+  properties: { ...FILL_DIRECTIONS_SCHEMA.properties, anim3dPlanJson: { type: 'string' } }
+}
+// 3D 계획이 잘못돼도 연출(direction)은 그대로 쓸 수 있게 따로 돌려준다.
+export function pickAnim3dPlan(parsed: any): { plan: unknown } | { unsupported: string[] } | { error: string } {
+  let plan: any
+  try { plan = JSON.parse(String(parsed?.anim3dPlanJson ?? '')) } catch { return { error: '3D 연출 계획을 읽지 못했습니다.' } }
+  if (Array.isArray(plan?.unsupported)) return { unsupported: plan.unsupported.map((x: unknown) => String(x).slice(0, 300)).slice(0, 10) }
+  return plan && typeof plan === 'object' && !Array.isArray(plan) ? { plan } : { error: '3D 연출 계획이 객체가 아닙니다.' }
 }

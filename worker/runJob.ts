@@ -1,5 +1,6 @@
 import { provider402, recoveryPath, type AssetRecoveryApproval } from '../lib/jobs/assetRecovery.js'
 import { clipExecutor, clipProfile } from '../lib/jobs/sceneClip.js'
+import { anim3dExecutor, anim3dProfile } from '../lib/jobs/anim3d.js'
 import type { JobStore } from '../lib/jobs/store.js'
 import type { JobBlobStore } from '../lib/jobs/blobs.js'
 import { LeaseLostError, type Job } from '../lib/jobs/types.js'
@@ -19,6 +20,8 @@ export type RunDeps = {
   heartbeatMs?: number
   // block engine (optional): a job bound to a Recipe is gated on its approvals before any paid call; absent = every job runs as before
   blocks?: BlockGate
+  // 3D 렌더 Job 을 맡는 Worker 인가(기본 아니오: 기존 Worker 는 이 Job 을 가져가지 않는다)
+  anim3d?: boolean
 }
 
 export type RunOutcome =
@@ -32,9 +35,9 @@ export async function runOnce(deps: RunDeps): Promise<RunOutcome> {
   const { store, blobs, workerId } = deps
   const leaseMs = deps.leaseMs ?? 60_000
   const executors = new Map(deps.executors.map((e) => [e.stage, e]))
-  const job = await store.claimJob({ workerId, stages: [...executors.keys()], leaseMs, canGate: !!deps.blocks })
+  const job = await store.claimJob({ workerId, stages: [...executors.keys()], leaseMs, canGate: !!deps.blocks, anim3d: deps.anim3d === true })
   if (!job) return { ran: false }
-  const exec = job.profile === clipProfile ? clipExecutor() : executors.get(job.stage)!
+  const exec = job.profile === clipProfile ? clipExecutor() : job.profile === anim3dProfile ? anim3dExecutor() : executors.get(job.stage)!
 
   // Recipe gate: runs before the budget check and before any paid call. A job without a recipe is never touched (PASS).
   let gate: Awaited<ReturnType<BlockGate['before']>> = { kind: 'PASS' }
