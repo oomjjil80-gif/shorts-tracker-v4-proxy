@@ -11,7 +11,7 @@ import { compile, VERB_PARAMS, VERBS } from '../lib/anim3d/engine/director.mjs'
 import { createEvaluator } from '../lib/anim3d/engine/stage.mjs'
 import { loadAssets } from '../lib/anim3d/engine/assets.mjs'
 import { buildProject, engineVersion } from '../lib/anim3d/project.mjs'
-import { loadStudio, studioLight, thingSurface } from '../lib/anim3d/three/studio.js'
+import { balance, loadStudio, studioLight, thingSurface } from '../lib/anim3d/three/studio.js'
 
 const ASSETS = fileURLToPath(new URL('../poc/anim-engine/assets', import.meta.url)), V = '1.5.0-rc1'
 const has = existsSync(`${ASSETS}/masters-${V}/masters.json`) && Boolean(JSON.parse(readFileSync(`${ASSETS}/env/registry.json`, 'utf8')).props.hamburger)
@@ -121,5 +121,7 @@ test('the studio light keeps the baked day and follows time, weather and lamps',
   assert.ok(at(true, { time: 'night' }).lamps > 0) // 가로등은 실시간 등불이 맡는다
   assert.ok(at(true, { weather: 'rain' }).power < at(true, {}).power * 0.6)
   assert.deepEqual([thingSurface('#a9d672', 0.95), thingSurface('#63b06a', 0.85), thingSurface('#fde8c8', 0.9), thingSurface('#20303f', 0.08, 'car'), thingSurface('#ffb3a7', 0.9, 'bed')], ['lawn', 'bush', 'wall', 'gloss', 'linen'])
+  const cosy = balance([0.72, 0.63, 0.52], [0.16, 0.11, 0.06], false), pale = balance([0.9, 0.95, 1.1], [0.05, 0.05, 0.04], false) // 방의 평균 색·밝기로 화면을 고르게 맞춘다
+  assert.ok(cosy.white[2] > 1 && pale.white[2] < 1 && pale.exposure < cosy.exposure && pale.lamp > cosy.lamp)
   assert.equal(await loadStudio({ background: { zones: [{ id: 'a' }] }, registry: { backgrounds: { a: {} } } }), null) // 구운 자료가 없으면 기존 화면
 })
