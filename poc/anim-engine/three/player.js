@@ -100,7 +100,7 @@ export async function createPlayer({ canvas, scene: data, masters, registry, loa
   }
 
   const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 200);
-  const evaluator = createEvaluator(data, masters, registry);
+  let evaluator = createEvaluator(data, masters, registry);
   const stage = v2 ? await createEnvironment({ scene, data, registry, loadAsset, loader }) : null;
 
   function apply(fr) {
@@ -137,9 +137,31 @@ export async function createPlayer({ canvas, scene: data, masters, registry, loa
   const gl = renderer.getContext();
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   return {
-    frames: evaluator.frames,
-    fps: evaluator.fps,
+    get frames() { return evaluator.frames; },
+    get fps() { return evaluator.fps; },
     renderFrame,
+    /** 같은 캐릭터·배경·소품으로 동작·카메라만 바뀐 장면: 메시와 재질은 그대로 쓰고 계산만 새로 한다 */
+    setScene(next) { evaluator = createEvaluator(next, masters, registry); },
+    setSize(w, h) { renderer.setSize(w, h, false); },
+    /** 0 이면 그림자 끔 */
+    setShadow(size) {
+      sun.castShadow = size > 0;
+      if (size > 0 && sun.shadow.mapSize.x !== size) {
+        sun.shadow.mapSize.set(size, size);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null;
+      }
+    },
+    dispose() {
+      scene.traverse((o) => {
+        o.geometry?.dispose();
+        for (const m of [o.material ?? []].flat()) { m.map?.dispose(); m.dispose(); }
+      });
+      scene.environment?.dispose();
+      sun.shadow.map?.dispose();
+      renderer.dispose();
+    },
+    memory: () => ({ ...renderer.info.memory }),
     gpu: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
     stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
   };

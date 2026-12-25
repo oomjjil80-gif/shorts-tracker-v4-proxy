@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>GlobloAni 미리보기 · __TITLE__</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;background:#14151a;color:#eee;font:14px/1.4 system-ui,sans-serif}
+#app{max-width:480px;margin:0 auto;display:flex;flex-direction:column;height:100dvh}
+#stage{position:relative;flex:0 0 auto;height:52dvh;display:flex;justify-content:center;background:#000}
+#c{height:100%;aspect-ratio:9/16;max-width:100%}
+#hud{position:absolute;left:6px;top:6px;background:#000a;font:11px/1.45 monospace;padding:4px 6px;border-radius:6px;white-space:pre;pointer-events:none}
+#transport{display:flex;gap:6px;padding:8px 8px 0;align-items:center}
+#time{flex:1;text-align:right;font:12px monospace;color:#bbc}
+#scrub{width:100%;height:40px;margin:0;padding:0 8px}
+button,select,input[type=number]{min-height:40px;border-radius:8px;border:1px solid #3a3d4a;background:#22242e;color:#eee;font:inherit;padding:0 10px}
+button{min-width:44px;cursor:pointer}button.on{background:#3b6cf6;border-color:#3b6cf6}button:disabled{opacity:.4}
+nav{display:flex;gap:6px;padding:0 8px 6px}nav button{flex:1}
+#panel{flex:1;overflow:auto;padding:4px 8px 24px;border-top:1px solid #2a2c36}
+.row{display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap}
+.row input[type=range]{height:40px}
+.row>label{width:64px;flex:0 0 auto;color:#aab}.row>select,.row>input[type=range]{flex:1;min-width:0}
+.row>input[type=number]{width:78px}
+.clips button{font-size:12px;text-align:left}
+#msg{min-height:18px;padding:0 8px;color:#ffc46b;font-size:12px}
+textarea{width:100%;height:160px;background:#0f1014;color:#cfd;border:1px solid #3a3d4a;border-radius:8px;font:11px monospace}
+</style></head>
+<body><div id="app">
+<div id="stage"><canvas id="c"></canvas><div id="hud">불러오는 중…</div></div>
+<div id="transport"><button id="prev" aria-label="이전 프레임">⏮</button><button id="play" aria-label="재생">▶</button><button id="next" aria-label="다음 프레임">⏭</button><button id="undo">↶ 취소</button><span id="time"></span></div>
+<input id="scrub" type="range" min="0" value="0" step="1" aria-label="타임라인">
+<div id="msg"></div>
+<nav><button data-tab="actor" class="on">캐릭터</button><button data-tab="camera">카메라</button><button data-tab="quality">화질</button><button data-tab="json">JSON</button></nav>
+<div id="panel"></div>
+</div>
+<script>window.__data=__DATA__;</script><script>__SCRIPT__</script></body></html>
