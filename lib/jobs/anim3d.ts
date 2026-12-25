@@ -18,7 +18,7 @@ import { JobError, type Job } from './types.js'
 
 export const anim3dProfile = 'tracker_anim3d'
 type Env = Record<string, string | undefined>
-type Cut = { id: string; from: number; to: number; note: string; seconds: number; sfx: Array<{ name: string; offset: number }> }
+type Cut = { id: string; from: number; to: number; note: string; seconds: number; sfx: Array<{ name: string; offset: number }>; warn?: string | null }
 export type Anim3dSummary = { approvalHash: string; locked: Record<string, unknown>; masters: Record<string, string>; duration: number; frames: number; fps: number; cuts: Cut[] }
 type Plan = { schema: 'anim3d-job/1'; ws: string; projectId: string; source: { plan: unknown; ops: unknown[]; minSeconds: Record<string, number> }; summary: Anim3dSummary; masterVersion: string; assetPack: string | null; approvedAt: string; approval: Approval }
 export type Anim3dOutput = { schema: 'anim3d-result/1'; approvalHash: string; scenePath: string; cuts: Array<Cut & { path: string; sha256: string; bytes: number; reused: boolean }>; render: { seconds: number; framesRendered: number; workers: number; peakMB: number; renderer: string } }

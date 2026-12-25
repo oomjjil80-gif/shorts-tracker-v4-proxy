@@ -15,7 +15,7 @@ assets/<id>/<id>_master.glb  ◀── 두 엔진이 같은 파일을 읽는다
 
 | 경로 | 내용 |
 |---|---|
-| `blender/build_masters.py` | 뉴비·구비 MASTER 생성(`.blend`, `.glb`, `masters.json`) |
+| `private/build_masters.py` (비공개, ZIP 에만 있음) | 뉴비·구비 MASTER 생성(`.blend`, `.glb`, `masters.json`) |
 | `blender/review.py` | 원본 시점·정면·측면·후면·표정 검수 렌더 |
 | `blender/render.py` | baked Scene → PNG, 프레임 해시 캐시 |
 | `blender/validate.py` | 전 프레임 크기·접지·순간이동·관통·화면 이탈 검사 |
@@ -77,7 +77,7 @@ npm install                      # three 0.185.1, esbuild
 # Playwright 와 Chromium 은 이 환경에 미리 설치된 것을 씁니다.
 # 다른 곳에서는: npm install -g playwright && npx playwright install chromium
 
-.venv/bin/python -I blender/build_masters.py assets
+.venv/bin/python -I private/build_masters.py assets
 .venv/bin/python -I blender/review.py "$PWD" --expressions && .venv/bin/python -I tools/iou.py "$PWD"
 node tools/check.mjs
 PY=$PWD/.venv/bin/python bash tools/run_blender.sh

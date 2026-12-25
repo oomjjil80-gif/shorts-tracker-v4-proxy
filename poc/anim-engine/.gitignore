@@ -3,7 +3,7 @@ work/
 __pycache__/
 *.blend1
 # 저장소가 public 이고 캐릭터 권리가 확인되지 않아, 자산·원본 이미지·렌더 산출물은 올리지 않는다.
-# assets/ 는 blender/build_masters.py 로 다시 생성한다.
+# assets/ 는 private/build_masters.py(비공개)로 만든다.
 assets/
 reference/
 out/

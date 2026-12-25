@@ -128,6 +128,13 @@ test('check → approve → render → edit → recover', { skip: hasAssets ? fa
     assert.equal((await check({ plan: { ...plan(), scenes: [{ steps: [{ actor: 'noob', do: 'wait', duration: 1e9 }] }] } })).errors[0].code, 'BAD_PARAM')
     assert.equal((await check({ plan: plan(), ops: [{ type: 'expression', actor: 'nobody', t: 0, name: 'smile' }] })).errors[0].code, 'BAD_OPS')
   })
+  await t.test('automatic shots keep characters inside the safe area; a manual move that cuts one off is flagged, not blocked', async () => {
+    const auto = await check({ plan: plan() })
+    assert.deepEqual(auto.summary.cuts.map((c: any) => c.warn), [null, null])
+    const zoomed = await check({ plan: plan(), ops: [{ type: 'camera', shot: 0, fill: 1.3 }] })
+    assert.equal(zoomed.valid, true)
+    assert.match(zoomed.summary.cuts[0].warn, /가장자리/)
+  })
   await t.test('only the saved, approved project of this workspace can start a job', async () => {
     first = await approve({ plan: plan(), ops: [] })
     const body = { taskType: 'job_anim3d', projectId: 'ep1', approvalHash: first.hash, cloudRevision: first.cloudRevision }
