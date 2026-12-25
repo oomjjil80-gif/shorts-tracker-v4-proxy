@@ -6,8 +6,41 @@ import { createEvaluator, CHAR_KEY } from './stage.mjs';
 import { CATALOG } from './library.mjs';
 import { EXPRESSION_LIST } from './emotion.mjs';
 import { PRESETS } from './camera.mjs';
+import { planShots } from './shotplan.mjs';
 
 export const DIRECTOR_SCHEMA = 'globloani.director/1';
+
+// 리액션 클로즈업을 넣는 표정과 우선순위(클수록 먼저)
+const REACT = { surprise: 3, sad: 3, cry: 3, scared: 3, disappointed: 3, angry: 2, sulky: 2, flustered: 2, satisfied: 1, happy: 1 };
+
+/** 감정이 바뀌는 순간(반전 직후)에 얼굴·상반신 컷을 넣는다. 접촉(건네기·뺏기·던지기)이 보이는 구간은 덮지 않는다. */
+export function addReactions(cuts, actors, events, duration) {
+  const found = actors.flatMap((a) => (a.expressions ?? []).filter((e) => REACT[e.name] && e.t > 1).map((e) => ({ t: e.t + 0.1, a, rank: REACT[e.name] })));
+  const chosen = [];
+  for (const c of found.sort((x, y) => y.rank - x.rank || x.t - y.t)) {
+    let t0 = c.t;
+    // 쓰다듬기·안기처럼 이어지는 접촉은 끝날 때까지 기다린다
+    for (const ev of [...events].sort((x, y) => x.t - y.t)) if (t0 < (ev.until ?? ev.t) + 0.45 && t0 + 1.3 > ev.t - 0.1) t0 = (ev.until ?? ev.t) + 0.45;
+    const t1 = Math.min(duration, t0 + 1.4);
+    if (t0 - c.t > 1.1 || t1 - t0 < 1.1 || chosen.some((o) => Math.abs(o.t0 - t0) < 3.2)) continue;
+    chosen.push({ t0: r3(t0), t1: r3(t1), preset: c.a.master.startsWith('GA-CHAR-GUBBY') ? 'reaction' : 'upper_body', subjects: [c.a.id], kind: 'reaction', ...(c.a.master.startsWith('GA-CHAR-GUBBY') ? { fill: [0.54, 0.66] } : {}) });
+  }
+  let out = cuts;
+  for (const r of chosen.sort((x, y) => x.t0 - y.t0)) {
+    // 1초가 안 되는 자투리는 리액션 컷에 합친다
+    for (const s of out) {
+      if (s.t0 < r.t0 && r.t0 - s.t0 < 1 && s.t1 > r.t0) r.t0 = s.t0;
+      if (s.t1 > r.t1 && s.t1 - r.t1 < 1 && s.t0 < r.t1) r.t1 = s.t1;
+    }
+    out = out.flatMap((s) => {
+      if (s.t1 <= r.t0 || s.t0 >= r.t1) return [s];
+      r.was = s; // 리액션이 안 보이는 각도뿐이면 원래 컷으로 되돌린다
+      return [...(s.t0 < r.t0 ? [{ ...s, t1: r.t0 }] : []), ...(s.t1 > r.t1 ? [{ ...s, t0: r.t1 }] : [])];
+    });
+    out = [...out, r].sort((x, y) => x.t0 - y.t0);
+  }
+  return out;
+}
 const R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
@@ -239,8 +272,8 @@ export function compile(spec, assets) {
 
   // ── 동사 레시피 ──────────────────────────────────────────────────
   const recipe = {
-    walk(s, a, t) { shot(t, 'follow', [a.id], { fill: 0.6 }); return move(a, inArea(s.to, 'to'), t, 'walk', s.speed); },
-    run(s, a, t) { shot(t, 'follow', [a.id], { fill: 0.6 }); return move(a, inArea(s.to, 'to'), t, 'run', s.speed); },
+    walk(s, a, t) { shot(t, 'follow', [a.id], { fill: 0.82 }); return move(a, inArea(s.to, 'to'), t, 'walk', s.speed); },
+    run(s, a, t) { shot(t, 'follow', [a.id], { fill: 0.82 }); return move(a, inArea(s.to, 'to'), t, 'run', s.speed); },
     approach(s, a, t) {
       const b = actorOf(s.target, 'target');
       shot(t, 'follow', [a.id, b.id], { azimuth: sideAz(a.pos, b.pos), fill: 0.82, elevation: 11 });
@@ -598,5 +631,9 @@ export function compile(spec, assets) {
     merged[0].t0 = 0;
     cuts = merged.map((s, i) => ({ ...s, t1: i + 1 < merged.length ? merged[i + 1].t0 : duration }));
   }
-  return { ok: true, errors: [], scene: build(duration, cuts), events };
+  if (spec.camera?.shots) return { ok: true, errors: [], scene: build(duration, cuts), events }; // 지정한 카메라는 그대로 쓴다
+  const scene = build(duration, addReactions(cuts, [...actors.values()], events, duration).map((c) => ({ ...c })));
+  const contacts = events.filter((e) => ['take', 'handover', 'pet', 'hug', 'push', 'pickup'].includes(e.type)).map((e) => ({ t: e.t, end: e.until ?? e.t, actors: [...actors.keys()] }));
+  const camera = planShots(scene, masters, registry, { contacts, scenery: assets.triangles?.(scene.background) });
+  return { ok: true, errors: [], scene, events, camera };
 }

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 
 export const ASSETS = fileURLToPath(new URL('../assets/', import.meta.url));
 export const sha = (x) => createHash('sha256').update(x).digest('hex').slice(0, 16);
@@ -18,7 +19,44 @@ export function loadAssets(scene) {
   const masters = JSON.parse(readFileSync(join(dir, 'masters.json')));
   const regFile = join(ASSETS, 'env/registry.json');
   const registry = existsSync(regFile) ? JSON.parse(readFileSync(regFile)) : null;
-  return { dir, masters, registry };
+  return { dir, masters, registry, triangles: (background) => backgroundTriangles(registry, background) };
+}
+
+const meshes = new Map();
+/** 배경 GLB 의 삼각형(월드 좌표, 9개씩). 카메라가 울타리·벽 뒤에 놓이는지 확인할 때 쓴다. */
+export function backgroundTriangles(registry, id) {
+  const bg = id && registry?.backgrounds?.[id];
+  if (!bg) return null;
+  if (meshes.has(id)) return meshes.get(id);
+  const data = readFileSync(join(ASSETS, bg.glb));
+  const jsonLength = data.readUInt32LE(12);
+  const gltf = JSON.parse(data.subarray(20, 20 + jsonLength));
+  const bin = data.subarray(28 + jsonLength);
+  const read = (index) => {
+    const a = gltf.accessors[index], v = gltf.bufferViews[a.bufferView];
+    const size = { SCALAR: 1, VEC3: 3 }[a.type];
+    const [bytes, get] = { 5126: [4, 'readFloatLE'], 5125: [4, 'readUInt32LE'], 5123: [2, 'readUInt16LE'], 5121: [1, 'readUInt8'] }[a.componentType];
+    const start = (v.byteOffset ?? 0) + (a.byteOffset ?? 0), stride = v.byteStride ?? size * bytes;
+    return Array.from({ length: a.count }, (_, i) => Array.from({ length: size }, (_, k) => bin[get](start + i * stride + k * bytes)));
+  };
+  const out = [];
+  const walk = (index, parent) => {
+    const node = gltf.nodes[index];
+    const local = node.matrix ? new Matrix4().fromArray(node.matrix) : new Matrix4().compose(new Vector3(...(node.translation ?? [0, 0, 0])), new Quaternion(...(node.rotation ?? [0, 0, 0, 1])), new Vector3(...(node.scale ?? [1, 1, 1])));
+    const world = parent.clone().multiply(local);
+    for (const prim of node.mesh !== undefined ? gltf.meshes[node.mesh].primitives : []) {
+      const points = read(prim.attributes.POSITION).map((p) => new Vector3(...p).applyMatrix4(world).toArray());
+      const order = prim.indices !== undefined ? read(prim.indices).map((x) => x[0]) : points.map((_, i) => i);
+      for (let i = 0; i + 2 < order.length; i += 3) {
+        const t = [...points[order[i]], ...points[order[i + 1]], ...points[order[i + 2]]];
+        if (Math.max(t[1], t[4], t[7]) > 0.15) out.push(t); // 바닥은 가릴 수 없다
+      }
+    }
+    for (const c of node.children ?? []) walk(c, world);
+  };
+  for (const root of gltf.scenes[gltf.scene ?? 0].nodes) walk(root, new Matrix4());
+  meshes.set(id, out);
+  return out;
 }
 
 /** 프레임 밖의 렌더 입력(환경·소품 형상·GLB)이 바뀌면 전체 프레임이 무효가 되는 키 */

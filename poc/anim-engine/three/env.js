@@ -64,6 +64,19 @@ export async function createEnvironment({ scene, data, registry, loadAsset, load
       if (wall) { walls.push({ ...wall, object: o }); shadowsOn(o, false); }
     });
     scene.add(gltf.scene);
+    // 먼 컷에서 바닥 끝이 화면에 들어오지 않게 같은 재질의 바닥을 바깥으로 이어 깐다
+    let ground = null;
+    gltf.scene.traverse((o) => {
+      const b = o.isMesh && o.geometry.boundingBox;
+      if (b && b.max.y <= 0.001 && (!ground || b.max.x - b.min.x > ground.geometry.boundingBox.max.x - ground.geometry.boundingBox.min.x)) ground = o;
+    });
+    if (ground) {
+      const apron = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), ground.material);
+      apron.rotation.x = -Math.PI / 2;
+      apron.position.y = -0.012;
+      apron.receiveShadow = true;
+      scene.add(apron);
+    }
   }
 
   const library = new Map();

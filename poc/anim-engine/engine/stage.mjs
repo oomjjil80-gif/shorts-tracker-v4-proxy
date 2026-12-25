@@ -430,6 +430,19 @@ export function createEvaluator(scene, masters, registry) {
     nodes[head].q = new Quaternion(...nodes[head].q).premultiply(euler([0, yaw * (1 - torso), 0])).multiply(euler([pitch, 0, 0])).toArray();
   }
 
+  /** actor.turn: [{t0,t1,yaw}] — 카메라에 얼굴이 보이도록 고개를 살짝 돌린다(연기용, 도) */
+  function applyTurn(actor, nodes, T) {
+    let total = 0, yaw = 0;
+    for (const k of actor.turn) {
+      const w = ease((T - k.t0 + 0.15) / 0.3) * (1 - ease((T - k.t1 + 0.15) / 0.3));
+      if (w > 1e-3) { total += w; yaw += w * k.yaw; }
+    }
+    if (!total) return;
+    yaw /= Math.max(1, total);
+    const master = chars[actor.id].master, head = nodes[`${master.prefix}_j_head`];
+    head.q = new Quaternion(...head.q).premultiply(euler([0, yaw, 0])).toArray();
+  }
+
   function targetWorld(spec, actorId, T) {
     const t = spec.target;
     const both = spec.clip?.hand === 'both';
@@ -529,6 +542,7 @@ export function createEvaluator(scene, masters, registry) {
     };
     grounded();
     if (actor.gaze) applyGaze(actor, nodes, f, T);
+    if (actor.turn) applyTurn(actor, nodes, T);
 
     if (an.joint('shoulder_R')) applyArmIK();
 
@@ -668,7 +682,8 @@ export function createEvaluator(scene, masters, registry) {
     for (const p of props.values()) state[p.id] = { asset: p.asset, ...propAt(p.id, f) };
     return { actors, props: state, camera: camera()[f], fx: effects(T, actors) };
   };
-  return { frames, fps, frame, props, chars, registry, background: bg };
+  // actor·prop·points 는 카메라를 정하는 쪽(shotplan)이 카메라 없이 자세만 읽을 때 쓴다
+  return { frames, fps, frame, props, chars, registry, background: bg, actor: actorAt, prop: propAt, points: subjectPoints };
 }
 
 const round = (x) => Math.round(x * 1e5) / 1e5;
