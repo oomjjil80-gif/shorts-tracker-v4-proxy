@@ -128,9 +128,11 @@ export async function createEnvironment({ scene, data, registry, loadAsset, load
           else node.quaternion.setFromAxisAngle(new THREE.Vector3(o.axis === 'x' ? 1 : 0, o.axis === 'y' ? 1 : 0, 0), deg(st.open * o.openDeg));
         }
       }
-      const low = st.p[1] < 0.06;
+      // 굴러간 공은 원점이 돌아가 있으므로 중심 기준으로 그림자를 둔다
+      const c = st.center;
+      const low = c ? c[1] - p.info.size[1] / 2 < 0.08 : st.p[1] < 0.06;
       p.shade.visible = st.visible && low;
-      p.shade.position.set(st.p[0], 0.013, st.p[2]);
+      p.shade.position.set(c ? c[0] : st.p[0], 0.013, c ? c[2] : st.p[2]);
       p.shade.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
       p.shade.rotateZ(2 * Math.atan2(st.q[1], st.q[3]));
     }

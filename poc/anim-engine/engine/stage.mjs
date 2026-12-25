@@ -139,14 +139,14 @@ export function createEvaluator(scene, masters, registry) {
   // ── 소품 상태 ────────────────────────────────────────────────────────
   function propState(prop, T, resolveAttach = true) {
     let p = [...(prop.pos ?? [0, -20, 0])], rot = [0, prop.yaw ?? 0, 0], q = null;
-    let visible = prop.visible ?? true, open = prop.open ?? 0, attach = null, squash = null;
+    let visible = prop.visible ?? true, open = prop.open ?? 0, attach = null, squash = null, center = null;
     const hide = new Set(prop.hide ?? []);
     for (const [i, ev] of prop.track.entries()) {
       const t0 = ev.t0 ?? ev.t, t1 = ev.t1 ?? t0;
       if (T < t0 - 1e-9) break;
       const u = t1 > t0 ? clamp((T - t0) / (t1 - t0)) : 1;
       if (ev.open) open = lerp(ev.open[0], ev.open[1], ease(u));
-      if (ev.set) { p = [...ev.set]; q = null; }
+      if (ev.set) { p = [...ev.set]; q = null; center = null; }
       if (ev.rotation) { rot = ev.rotation; q = null; }
       if (ev.visible !== undefined) visible = ev.visible;
       if (ev.squash) squash = { node: ev.squash.node, v: lerp(ev.squash.range[0], ev.squash.range[1], ease(u)) };
@@ -159,7 +159,7 @@ export function createEvaluator(scene, masters, registry) {
           const key = `${prop.id}:${i}`;
           if (!release.has(key)) {
             const f = Math.max(0, Math.ceil(t1 * fps - 1e-9) - 1);
-            release.set(key, attached(prop, ev, actorAt(ev.attach.actor, f), f / fps));
+            release.set(key, attached(prop, ev, actorAt(ev.attach.actor, f), f / fps, q ?? euler(rot).toArray()));
           }
           p = [...release.get(key).p]; q = release.get(key).q;
         }
@@ -169,7 +169,7 @@ export function createEvaluator(scene, masters, registry) {
         const key = `${prop.id}:${i}`;
         if (!sims.has(key)) sims.set(key, simulate(p, q ?? euler(rot).toArray(), ev.physics, t1 - t0, fps, bg?.walls ?? []));
         const sim = sims.get(key).frames, s = sim[Math.max(0, Math.min(sim.length - 1, Math.round((T - t0) * fps)))];
-        p = [...s.p]; q = s.q;
+        p = [...s.p]; q = s.q; center = s.center;
       }
       if (ev.move) {
         const k = ev.ease === 'linear' ? u : ease(u);
@@ -181,8 +181,9 @@ export function createEvaluator(scene, masters, registry) {
     const quat = q ?? euler(rot).toArray();
     const state = { p, q: quat, visible, open, hide: [...hide] };
     if (squash) state.squash = squash;
+    if (center && !attach) state.center = center;
     if (attach) {
-      const held = attached(prop, attach, actorAt(attach.attach.actor, Math.round(T * fps)), T);
+      const held = attached(prop, attach, actorAt(attach.attach.actor, Math.round(T * fps)), T, quat);
       // 잡는 순간의 작은 위치 차이는 짧게 이어 준다
       const k = attach.blend === 0 || !prop.pos ? 1 : ease((T - attach.t0 + 1 / fps) / (attach.blend ?? 0.14));
       Object.assign(state, held, { attach: attach.attach });
@@ -194,7 +195,7 @@ export function createEvaluator(scene, masters, registry) {
     return state;
   }
 
-  function attached(prop, ev, st, T) {
+  function attached(prop, ev, st, T, spin) {
     const c = chars[ev.attach.actor], an = c.anchors, m = st.world;
     const grip = V(info(prop).grip ?? [0, info(prop).size[1] / 2, 0]);
     const yaw = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), st.yaw * D2R);
@@ -216,6 +217,13 @@ export function createEvaluator(scene, masters, registry) {
       p = an.hand[side].clone().applyMatrix4(J(`wrist_${side}`)).sub(grip.applyQuaternion(q));
     }
     if (ev.offset && at !== 'chest') p.add(V(ev.offset).applyQuaternion(yaw));
+    if (ev.keepSpin && spin) { // 둥근 것: 중심만 옮기고 방향은 잡기 전 그대로
+      const r = info(prop).size[1] / 2, up = new Vector3(0, r, 0), was = new Quaternion(...spin);
+      // 입에 문 공은 고개를 숙여도 얼굴에 2cm 만 눌리게, 입에서 고개 방향으로 반지름만큼 앞에 둔다
+      const center = at === 'mouth' ? an.mouth.clone().add(V([0, 0, r - 0.02])).applyMatrix4(J('head')) : up.clone().applyQuaternion(q).add(p);
+      p = center.sub(up.applyQuaternion(was));
+      q = was;
+    }
     p.y = Math.max(0, p.y);
     return { p: p.toArray(), q: q.toArray() };
   }
@@ -256,15 +264,16 @@ export function createEvaluator(scene, masters, registry) {
           const next = prop.track.some((n) => n !== ev && n.attach?.actor === actor.id && Math.abs(n.t0 - ev.t1) < 0.02);
           const prevSame = prop.track.some((n) => n !== ev && n.attach?.actor === actor.id && Math.abs(n.t1 - ev.t0) < 0.02);
           const out = T < ev.t1 ? 1 : next ? 0 : 1 - ease((T - ev.t1) / 0.35);
-          const w = (prevSame ? 1 : ease((T - ev.t0) / 0.3)) * out * (1 - throwing);
+          const w = (prevSame || (ev.keepSpin && ev.t0 <= 0) ? 1 : ease((T - ev.t0) / 0.3)) * out * (1 - throwing); // 처음부터 든 공은 첫 프레임부터 손에
           if (w <= 1e-3 || (next && T >= ev.t1)) continue;
           if (ev.attach.at === 'both' || ev.attach.at === 'chest') {
-            const half = info(prop).size[0] / 2 + 0.01, off = ev.offset ?? [0, 0.16, 0.56];
+            const half = info(prop).size[0] / 2 + (ev.keepSpin ? 0.09 : 0.01), off = ev.keepSpin ? [0, 0.16, 0.56] : ev.offset ?? [0, 0.16, 0.56]; // 둥근 것은 손 두께만큼 벌린다
             ik.L.push({ local: [half, off[1], off[2]], w });
             ik.R.push({ local: [-half, off[1], off[2]], w });
           } else if (ev.attach.at?.startsWith('hand')) {
             const side = ev.attach.at.endsWith('L') ? 'L' : 'R';
-            ik[side].push({ local: [side === 'L' ? 0.4 : -0.4, 0.22, 0.42], w });
+            const [x, y, z] = ev.keepSpin ? [0.47, 0.27, 0.46] : [0.4, 0.22, 0.42]; // 공은 몸에서 조금 더 떼어 든다
+            ik[side].push({ local: [side === 'L' ? x : -x, y, z], w });
           }
         }
       }
@@ -444,11 +453,17 @@ export function createEvaluator(scene, masters, registry) {
     const held = carried(actorId, T).find((h) => h.prop === prop);
     if (held) state = propState(prop, held.ev.t0 - 1e-4, true);
     else {
-      const last = [...prop.track].reverse().find((ev) => ev.attach && ev.t1 <= T + 1e-9);
-      if (last) state = propState(prop, T, true);
+      // 놓였던 적이 있거나 지금 다른 캐릭터가 들고 있으면 실제 위치를 계산한다(아니면 처음 위치를 겨냥하게 된다)
+      const moved = prop.track.some((ev) => ev.attach && (ev.t1 <= T + 1e-9 || (ev.attach.actor !== actorId && T >= ev.t0 - 1e-9 && T < ev.t1)));
+      if (moved) state = propState(prop, T, true);
     }
     const i = info(prop);
-    if (both) return around(V(state.p), i.size[0]);
+    if (both) {
+      // 구른 공은 원점이 돌아가 있으므로 중심에서 바닥점을 다시 잡는다(새 장면의 물리·공 소품만)
+      const spun = prop.track.some((e) => e.physics || e.keepSpin);
+      const base = spun ? V([0, i.size[1] / 2, 0]).applyQuaternion(new Quaternion(...state.q)).add(V(state.p)).sub(V([0, i.size[1] / 2, 0])) : V(state.p);
+      return around(base, t.width ?? i.size[0]);
+    }
     const local = t.at ?? i.grip ?? [0, i.size[1] / 2, 0];
     return propPoint(i, state, local, !t.at || t.door);
   }

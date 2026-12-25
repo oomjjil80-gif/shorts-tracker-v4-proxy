@@ -37,7 +37,7 @@ export function parseBrief(text, { id = 'brief', title, background = 'house_yard
     if (/던(짐|진|져|지)/.test(line)) {
       if (!holds()) return fail(i, line, '던질 물건을 알 수 없습니다');
       if (!held.has(holds())) held.set(holds(), a);
-      return push({ actor: a, do: 'throw', prop: holds(), to: [0.55, 0.3] });
+      return push({ actor: a, do: 'throw', prop: holds(), to: [0.5, 1.0] });
     }
     if (/쫓/.test(line)) return holds() ? push({ actor: a, do: 'chase', prop: holds() }) : fail(i, line, '무엇을 쫓는지 알 수 없습니다');
     if (/(돌아|가져)/.test(line)) return holds() ? push({ actor: a, do: 'give', target: partner, prop: holds() }) : fail(i, line, '무엇을 가져오는지 알 수 없습니다');
@@ -72,7 +72,7 @@ export function parseBrief(text, { id = 'brief', title, background = 'house_yard
   // 기본 배치: 뉴비 왼쪽, 구비 오른쪽(마당 가운데). 손에 든 물건은 처음부터 들고 시작한다
   const cast = new Set(timeline.flatMap((s) => [s.actor, s.target, s.with, s.from]).filter(Boolean));
   const throwing = timeline.some((s) => s.do === 'throw');
-  const place = throwing ? { noob: { pos: [-1.5, 0.25], yaw: 60 }, gubby: { pos: [-0.55, 0.95], yaw: 20 } } : { noob: { pos: [-1.6, 0.35], yaw: 90 }, gubby: { pos: [0.75, 0.45], yaw: -25 } };
+  const place = throwing ? { noob: { pos: [-1.5, 0.55], yaw: 60 }, gubby: { pos: [-0.6, -0.45], yaw: 40 } } : { noob: { pos: [-1.6, 0.35], yaw: 90 }, gubby: { pos: [0.75, 0.45], yaw: -25 } };
   const master = { noob: 'GA-CHAR-NOOB', gubby: 'GA-CHAR-GUBBY' };
   return {
     ok: true, errors: [],

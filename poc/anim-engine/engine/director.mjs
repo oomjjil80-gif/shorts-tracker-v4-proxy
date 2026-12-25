@@ -21,7 +21,8 @@ const SPEED = { noob: { walk: 0.9, run: 2.8 }, gubby: { walk: 0.8, run: 2.0 } };
 const HANDS = { noob: true, gubby: false };
 const CARRY_TILT = { carrot: [0, 0, 90] }; // 긴 소품은 눕혀 든다
 const RADIUS = { ball: 0.16 };
-const RADIUS_BODY = { noob: 0.42, gubby: 0.32 }; // 길을 비켜 갈 때 쓰는 몸의 반지름
+const ROUND = new Set(['ball']);
+const RADIUS_BODY = { noob: 0.6, gubby: 0.32 }; // 길을 비켜 갈 때 쓰는 몸의 반지름
 
 /** 상호작용 카탈로그: 문서와 검증이 같은 표를 쓴다 */
 export const VERBS = {
@@ -78,6 +79,8 @@ export function compile(spec, assets) {
     if (p.heldBy && !actors.has(p.heldBy.actor)) { fail('UNKNOWN_ACTOR', `props[${i}].heldBy`, `없는 캐릭터: ${p.heldBy.actor}`, 'actors 의 id'); continue; }
     props.set(p.id, { id: p.id, asset: p.asset, info: registry.props[p.asset], pos: p.pos ?? [0, -20, 0], rotation: p.rotation ?? [0, 0, 0], track: [], holder: null, gone: false });
   }
+  /** 바닥에 놓인 소품의 중심 [x, z] (구른 공은 원점과 다르다) */
+  const at2 = (p) => p.center ?? [p.pos[0], p.pos[2]];
   const actorOf = (id, field) => {
     if (!actors.has(id)) throw new Invalid('UNKNOWN_ACTOR', field, `없는 캐릭터: ${id}`, `사용 가능: ${[...actors.keys()].join(', ')}`);
     return actors.get(id);
@@ -88,6 +91,8 @@ export function compile(spec, assets) {
     if (p.gone) throw new Invalid('PROP_GONE', field, `${id} 는 이미 사라졌습니다(먹음)`, '다른 소품을 쓰거나 순서를 바꿉니다');
     return p;
   };
+  /** 바닥에 놓여 있는 소품 */
+  const loose = () => [...props.values()].filter((p) => !p.holder && !p.gone && p.pos[1] < 0.6 && p.pos[1] > -1).map((p) => ({ pos: at2(p), r: RADIUS[p.asset] ?? p.info.size[0] / 2 }));
   const inArea = (to, field) => {
     if (!Array.isArray(to) || to.length !== 2 || !to.every(Number.isFinite)) throw new Invalid('BAD_PARAM', field, 'to 는 [x, z] 두 수', '"to": [1.0, 0.3]');
     if (bg) {
@@ -106,17 +111,19 @@ export function compile(spec, assets) {
 
   // ── 2) 엔진 장면 조립 ─────────────────────────────────────────────
   const hold = (prop, actor, at, t, blend = 0.18) => {
-    const front = at === 'mouth' ? (RADIUS[prop.asset] ?? 0) - 0.06 : 0; // 큰 소품은 입 앞에 물어 머리에 파묻히지 않게
-    const ev = { t0: r3(t), t1: 1e4, attach: { actor: actor.id, at }, tilt: CARRY_TILT[prop.asset] ?? [0, 0, 0], blend, ...(front > 0 ? { offset: [0, 0, r3(front)] } : {}) };
+    const ev = { t0: r3(t), t1: 1e4, attach: { actor: actor.id, at }, tilt: CARRY_TILT[prop.asset] ?? [0, 0, 0], blend, ...(ROUND.has(prop.asset) ? { keepSpin: true } : {}) };
     prop.track.push(ev);
     prop.holder = { actor: actor.id, at, ev };
+    prop.center = null;
   };
   const release = (prop, t) => { if (prop.holder) prop.holder.ev.t1 = r3(t); prop.holder = null; };
   for (const [i, p] of (spec.props ?? []).entries()) {
     if (!p.heldBy || !props.has(p.id) || !actors.has(p.heldBy.actor)) continue;
     const a = actors.get(p.heldBy.actor), other = [...actors.values()].find((o) => o !== a);
     const throwsIt = (spec.timeline ?? []).some((s) => s.do === 'throw' && s.actor === a.id && s.prop === p.id);
-    const at = p.heldBy.at ?? (!HANDS[a.char] ? 'mouth' : !throwsIt && other && other.start.pos[0] > a.start.pos[0] ? 'hand_L' : 'hand_R');
+    // 던지지 않을 공은 두 손으로 든다(한 손으로 들면 손이 공 한가운데에 묻힌다)
+    const round = ROUND.has(props.get(p.id).asset) && !throwsIt;
+    const at = p.heldBy.at ?? (!HANDS[a.char] ? 'mouth' : round ? 'both' : !throwsIt && other && other.start.pos[0] > a.start.pos[0] ? 'hand_L' : 'hand_R');
     if (at !== 'mouth' && !HANDS[a.char]) fail('NO_HANDS', `props[${i}].heldBy.at`, `${a.id} 는 손이 없습니다`, 'at: "mouth"');
     else hold(props.get(p.id), a, at, 0, 0);
   }
@@ -158,16 +165,17 @@ export function compile(spec, assets) {
     if (d < 0.06) return t;
     const v = speed ?? SPEED[a.char][gait];
     const way = detour(a, to, companion);
-    if (a.char === 'noob' && way.length === 1) t = Math.max(t, 2 / (gait === 'run' ? 5 : 6.5));
+    if (a.char === 'noob') t = Math.max(t, 2 / (gait === 'run' ? 5 : 6.5)); // 앞당겨 출발할 여유(sync)
     let from = a.pos, end = t;
     for (const [i, point] of way.entries()) {
-      const t0 = end + (i ? (a.char === 'noob' ? 0.4 : 0.05) : 0);
+      const t0 = end + (i && a.char !== 'noob' ? 0.05 : 0);
       end = t0 + Math.max(0.5, len(sub(point, from)) / v);
-      // 관성 지연 보정(sync)은 한 번에 가는 길에만 쓴다(꺾어 가면 앞 구간과 겹친다)
-      clip(a, gait, t0, end, { to: [r3(point[0]), r3(point[1])], ...(a.char === 'noob' ? { ease: 'linear', ...(way.length === 1 ? { sync: true } : {}) } : {}) });
+      // sync: 모든 구간을 같은 만큼 앞당기므로 꺾이는 점에서 끊기지 않고 마지막 도착 시각이 맞는다
+      clip(a, gait, t0, end, { to: [r3(point[0]), r3(point[1])], ...(a.char === 'noob' ? { ease: 'linear', sync: true } : {}) });
       a.yaw = yawOf(sub(point, from));
       from = point;
     }
+    a.path = { from: a.pos, to, t0: t, t1: end };
     a.pos = [...to];
     return end + (a.char === 'noob' ? 0.45 : 0.15); // 멈춰 서는 시간
   }
@@ -176,7 +184,7 @@ export function compile(spec, assets) {
     const d = sub(to, a.pos), length = len(d), dir = unit(d);
     const blocks = [
       ...[...actors.values()].filter((o) => o !== a && o !== companion).map((o) => ({ pos: o.pos, r: RADIUS_BODY[o.char] })),
-      ...[...props.values()].filter((p) => !p.holder && !p.gone && p.pos[1] < 0.6 && p.pos[1] > -1).map((p) => ({ pos: [p.pos[0], p.pos[2]], r: RADIUS[p.asset] ?? p.info.size[0] / 2 })),
+      ...loose(),
     ];
     for (const o of blocks) {
       const u = (sub(o.pos, a.pos)[0] * dir[0] + sub(o.pos, a.pos)[1] * dir[1]);
@@ -194,7 +202,12 @@ export function compile(spec, assets) {
   /** 상대에게서 distance 만큼 떨어진 곳까지 가서 서로 마주 본다 */
   function meet(a, b, distance, t, { gait = 'walk', turnTarget = true, hand } = {}) {
     let dir = unit(sub(a.pos, b.pos));
-    if (Math.abs(len(sub(a.pos, b.pos)) - distance) > 0.12) t = move(a, clampArea(add(b.pos, dir, distance)), t, len(sub(a.pos, b.pos)) - distance < 1.2 ? 'walk' : gait);
+    // 설 자리에 바닥 소품이 있으면 상대를 중심으로 조금 돌아간 자리를 고른다
+    const spot = [0, 30, -30, 60, -60, 90, -90].map((turn) => {
+      const rad = (yawOf(dir) + turn) / R2D;
+      return clampArea(add(b.pos, [Math.sin(rad), Math.cos(rad)], distance));
+    }).find((q) => loose().every((o) => len(sub(q, o.pos)) >= RADIUS_BODY[a.char] + 0.05 + o.r)) ?? clampArea(add(b.pos, dir, distance));
+    if (len(sub(spot, a.pos)) > 0.12) t = move(a, spot, t, len(sub(a.pos, b.pos)) - distance < 1.2 ? 'walk' : gait);
     dir = unit(sub(a.pos, b.pos));
     // 한 손을 뻗을 때는 그 손의 어깨 앞에 상대가 오도록 선다(몸은 자연히 카메라 쪽으로 열린다)
     if (HANDS[a.char]) face(a, yawOf(sub(b.pos, a.pos)) + (hand ? (hand === 'R' ? 24 : -24) : 0), t);
@@ -206,6 +219,8 @@ export function compile(spec, assets) {
   const reachClip = (a, t0, dur, target, { hand = 'R', contact = 0.55, hold: keep = false, maxBend = 40 } = {}) => clip(a, 'putdown', t0, t0 + dur, { hand, contact, hold: keep, maxBend, target });
   /** 상대가 있는 방향에 맞는 손: 몸이 뒤로 돌지 않는 쪽 */
   const reachHand = (a, b) => (yawOf(sub(b.pos, a.pos)) > 0 ? 'L' : 'R');
+  /** 소품을 향한 손 목표. 공을 두 손으로 받을 때는 손 두께만큼 벌려 손이 공에 파묻히지 않게 */
+  const toProp = (p, hand) => ({ prop: p.id, ...(hand === 'both' && ROUND.has(p.asset) ? { width: r3(p.info.size[0] + 0.26) } : {}) });
   // 낮은 대상에 손이 닿도록 무릎을 굽힌다(몸을 숙이는 것은 IK 가 한다)
   const crouchFor = (a, y, t0, dur) => { const depth = clamp((1.25 - y) / 0.75, 0, 0.9); if (depth > 0.1) clip(a, 'crouch', t0, t0 + dur, { depth: r3(depth) }); };
   const height = (a, at) => (a.char === 'noob' ? { mouth: 1.64, head: 2.0, body: 1.14, hands: 0.9 } : { mouth: 0.61, head: 0.9, body: 0.4, hands: 0.6 })[at];
@@ -243,6 +258,10 @@ export function compile(spec, assets) {
     follow(s, a, t) {
       const b = actorOf(s.target, 'target'), dur = s.duration ?? 3, gap = s.distance ?? 1.1;
       const dir = unit(sub(b.pos, a.pos));
+      if (b.path && t < b.path.t1) {
+        const way = sub(b.path.to, b.path.from), ahead = len(way) > 0.1 ? sub(a.pos, b.path.from).reduce((s2, v, k) => s2 + v * unit(way)[k], 0) : -1;
+        if (ahead > 0) t += clamp((ahead + 0.7) / len(way), 0, 1) * (b.path.t1 - b.path.t0);
+      }
       clip(a, a.char === 'gubby' ? 'follow' : 'walk', t, t + dur, { follow: b.id, offset: [r3(-dir[0] * gap), r3(-dir[1] * gap)], maxSpeed: SPEED[a.char].run, lag: 0.3 });
       a.pos = clampArea(add(b.pos, dir, -gap));
       shot(t, 'follow', [a.id, b.id], { fill: 0.8 });
@@ -252,7 +271,7 @@ export function compile(spec, assets) {
       const dur = s.duration ?? 2.2;
       let at, pos;
       if (s.target) { const b = actorOf(s.target, 'target'); at = { actor: b.id }; pos = b.pos; }
-      else if (s.prop) { const p = propOf(s.prop); at = { prop: p.id }; pos = p.holder ? actors.get(p.holder.actor).pos : [p.pos[0], p.pos[2]]; }
+      else if (s.prop) { const p = propOf(s.prop); at = { prop: p.id }; pos = p.holder ? actors.get(p.holder.actor).pos : at2(p); }
       else if (Array.isArray(s.point)) { at = { point: s.point }; pos = [s.point[0], s.point[2]]; }
       else throw new Invalid('BAD_PARAM', 'target', 'look 에는 target, prop, point 중 하나가 필요합니다', '"target": "noob"');
       const turn = ((yawOf(sub(pos, a.pos)) - a.yaw + 540) % 360) - 180;
@@ -302,9 +321,9 @@ export function compile(spec, assets) {
         const at = HANDS[b.char] ? 'hands' : 'mouth';
         reachClip(a, t, dur, { actor: b.id, at, offset: [0, 0, 0] }, { hand: small ? hand : 'both' });
         crouchFor(a, height(b, at), t, dur + 0.3);
-        if (HANDS[b.char]) reachClip(b, t + 0.2, dur - 0.2, { prop: p.id }, { hand: small ? reachHand(b, a) : 'both', contact: 0.5 });
+        if (HANDS[b.char]) reachClip(b, t + 0.2, dur - 0.2, toProp(p, small ? 'R' : 'both'), { hand: small ? reachHand(b, a) : 'both', contact: 0.5 });
       } else { // 입에 문 것을 손으로 받는다
-        reachClip(b, t, dur, { prop: p.id }, { hand: small ? reachHand(b, a) : 'both' });
+        reachClip(b, t, dur, toProp(p, small ? 'R' : 'both'), { hand: small ? reachHand(b, a) : 'both' });
         crouchFor(b, height(a, 'mouth'), t, dur + 0.3);
       }
       release(p, tc);
@@ -316,7 +335,7 @@ export function compile(spec, assets) {
       const b = actorOf(s.from, 'from'), p = propOf(s.prop);
       if (p.holder?.actor !== b.id) throw new Invalid('PROP_NOT_HELD', 'prop', `${b.id} 가 ${p.id} 를 갖고 있지 않습니다`, 'from 을 소품을 가진 캐릭터로');
       const hand = reachHand(a, b);
-      t = meet(a, b, 1.05, t, { gait: 'run', turnTarget: false, hand: HANDS[a.char] ? hand : undefined });
+      t = meet(a, b, 1.14, t, { gait: 'run', turnTarget: false, hand: HANDS[a.char] ? hand : undefined });
       const dur = 1.3, tc = t + dur * 0.5;
       shot(t - 0.2, 'two_shot', [a.id, b.id], { azimuth: sideAz(a.pos, b.pos), fill: 0.9 });
       if (HANDS[a.char]) { reachClip(a, t, dur, { prop: p.id }, { hand, contact: 0.5 }); crouchFor(a, height(b, b.char === 'noob' ? 'hands' : 'mouth'), t, dur + 0.2); }
@@ -377,9 +396,9 @@ export function compile(spec, assets) {
     },
     push(s, a, t) {
       const b = actorOf(s.target, 'target'), dist = s.distance ?? 0.6;
-      t = meet(a, b, b.char === 'gubby' ? 0.95 : 0.9, t, { turnTarget: false });
+      t = meet(a, b, b.char === 'gubby' ? 1.02 : 0.9, t, { turnTarget: false });
       const dur = 1.2, tc = t + dur * 0.5;
-      reachClip(a, t, dur, { actor: b.id, at: 'body', width: 0.4 }, { hand: 'both', contact: 0.5 });
+      reachClip(a, t, dur, { actor: b.id, at: 'body', width: 0.4 }, { hand: 'both', contact: 0.5, maxBend: 18 });
       crouchFor(a, height(b, 'body'), t, dur + 0.2);
       shot(t - 0.2, 'two_shot', [a.id, b.id], { azimuth: sideAz(a.pos, b.pos), fill: 0.82 });
       const dir = unit(sub(b.pos, a.pos)), to = clampArea(add(b.pos, dir, dist));
@@ -395,13 +414,25 @@ export function compile(spec, assets) {
       const p = propOf(s.prop);
       if (p.holder?.actor !== a.id) throw new Invalid('PROP_NOT_HELD', 'prop', `${a.id} 가 ${p.id} 를 갖고 있지 않습니다`, '소품을 가진 캐릭터가 떨어뜨립니다');
       const f = [Math.sin(a.yaw / R2D), Math.cos(a.yaw / R2D)];
+      t = Math.max(t, 0.8); // 장면 첫 순간에는 아직 손 자세가 잡히지 않는다
       release(p, t);
-      p.track.push({ t0: r3(t), t1: r3(t + 2.4), physics: { v: [r3(f[0] * 0.5), 0, r3(f[1] * 0.5)], radius: RADIUS[p.asset] ?? p.info.size[1] / 2 } });
+      // 놓는 손에서 바로 벗어나게 앞으로 살짝 튕겨 낸다. 다른 캐릭터까지 굴러가 부딪치면 약하게 떨어뜨린다
+      const radius = RADIUS[p.asset] ?? p.info.size[1] / 2;
+      const fall = (speed) => ({ t0: r3(t), t1: r3(t + 2.4), physics: { v: [r3(f[0] * speed), 0.5, r3(f[1] * speed)], radius, friction: 2.6 } });
+      const speed = [1.1, 0.85, 0.65].find((v) => {
+        p.track.push(fall(v));
+        const clear = !hitsActor(p, a, t, t + 2.4);
+        p.track.pop();
+        return clear;
+      });
+      if (speed === undefined) throw new Invalid('PATH_BLOCKED', 'actor', '떨어뜨린 물건이 다른 캐릭터에 부딪칩니다', '서 있는 자리나 방향을 바꿉니다');
+      p.track.push(fall(speed));
       shot(t - 0.2, 'follow', [a.id, p.id], { fill: 0.7 });
       express(a, 'surprise', t + 0.3);
       gaze(a, { prop: p.id }, t, t + 1.8);
-      const rest = probe(t + 2.4).props[p.id].p;
-      p.pos = rest.map(r3);
+      const rest = probe(t + 2.4).props[p.id];
+      p.pos = rest.p.map(r3);
+      p.center = rest.center ? [r3(rest.center[0]), r3(rest.center[2])] : null;
       mark('drop', t, { actor: a.id, prop: p.id });
       return t + 1.6;
     },
@@ -415,24 +446,35 @@ export function compile(spec, assets) {
       if (p.holder.at !== 'hand_R') { release(p, t + 0.15); hold(p, a, 'hand_R', t + 0.15, 0.3); }
       clip(a, 'throw', start, start + dur, { release: rel });
       release(p, tr);
-      const flight = s.time ?? 0.75;
-      p.track.push({ t0: r3(tr), t1: r3(tr + 3.5), physics: { to: [r3(to[0]), r3(to[1])], time: flight, restitution: 0.55, friction: 2.6, radius: RADIUS[p.asset] ?? p.info.size[1] / 2 } });
+      const radius = RADIUS[p.asset] ?? p.info.size[1] / 2;
+      const flightEvent = (time) => ({ t0: r3(tr), t1: r3(tr + 3.5), physics: { to: [r3(to[0]), r3(to[1])], time, restitution: 0.55, friction: 2.6, radius } });
+      // 따라 나가는 팔보다 공이 빨라야 팔이 공을 통과하지 않는다(기본 0.5초). 다른 캐릭터를 스치면 높이를 바꿔 본다
+      const choices = s.time ? [s.time] : [0.5, 0.42, 0.62, 0.75];
+      let flight = choices.find((time) => {
+        p.track.push(flightEvent(time));
+        const clear = !hitsActor(p, a, tr, tr + 0.9);
+        p.track.pop();
+        return clear;
+      });
+      if (flight === undefined) throw new Invalid('PATH_BLOCKED', 'to', `던지는 길에 다른 캐릭터가 있습니다: [${to}]`, '던지는 곳(to)이나 서 있는 자리를 바꿉니다');
+      p.track.push(flightEvent(flight));
       shot(t, 'follow', [a.id, ...[...actors.keys()].filter((k) => k !== a.id)], { fill: 0.82, azimuth: sideAz(a.pos, to) });
       shot(tr - 0.15, 'follow', [a.id, p.id], { fill: 0.9, azimuth: sideAz(a.pos, to), elevation: 12 });
       gaze(a, { prop: p.id }, tr, tr + 2.5);
       for (const other of actors.values()) if (other !== a) gaze(other, { prop: p.id }, tr - 0.4, tr + 1.4);
-      const rest = probe(tr + 3.5).props[p.id].p;
-      p.pos = rest.map(r3);
-      inArea([rest[0], rest[2]], 'to'); // 굴러가서 이동 영역을 벗어나면 실패로 돌려준다(쫓아갈 수 없음)
-      mark('throw', tr, { actor: a.id, prop: p.id, rest: p.pos });
+      const rest = probe(tr + 3.5).props[p.id];
+      p.pos = rest.p.map(r3);
+      p.center = rest.center ? [r3(rest.center[0]), r3(rest.center[2])] : null;
+      inArea(at2(p), 'to'); // 굴러가서 이동 영역을 벗어나면 실패로 돌려준다(쫓아갈 수 없음)
+      mark('throw', tr, { actor: a.id, prop: p.id, rest: at2(p) });
       return tr + 0.9;
     },
     chase(s, a, t) {
       const p = propOf(s.prop);
       if (p.holder) throw new Invalid('PROP_HELD', 'prop', `${p.id} 는 ${p.holder.actor} 가 갖고 있습니다`, 'take 를 사용');
-      const ball = [p.pos[0], p.pos[2]], straight = yawOf(sub(ball, a.pos));
+      const ball = at2(p), straight = yawOf(sub(ball, a.pos));
       // 입(손)이 닿는 거리는 그 자세를 엔진으로 계산해 얻는다
-      const reach = a.char === 'gubby' ? grabReach(a) + (RADIUS[p.asset] ?? p.info.size[0] / 2) - 0.03 : 0.75;
+      const reach = a.char === 'gubby' ? grabReach(a, p) : 0.75;
       // 다른 캐릭터와 겹치지 않는 방향에서 다가간다(곧은 방향부터 차례로)
       const spots = [0, 40, -40, 80, -80, 120, -120, 160].map((turn) => {
         const rad = (straight + turn) / R2D;
@@ -448,7 +490,7 @@ export function compile(spec, assets) {
       t += 0.35;
       const dur = 1.2, tc = t + dur * 0.55;
       if (a.char === 'gubby') clip(a, 'grab', t, t + dur);
-      else { reachClip(a, t, dur, { prop: p.id }, { hand: 'both' }); crouchFor(a, 0.2, t, dur + 0.3); }
+      else { reachClip(a, t, dur, toProp(p, 'both'), { hand: 'both' }); crouchFor(a, 0.2, t, dur + 0.3); }
       hold(p, a, a.char === 'gubby' ? 'mouth' : 'both', tc, 0.14);
       express(a, 'satisfied', tc);
       mark('pickup', tc, { actor: a.id, prop: p.id });
@@ -457,17 +499,46 @@ export function compile(spec, assets) {
     wait(s, a, t) { return t + (s.duration ?? 1); },
   };
 
+  /** t0~t1 사이에 날아가는 공이 던진 사람이 아닌 캐릭터에 4cm 넘게 파고드는가 */
+  function hitsActor(prop, thrower, t0, t1) {
+    const ev = createEvaluator(build(t1 + 0.2, [{ t0: 0, t1: t1 + 0.2, preset: 'follow', subjects: [thrower.id] }]), masters, registry);
+    const R = RADIUS[prop.asset] ?? prop.info.size[0] / 2;
+    const others = [...actors.values()].filter((o) => o !== thrower);
+    for (let f = Math.round(t0 * fps); f <= Math.round(t1 * fps); f++) {
+      const fr = ev.frame(f), center = fr.props[prop.id].center;
+      if (!center) continue;
+      for (const o of others) {
+        const master = ev.chars[o.id].master;
+        for (const part of master.parts) {
+          const lo = [0, 1, 2].map((i) => Math.min(...part.points.map((q) => q[i]))), hi = [0, 1, 2].map((i) => Math.max(...part.points.map((q) => q[i])));
+          const v = new Vector3(...center).applyMatrix4(fr.actors[o.id].world[part.joint].clone().invert());
+          if (v.distanceTo(new Vector3(...[0, 1, 2].map((k) => Math.min(hi[k], Math.max(lo[k], v.getComponent(k)))))) < R - 0.04) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   const reachCache = new Map();
-  function grabReach(a) {
-    if (!reachCache.has(a.char)) {
+  /** 입으로 물 때의 거리: grab 자세를 실제로 계산해, 물건(구로 근사)이 몸에 2.5cm 넘게 파고들지 않는 가장 가까운 거리 */
+  function grabReach(a, prop) {
+    const R = RADIUS[prop.asset] ?? prop.info.size[0] / 2, key = `${a.char}:${prop.asset}`;
+    if (!reachCache.has(key)) {
       const one = { schema: 'globloani.scene/1', meta: { id: 'probe', motion: 2, fps, duration: 1.3, width: 100, height: 100 }, background: null, environment, camera: { shots: [{ t0: 0, t1: 1.3, preset: 'follow', subjects: ['g'] }] },
         actors: [{ id: 'g', master: a.master, start: { pos: [0, 0], yaw: 0 }, clips: [{ action: 'grab', t0: 0, t1: 1.2 }] }] };
-      const ev = createEvaluator(one, masters, registry);
-      const st = ev.frame(Math.round(1.2 * 0.57 * fps)).actors.g, master = ev.chars.g.master;
-      const mouth = master.parts.filter((x) => /_m_mouth$/.test(x.name)).flatMap((x) => x.points.map((q) => new Vector3(...q).applyMatrix4(st.world[x.joint])));
-      reachCache.set(a.char, mouth.reduce((m, v) => m + v.z, 0) / mouth.length);
+      const ev = createEvaluator(one, masters, registry), master = ev.chars.g.master;
+      const boxes = master.parts.map((x) => ({ joint: x.joint, lo: [0, 1, 2].map((i) => Math.min(...x.points.map((q) => q[i]))), hi: [0, 1, 2].map((i) => Math.max(...x.points.map((q) => q[i]))) }));
+      const poses = Array.from({ length: Math.round(1.2 * 0.57 * fps) + 1 }, (_, f) => ev.frame(f).actors.g);
+      const overlap = (d) => Math.max(...poses.flatMap((st) => boxes.map((b) => {
+        const v = new Vector3(0, prop.info.size[1] / 2, d).applyMatrix4(st.world[b.joint].clone().invert());
+        const near = [0, 1, 2].map((k) => Math.min(b.hi[k], Math.max(b.lo[k], v.getComponent(k))));
+        return R - v.distanceTo(new Vector3(...near));
+      })));
+      let d = R + 0.2;
+      while (d < R + 0.7 && overlap(d) > 0.025) d += 0.01;
+      reachCache.set(key, d);
     }
-    return reachCache.get(a.char);
+    return reachCache.get(key);
   }
 
   // ── 3) 시간표 실행 ────────────────────────────────────────────────
