@@ -3,20 +3,67 @@
 ## 흐름
 
 ```
-기획 문장(.txt) ──engine/brief.mjs──▶ 연출 Scene JSON (globloani.director/1)
+연출 계획 (globloani.plan/1) ──engine/plan.mjs──▶ 연출 Scene JSON
+기획 문장(.txt) ──engine/brief.mjs──▶ 연출 Scene JSON (globloani.director/1)   ← 보조
 연출 Scene JSON ──engine/director.mjs──▶ 검증 ──▶ 엔진 장면 (globloani.scene/1, motion 2) + 상호작용 이벤트
 엔진 장면 ──engine/stage.mjs → three/render.mjs──▶ 영상
 ```
 
 ```bash
+node tools/plan.mjs <계획.json> <장면.json>          # 검증 + 자동 카메라
+node tools/plan.mjs --catalog <catalog.json>         # AI 감독에게 줄 MASTER 목록·스키마
+node three/preview.mjs <장면.json> <preview.html>    # 휴대폰 미리보기·수정
+node tools/approve.mjs <장면.json>                   # 사용자가 확인한 장면 승인
+node three/render.mjs frames <장면.json> <영상.mp4> --require-approval <장면.json>.approval.json
 node tools/direct.mjs <기획.txt | 연출.json> <장면.json> [--spec 연출.json]
 node three/render.mjs frames <장면.json> <영상.mp4> --ss 1.5
 node tools/director_check.mjs            # 검증 규칙 검사
 node tools/interaction_check.mjs <장면.json...>   # 관통·접촉·순간이동·도착 시각
 ```
 
-유료 AI API 를 쓰지 않습니다. `brief.mjs` 는 AI 가 아니라 정해진 낱말만 아는 규칙 변환기입니다.
-기존 Tracker AI 연출과의 연동(AI 가 연출 JSON 을 만들게 하는 일)은 TASK 11 범위입니다.
+유료 AI API 를 쓰지 않습니다. `brief.mjs` 는 AI 가 아니라 정해진 낱말만 아는 규칙 변환기입니다(보조).
+실제 자동 연출은 기존 Tracker AI 연출 감독이 아래의 연출 계획 JSON 을 만들게 하는 방식이며, 연동은 TASK 11 범위입니다.
+
+## 연출 계획 (globloani.plan/1)
+
+```json
+{
+  "schema": "globloani.plan/1",
+  "meta": { "id": "ep1", "title": "…", "fps": 30, "width": 1080, "height": 1920 },
+  "background": "house_yard",
+  "cast": [{ "id": "noob", "character": "GA-CHAR-NOOB", "pos": [-0.9, 0.3], "yaw": 55 }],
+  "props": [{ "id": "ice", "asset": "icecream", "heldBy": { "actor": "noob", "at": "hand_R" } }],
+  "scenes": [{
+    "id": "brag", "beat": "setup", "note": "…", "transition": "cut",
+    "camera": { "preset": "two_shot" },
+    "sfx": [{ "name": "ding", "offset": 0.3 }],
+    "steps": [{ "actor": "noob", "do": "expression", "name": "happy", "duration": 1 }]
+  }]
+}
+```
+
+- `beat`: `setup` `action` `twist`(앞에 0.35초 뜸) `reaction`(뜸 0.15초, 뒤에 0.7초 여운). `pause`·`hold` 로 직접 지정.
+- `steps[]` 는 아래 상호작용 카탈로그의 동사입니다.
+- `sfx` 는 이름과 시각만 `events` 에 남깁니다. 음원은 없습니다(권리를 확인한 음원을 나중에 연결).
+- 없는 MASTER·동작·표정·전환·효과음, 지원하지 않는 항목은 무시하지 않고 `{code, path, message, fix, suggest}` 로 돌려줍니다.
+
+## 자동 카메라 (engine/shotplan.mjs)
+
+컷마다 좌우 각도(-55~55°)를 골라 얼굴이 보이고, 캐릭터·소품·배경에 가리지 않으며, 가까운 구도를 씁니다.
+필요하면 몸을 최대 35° 돌립니다(접촉 중에는 돌리지 않음). 표정이 바뀌는 순간에는 리액션 컷을 넣고,
+어느 각도에서도 얼굴이 안 보이면 그 컷을 만들지 않습니다. 직접 지정한 `camera.shots` 는 바꾸지 않습니다.
+`node tools/face_report.mjs <장면.json...>` 로 얼굴이 보이는 시간 비율을 잽니다.
+
+## 미리보기·수정
+
+`preview.mjs` 가 만드는 단일 HTML: 재생·타임라인·한 프레임 이동, 캐릭터별 동작·표정·시작·길이·위치·방향,
+카메라 프리셋·거리·각도, 실행 취소, 원본 복원, 수정한 Scene JSON 내보내기, 화질 자동 조절, 실제 FPS 표시.
+편집 규칙은 화면과 분리된 `engine/editor.mjs` 입니다(Tracker UI 에서 재사용).
+
+## 렌더
+
+`three/render.mjs frames` 는 30프레임 구간으로 나눠 브라우저 여러 개(`--workers`)로 그리고 다시 인코딩 없이 잇습니다.
+`--cache <dir>` 를 주면 바뀐 구간만 다시 그리고, 중단한 뒤 같은 명령을 실행하면 이어서 합니다.
 
 ## 연출 Scene JSON
 
@@ -85,6 +132,7 @@ node tools/interaction_check.mjs <장면.json...>   # 관통·접촉·순간이�
 
 - 기획 문장 변환: 뉴비·구비와 정해진 물건·동작 낱말만 이해합니다. 시작 위치, 배경(집 마당), 던지는 곳은 기본값입니다.
 - 길 피하기는 경유점 하나, 계획 시점의 위치만 봅니다. 가구는 피하지 않습니다(`tools/validate2.mjs` 로 검사).
-- 꺾어 가는 길에서 뉴비의 도착은 약 0.25초 늦습니다.
 - 시선은 날아가는 소품을 따라가지 않고 떨어질 곳을 봅니다.
-- 카메라는 장애물·가림을 계산하지 않습니다.
+- 카메라의 가림 계산은 캐릭터·소품 상자와 배경 삼각형 표본으로 합니다. 모든 픽셀을 보지는 않습니다.
+- 고개만 따로 돌리지 않고 몸 방향을 돌립니다. 등을 완전히 돌린 상태는 해결하지 않습니다.
+- 미리보기에서 위치를 바꾸면 이동 경로·자동 카메라를 다시 계산하지 않습니다(다시 만들려면 계획을 고쳐 컴파일).

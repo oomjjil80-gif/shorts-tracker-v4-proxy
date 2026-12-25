@@ -85,6 +85,8 @@ node three/render.mjs realtime scenes/compare.json out/video/compare_three_realt
 node three/preview.mjs scenes/story.json out/preview_story.html
 ```
 
+연출 계획 → 장면 → 미리보기 → 승인 → MP4 흐름은 [DIRECTOR.md](DIRECTOR.md) 를 봅니다.
+
 프레임 캐시와 baked JSON은 `work/`(Git 제외)에 생깁니다.
 
 ## 2세대 장면 (`meta.motion: 2`) — 동작·표정·배경·소품·카메라 MASTER
