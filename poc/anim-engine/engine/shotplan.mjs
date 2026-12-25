@@ -188,6 +188,14 @@ export function planShots(scene, masters, registry, { contacts = [], scenery = n
     }
   }
   for (const shot of queue) delete shot.was;
+  // 설정이 똑같은 컷이 이어지면 하나로 합친다(각 컷이 따로 구도를 잡아 같은 그림 사이에서 화면이 튄다). 확대 연출은 그대로
+  const same = (s) => JSON.stringify([s.preset, s.subjects, s.azimuth, s.fill, s.elevation, s.part]);
+  const list = scene.camera.shots;
+  for (let i = list.length - 1; i > 0; i--) {
+    if (/zoom/.test(list[i].preset) || same(list[i]) !== same(list[i - 1])) continue;
+    list[i - 1].t1 = list[i].t1;
+    list.splice(i, 1);
+  }
   for (const a of scene.actors) if (turns[a.id].length) a.turn = turns[a.id];
   return report;
 }
