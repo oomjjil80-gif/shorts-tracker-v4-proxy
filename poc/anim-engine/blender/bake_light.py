@@ -21,7 +21,7 @@ if more.get('front'): load(more['front'], 'front')
 ids = []
 for p in bg['placements']: load(reg['props'][p['asset']]['glb'], p['id'], p['pos'], p.get('yaw', 0)); ids.append(p['id'])
 for g in (more.get('gates') or bg.get('gates') or {}).values():
-    if g['prop'] not in ids: load(reg['props'][g['asset']]['glb'], 'gate', g['pos'], g['yaw'])
+    if g['prop'] not in ids and g.get('wall') != 'wall_front': load(reg['props'][g['asset']]['glb'], 'gate', g['pos'], g['yaw'])
 bpy.context.view_layer.update()
 hexof = lambda m: m.name.split('_')[1].lower() if m.name.startswith('env_') else None
 WINDOW, LAMP = '#aee0ff', ('#ffe9a8', '#fff0c2', '#fff6de', '#fff6d8')
