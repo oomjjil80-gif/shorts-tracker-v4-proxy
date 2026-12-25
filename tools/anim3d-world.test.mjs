@@ -1,0 +1,95 @@
+// 배경 상태(시간·날씨)·이동 영역·상호작용·상태값·슬로모션. 계산 규칙은 어디서나, 장면은 비공개 자산이 있는 곳에서만 확인한다.
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { blendFrames, floorBlocks, isOpen, nearestOpen, outputSeconds, route, SEASONS, solidBoxes, stateAt, STATES, timeMap, TIMES, WEATHERS } from '../lib/anim3d/engine/world.mjs'
+import { drips, EFFECTS } from '../lib/anim3d/engine/effects.mjs'
+import { WORLD_VERBS } from '../lib/anim3d/engine/interact.mjs'
+import { compile, VERB_PARAMS, VERBS } from '../lib/anim3d/engine/director.mjs'
+import { createEvaluator } from '../lib/anim3d/engine/stage.mjs'
+import { loadAssets } from '../lib/anim3d/engine/assets.mjs'
+import { buildProject, engineVersion } from '../lib/anim3d/project.mjs'
+
+const ASSETS = fileURLToPath(new URL('../poc/anim-engine/assets', import.meta.url)), V = '1.5.0-rc1'
+const has = existsSync(`${ASSETS}/masters-${V}/masters.json`) && Boolean(JSON.parse(readFileSync(`${ASSETS}/env/registry.json`, 'utf8')).props.hamburger)
+const plan = (name) => JSON.parse(readFileSync(fileURLToPath(new URL(`../poc/anim-engine/scenes/world/${name}.plan.json`, import.meta.url)), 'utf8'))
+
+test('slow motion and freeze map output time to scene time and back', () => {
+  const map = timeMap([{ t0: 1, t1: 2, rate: 0.5 }, { t: 3, hold: 0.5 }], 4)
+  assert.equal(map.seconds, 5.5)
+  assert.equal(map.source(2), 1.5)
+  assert.equal(map.output(3.5), 5)
+  assert.equal(map.source(4.2), 3) // 멈춘 동안
+  assert.equal(outputSeconds({ meta: { duration: 4 } }), 4)
+  assert.throws(() => timeMap([{ t0: 1, t1: 2, rate: 0.5 }, { t0: 1.5, t1: 3, rate: 0.5 }], 4))
+})
+
+test('states blend to their value and never change anything when absent', () => {
+  assert.equal(stateAt([], 1), null)
+  assert.equal(stateAt([{ t: 2, set: { wet: 1 } }], 1), null)
+  const track = [{ t: 0, set: { dirt: 0.4 }, blend: 0 }, { t: 1, set: { dirt: 1 }, blend: 1 }]
+  assert.equal(stateAt(track, 0.5).dirt, 0.4)
+  assert.ok(Math.abs(stateAt(track, 1.5).dirt - 0.7) < 1e-9)
+  assert.equal(stateAt(track, 3).dirt, 1)
+  assert.ok(Object.keys(STATES).length >= 11)
+})
+
+test('tears run from both eyes, not from the middle of the face', () => {
+  const an = { headHalf: 0.26, mouth: { x: 0, y: 0.14, z: 0.24 }, eyes: { x: 1e-9, y: 0.3, z: 0.24 } }
+  const xs = drips({ tears: 1 }, 1.3, (x, y, z) => [x, y, z], an, false).filter((d) => d.kind === 'tear').map((d) => d.p[0])
+  assert.ok(xs.some((x) => x > 0.05) && xs.some((x) => x < -0.05) && xs.every((x) => Math.abs(x) > 0.05))
+})
+
+test('furniture blocks the floor, open spots are found and routes go around', () => {
+  const registry = { props: { table: { collision: [[[-0.5, 0, -0.5], [0.5, 0.8, 0.5]]] } } }
+  const blocks = floorBlocks(solidBoxes([{ id: 't', asset: 'table', pos: [0, 0, 0], yaw: 0 }], registry))
+  const zone = { walk: [-3, 3, -2, 2], areas: [] }
+  assert.equal(isOpen(zone, blocks, [0, 0], 0.27), false)
+  assert.equal(isOpen(zone, blocks, [1.5, 0], 0.27), true)
+  assert.ok(isOpen(zone, blocks, nearestOpen(zone, blocks, [0.1, 0], 0.27), 0.27))
+  const way = route(zone, blocks, [-2, 0], [2, 0], 0.27)
+  assert.ok(way.length >= 2)
+  let from = [-2, 0]
+  for (const to of way) { for (let u = 0; u <= 1; u += 0.05) assert.ok(isOpen(zone, blocks, [from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u], 0.25)); from = to }
+})
+
+test('every world verb has a name and parameters and every time, weather and season has settings', () => {
+  for (const id of Object.keys(WORLD_VERBS)) assert.ok(VERBS[id] && VERB_PARAMS[id], id)
+  assert.deepEqual(Object.keys(VERBS).sort(), Object.keys(VERB_PARAMS).sort())
+  for (const group of [TIMES, WEATHERS, SEASONS]) assert.ok(Object.keys(group).length >= 4 && Object.values(group).every(Boolean))
+  assert.ok(Object.keys(EFFECTS).length >= 6 && typeof blendFrames === 'function')
+  assert.match(engineVersion(), /^[\w.+-]+$/)
+})
+
+test('scenes compile: reach, carry, enter and errors that say what to change', { skip: !has }, () => {
+  process.env.ANIM3D_ASSETS_DIR = ASSETS
+  const assets = loadAssets({ actors: [{ master: `x@${V}` }] })
+  const run = (background, world, actors, timeline, props = []) => compile({ schema: 'globloani.director/1', meta: { id: 't', fps: 24 }, background, world, props, timeline, actors: actors.map(([k, x, z, yaw]) => ({ id: k, master: `GA-CHAR-${k.toUpperCase()}@${V}`, start: { pos: [x, z], yaw } })) }, assets)
+  const eat = run('kitchen', {}, [['dad', 0.4, 0.9, 0]], [{ actor: 'dad', do: 'pick', prop: 'b' }, { actor: 'dad', do: 'eat', prop: 'b', bites: 3 }], [{ id: 'b', asset: 'hamburger', pos: [-2.2, 0.825, -0.1], paint: { '#c8743a': '#885522' } }])
+  assert.ok(eat.ok, JSON.stringify(eat.errors))
+  assert.equal(eat.events.filter((e) => e.type === 'bite').length, 3)
+  assert.deepEqual(eat.scene.props.find((p) => p.id === 'b').paint, { '#c8743a': '#885522' })
+  const ev = createEvaluator(eat.scene, assets.masters, assets.registry), picked = eat.events.find((e) => e.type === 'pickup').t
+  assert.ok(ev.frame(Math.round((picked + 0.5) * 24)).props.b.attach?.actor === 'dad')
+
+  const door = run('house_yard', { sets: ['living_room'] }, [['noob', 0.8, 0.6, 0]], [{ actor: 'noob', do: 'enter', gate: 'front' }])
+  assert.ok(door.ok, JSON.stringify(door.errors))
+  assert.equal(door.scene.actors[0].warps.length, 1)
+  assert.equal(run('house_yard', {}, [['noob', 0.8, 0.6, 0]], [{ actor: 'noob', do: 'enter', gate: 'front' }]).errors[0].code, 'BAD_PARAM')
+  assert.equal(run('park', {}, [['mom', -1, 1, 0], ['dad', 1, 1, 0]], [{ actor: 'mom', do: 'carry', target: 'dad' }]).errors[0].code, 'BAD_PARAM')
+  assert.ok(run('park', {}, [['mom', -1, 1, 0], ['gubby', 1, 1, 0]], [{ actor: 'mom', do: 'carry', target: 'gubby' }, { actor: 'mom', do: 'setdown' }]).ok)
+})
+
+test('a plan with a world becomes a project whose cuts cover the slowed length', { skip: !has }, () => {
+  process.env.ANIM3D_ASSETS_DIR = ASSETS
+  const made = buildProject({ plan: plan('b_living_slip'), masterVersion: V })
+  assert.ok(made.ok, JSON.stringify(made.errors))
+  const { cuts, frames, duration } = made.summary
+  assert.ok(duration > made.scene.meta.duration + 0.5)
+  assert.equal(made.summary.world, true) // 견적·시간 제한이 무거운 화면을 구분한다
+  assert.equal(cuts[0].from, 0)
+  assert.equal(cuts.at(-1).to, frames - 1)
+  for (let i = 1; i < cuts.length; i++) assert.equal(cuts[i].from, cuts[i - 1].to + 1)
+  assert.equal(new Set(cuts.map((c) => c.warn).filter(Boolean)).size, 0)
+})

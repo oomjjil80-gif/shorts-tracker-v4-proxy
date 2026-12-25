@@ -192,3 +192,9 @@ node tools/flow_video.mjs out/v4/noob_walk_run_sit_stand_before_after.mp4 work/v
 node tools/motions/check.mjs <버전> <캐릭터> all <결과>/<캐릭터>@<버전>.json
 node tools/motions/grade.mjs <결과> assets/env/motion_quality.json
 ```
+
+## 배경·소품과 화면 품질
+
+- `blender/build_env.py`(기존 배경 6·소품 30), `blender/env_more.py`(추가 배경 6·소품 25)가 배경과 소품을 만듭니다. 결과 GLB 는 비공개 자산 폴더에 둡니다.
+- `engine/world.mjs` 시간·날씨·계절, 이동 영역, 충돌, 상태값, 슬로모션 · `engine/interact.mjs` 상호작용 · `engine/effects.mjs` 가벼운 효과 · `three/look.js` 재질·조명·그림자·차폐·심도
+- 품질 단계: `node three/render.mjs frames <장면.json> <out.mp4> --preset preview|standard|final` (360p / 720p / 1080×1920). 장면과 MASTER 는 같고 크기와 계산량만 다릅니다.

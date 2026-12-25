@@ -19,7 +19,7 @@ import { JobError, type Job } from './types.js'
 export const anim3dProfile = 'tracker_anim3d'
 type Env = Record<string, string | undefined>
 type Cut = { id: string; from: number; to: number; note: string; seconds: number; sfx: Array<{ name: string; offset: number }>; warn?: string | null }
-export type Anim3dSummary = { approvalHash: string; locked: Record<string, unknown>; masters: Record<string, string>; duration: number; frames: number; fps: number; cuts: Cut[] }
+export type Anim3dSummary = { approvalHash: string; locked: Record<string, unknown>; masters: Record<string, string>; duration: number; frames: number; fps: number; world?: boolean; cuts: Cut[] }
 type Plan = { schema: 'anim3d-job/1'; ws: string; projectId: string; source: { plan: unknown; ops: unknown[]; minSeconds: Record<string, number> }; summary: Anim3dSummary; masterVersion: string; assetPack: string | null; approvedAt: string; approval: Approval }
 export type Anim3dOutput = { schema: 'anim3d-result/1'; approvalHash: string; scenePath: string; cuts: Array<Cut & { path: string; sha256: string; bytes: number; reused: boolean }>; render: { seconds: number; framesRendered: number; workers: number; peakMB: number; renderer: string } }
 
@@ -118,9 +118,10 @@ async function compute<T = any>(input: Record<string, unknown>, assets: string, 
 
 // ── 비용(추정) ──────────────────────────────────────────────────────
 // 검증 환경 실측: 작업자 1개·lavapipe 에서 0.51(마당)~0.65(거실)초/프레임. Railway 공개 단가 vCPU $20·메모리 $10/GB·월에 4 vCPU·1.2GB 를 가정한 추정치다.
-const SECONDS_PER_FRAME = 0.65, USD_PER_SECOND = (4 * 20 + 1.2 * 10) / (30 * 86400)
-export function anim3dQuote(frames: number) {
-  const seconds = Math.ceil(frames * SECONDS_PER_FRAME + 15)
+// scene.world 장면은 그림자·차폐·심도를 더 그려 1.1초/프레임·최대 1.5GB 로 잰 값을 쓴다.
+const SECONDS_PER_FRAME = 0.65, WORLD_SECONDS_PER_FRAME = 1.1, USD_PER_SECOND = (4 * 20 + 1.2 * 10) / (30 * 86400)
+export function anim3dQuote(frames: number, world = false) {
+  const seconds = Math.ceil(frames * (world ? WORLD_SECONDS_PER_FRAME : SECONDS_PER_FRAME) + 15)
   return { task: anim3dProfile, calls: 0, usd: Math.max(0.01, Math.ceil(seconds * USD_PER_SECOND * 100) / 100), note: `Three.js 서버 렌더 · 약 ${Math.ceil(seconds / 60)}분 · AI 호출 없음 · 서버 사용량 추정치`, seconds }
 }
 
@@ -161,7 +162,7 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
     if (input.guide === true) return compute({ op: 'guide', masterVersion: version }, assets)
     const r = await compute({ op: input.preview === true ? 'preview' : 'check', masterVersion: version, ...sourceOf(input) }, assets)
     if (!r.ok) return { valid: false, errors: r.errors }
-    return { valid: true, errors: [], summary: r.summary, estimate: anim3dQuote(r.summary.frames), ...(r.html ? { html: r.html } : {}) }
+    return { valid: true, errors: [], summary: r.summary, estimate: anim3dQuote(r.summary.frames, r.summary.world), ...(r.html ? { html: r.html } : {}) }
   }
 
   if (!okId(input.projectId) || !okHash(input.approvalHash)) throw bad('프로젝트와 승인 정보를 확인하세요.')
@@ -191,7 +192,7 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
   const source = sourceOf(ep.anim3d)
   const made = await compute<{ ok: boolean; errors: any[]; summary: Anim3dSummary }>({ op: 'check', masterVersion: version, ...source }, await anim3dAssets(blobs, env))
   if (!made.ok || made.summary.approvalHash !== input.approvalHash) throw new JobError('ANIM3D_APPROVAL_CHANGED', '승인한 뒤 연출·MASTER·엔진·렌더 설정이 바뀌었습니다. 미리보기를 다시 확인하고 승인해 주세요.')
-  const quote = anim3dQuote(made.summary.frames)
+  const quote = anim3dQuote(made.summary.frames, made.summary.world)
   const approval = await requireApproval(blobs, { ws, input, quote })
   const plan = await putAddressed(blobs, `anim3d/${ws}/plans`, {
     schema: 'anim3d-job/1', ws, projectId: input.projectId, source, summary: made.summary, masterVersion: version, assetPack: env.ANIM3D_ASSETS_PACK ?? null,
@@ -231,7 +232,7 @@ export function anim3dExecutor(env: Env = process.env): StageExecutor {
       if (!plan || plan.schema !== 'anim3d-job/1' || plan.ws !== job.workspaceId || plan.approval?.task !== anim3dProfile) throw new StageError('ANIM3D_APPROVAL', '승인된 3D 연출을 확인할 수 없습니다.')
       const machine = renderWorkers(env)
       if (!machine.enough) throw new StageError('ANIM3D_MEMORY', `남은 메모리가 부족해 렌더를 시작하지 않았습니다(${machine.availableMb}MB).`, true)
-      const started = Date.now(), limitMs = Number(env.ANIM3D_TIMEOUT_MS) || 20 * 60_000
+      const started = Date.now(), limitMs = Number(env.ANIM3D_TIMEOUT_MS) || Math.max(20 * 60_000, plan.summary.world ? anim3dQuote(plan.summary.frames, true).seconds * 1500 : 0)
       const assets = await anim3dAssets(blobs, env)
       const dir = await mkdtemp(join(tmpdir(), 'anim3d-render-'))
       try {

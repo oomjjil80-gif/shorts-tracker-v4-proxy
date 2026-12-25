@@ -1,0 +1,100 @@
+{
+ "schema": "globloani.plan/1",
+ "meta": {
+  "id": "a_kitchen_burger_before",
+  "title": "혼자 먹는 햄버거(기존 기능)",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+ },
+ "background": "kitchen",
+ "cast": [
+  {
+   "id": "noob",
+   "character": "noob",
+   "pos": [
+    0.35,
+    0.9
+   ],
+   "yaw": 0
+  },
+  {
+   "id": "gubby",
+   "character": "gubby",
+   "pos": [
+    -0.6,
+    1.5
+   ],
+   "yaw": -40
+  }
+ ],
+ "props": [
+  {
+   "id": "burger",
+   "asset": "hamburger",
+   "heldBy": {
+    "actor": "noob"
+   }
+  }
+ ],
+ "scenes": [
+  {
+   "id": "spot",
+   "beat": "setup",
+   "steps": [
+    {
+     "actor": "gubby",
+     "do": "look",
+     "prop": "burger",
+     "duration": 3
+    },
+    {
+     "actor": "noob",
+     "do": "expression",
+     "name": "happy",
+     "parallel": true
+    },
+    {
+     "actor": "noob",
+     "do": "wait",
+     "duration": 1.2
+    }
+   ]
+  },
+  {
+   "id": "eat",
+   "beat": "action",
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "eat",
+     "prop": "burger"
+    }
+   ]
+  },
+  {
+   "id": "end",
+   "beat": "reaction",
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "action",
+     "action": "m_happy_bounce",
+     "expression": "happy"
+    },
+    {
+     "actor": "gubby",
+     "do": "action",
+     "action": "earsDown",
+     "parallel": true
+    },
+    {
+     "actor": "gubby",
+     "do": "expression",
+     "name": "sad",
+     "parallel": true
+    }
+   ]
+  }
+ ]
+}

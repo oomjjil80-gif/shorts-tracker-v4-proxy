@@ -109,6 +109,36 @@ node tools/interaction_check.mjs <장면.json...>   # 관통·접촉·순간이�
 
 "가져오기"는 `chase` → `give` 조합입니다. 영상별 전용 동작 코드는 없습니다.
 
+### 배경 상태와 가구 (`"world"` 를 적은 계획에서만)
+
+계획에 `"world": {}` 가 있으면 새 화면(그림자·주변광 차폐·심도)과 가구 충돌을 씁니다. 없으면 예전과 한 프레임도 다르지 않습니다.
+
+```json
+"world": {"time": "day|morning|sunset|night", "weather": "clear|cloudy|rain|snow|fog", "season": "spring|summer|autumn|winter",
+          "lights": "auto|on|off", "sets": ["living_room"], "paint": {"#원래색": "#새색"}, "view": 0, "exposure": 1, "focus": true}
+```
+
+- `sets`: 문으로 이어지는 다른 배경. 한 장면에 함께 놓고 `enter` 로 오갑니다.
+- `paint`: 배경의 색 하나만 바꿉니다(배경을 다시 만들지 않음). 소품은 `props[].paint` 에 적습니다.
+- `view`: 같은 배경을 다시 쓸 때 기본 카메라 방향을 바꿉니다.
+
+| 동사 | 내용 | 값 |
+| --- | --- | --- |
+| `pick` / `place` | 가구·바닥·냉장고에서 집기 / 내려놓기 | `prop` / `prop`, `on` \| `to` |
+| `eat` / `drink` | 한 입씩 줄어들며 먹기 / 마시기 | `prop`, `bites`, `finish` |
+| `toss` / `knock` | 던지고 받기 / 쳐서 떨어뜨리기 | `target`, `prop` / `prop` |
+| `sit` / `stand` / `lie` / `lean` | 앉기 / 일어나기 / 눕기 / 기대기 | `on`, `seat` |
+| `open` / `close` | 문·냉장고·뚜껑 | `prop` |
+| `shove` / `pull` | 물건 밀기 / 당기기 | `prop`, `to` |
+| `carry` / `setdown` | 구비 안아 들기 / 내려놓기 | `target` |
+| `slip` | 밟고 미끄러져 넘어지기 | `prop`, `slow` |
+| `enter` | 문으로 다른 배경에 들어가기 | `gate` |
+| `state` | 오염·젖음·땀·눈물 등 11가지 값 | `set {이름: 0~1}`, `blend`, `prop` |
+| `effect` | 먼지·물·연기·별·부스러기 | `kind`, `prop`, `power` |
+| `slowmo` / `freeze` | 느리게 / 순간 정지 | `duration`, `rate` |
+
+예: `scenes/world/*.plan.json`. 접촉·관통 검사: `node tools/interaction_check.mjs <장면.json>`
+
 ### 공통 규칙
 
 - 접촉 지점은 상대 MASTER 의 형상에서 계산합니다(입·머리·몸·손). 입이 닿는 거리와 공이 멈추는 곳은 엔진으로 미리 계산합니다.
@@ -131,9 +161,11 @@ node tools/interaction_check.mjs <장면.json...>   # 관통·접촉·순간이�
 ## 한계
 
 - 기획 문장 변환: 뉴비·구비와 정해진 물건·동작 낱말만 이해합니다. 시작 위치, 배경(집 마당), 던지는 곳은 기본값입니다.
-- 길 피하기는 경유점 하나, 계획 시점의 위치만 봅니다. 가구는 피하지 않습니다(`tools/validate2.mjs` 로 검사).
+- `world` 가 없는 장면의 길 피하기는 경유점 하나, 계획 시점의 위치만 보고 가구는 피하지 않습니다(`tools/validate2.mjs` 로 검사). `world` 장면은 가구를 돌아갑니다.
+- 슬로모션이 있으면 편집기의 시각은 장면 시간, CUT 구간은 화면 시간입니다.
 - 시선은 날아가는 소품을 따라가지 않고 떨어질 곳을 봅니다.
 - 카메라의 가림 계산은 캐릭터·소품 상자와 배경 삼각형 표본으로 합니다. 모든 픽셀을 보지는 않습니다.
+- 부피가 큰 머리카락·귀는 안거나 먹을 때 얼굴에 살짝 겹칠 수 있습니다(부드러운 부위라 막지 않음).
 - 고개만 따로 돌리지 않고 몸 방향을 돌립니다. 등을 완전히 돌린 상태는 해결하지 않습니다.
 - 미리보기에서 위치를 바꾸면 이동 경로·자동 카메라를 다시 계산하지 않습니다(다시 만들려면 계획을 고쳐 컴파일).
 

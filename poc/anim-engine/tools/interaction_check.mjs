@@ -4,12 +4,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { createEvaluator } from '../engine/stage.mjs';
 import { loadAssets } from '../engine/assets.mjs';
+import { solidBoxes } from '../engine/world.mjs';
 
 const args = process.argv.slice(2);
 const at = args.indexOf('--json');
 const out = at >= 0 ? args.splice(at, 2)[1] : null;
 // ball: 공 표면이 몸에 파고든 깊이(입·손으로 살짝 누르는 4cm 까지만 의도한 접촉으로 본다)
-const LIMIT = { penetration: 0.08, ball: 0.04, propStep: 0.12, contact: 0.12, arrival: 0.15 };
+const LIMIT = { penetration: 0.08, ball: 0.04, propStep: 0.12, contact: 0.12, arrival: 0.15, furniture: 0.12, held: 0.06 };
 const BALLS = new Set(['ball']);
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const all = {};
@@ -18,7 +19,7 @@ for (const file of args) {
   const scene = JSON.parse(readFileSync(file, 'utf8'));
   const { masters, registry } = loadAssets(scene);
   const ev = createEvaluator(scene, masters, registry);
-  const fps = scene.meta.fps, total = Math.round(scene.meta.duration * fps);
+  const fps = scene.meta.fps, total = ev.frames; // 슬로모션이 있으면 화면 시간
   const events = scene.events ?? [];
   const boxes = {}; // 캐릭터별 부위 상자(관절 좌표계)
   for (const [id, c] of Object.entries(ev.chars)) {
@@ -30,10 +31,14 @@ for (const file of args) {
   /** 점이 상자 안으로 들어간 깊이(m) */
   const depth = (v, b) => { const d = Math.min(...[0, 1, 2].map((i) => Math.min(v.getComponent(i) - b.lo[i], b.hi[i] - v.getComponent(i)))); return d > 0 ? d : 0; };
   /** 상호작용 중인 손·팔은 닿는 것이 정상이다 */
-  const touching = (t) => events.some((e) => ['pet', 'hug', 'push', 'handover', 'take'].includes(e.type) && t >= e.t - 1.2 && t <= (e.until ?? e.t + 0.8) + 0.3);
+  const touching = (t) => events.some((e) => ['pet', 'hug', 'push', 'handover', 'take', 'carry', 'setdown'].includes(e.type) && t >= e.t - 1.2 && t <= (e.until ?? e.t + 0.8) + 0.3);
   const ARM = /^(hand|forearm|upperarm)/;
 
   const res = { penetration: { max: 0, at: null, pair: null, frames: 0 }, pairs: {}, propOverlap: { max: 0, at: null, pair: null }, ballOverlap: { max: 0, at: null, pair: null }, propStep: { max: 0, at: null }, attachOverlap: [], contact: [], arrival: [] };
+  // scene.world: 가구에 몸통·머리가 파고들지 않는가(앉거나 누운 가구와 여닫는 문은 빼고), 손에 든 물건이 손에서 떨어져 있지 않은가
+  Object.assign(res, { furniture: { max: 0, at: null, pair: null }, held: { max: 0, at: null, pair: null } });
+  const used = new Set(events.filter((e) => ['sit', 'lie', 'lean', 'chair'].includes(e.type)).map((e) => e.on ?? e.prop));
+  const solids = scene.world ? solidBoxes((ev.background?.placements ?? []).filter((p) => !used.has(p.id) && !/door/.test(p.asset) && !(scene.props ?? []).some((q) => q.id === p.id && q.track?.length)), registry) : [];
   let prev = null;
   for (let f = 0; f < total; f++) {
     const fr = ev.frame(f), t = f / fps;
@@ -63,7 +68,7 @@ for (const file of args) {
     }
     if (worst > LIMIT.penetration) res.penetration.frames++;
     for (const [id, p] of Object.entries(fr.props)) {
-      if (p.visible === false) continue;
+      if (p.visible === false || !scene.props.find((x) => x.id === id)?.asset) continue; // 배경에 놓인 가구는 furniture 에서 본다
       if (prev?.props[id] && prev.props[id].visible !== false) {
         const mid = (q) => new Vector3(0, registry.props[scene.props.find((x) => x.id === id).asset].size[1] / 2, 0).applyQuaternion(new Quaternion(...q.q)).add(new Vector3(...q.p)); // 눈에 보이는 것은 중심의 이동
         const step = BALLS.has(scene.props.find((x) => x.id === id).asset) ? mid(p).distanceTo(mid(prev.props[id])) : new Vector3(...p.p).distanceTo(new Vector3(...prev.props[id].p));
@@ -74,7 +79,7 @@ for (const file of args) {
       }
       // 소품이 몸에 파묻히는지. 중심은 회전을 반영해 계산한다(구른 공은 원점이 돌아가 있다)
       const asset = scene.props.find((x) => x.id === id)?.asset;
-      if (!asset || p.p[1] < -0.5) continue;
+      if (!asset || p.p[1] < -0.5 || /door$/.test(asset)) continue; // 문은 지나가는 곳이라 문틀 가운데가 몸과 겹친다
       const h = registry.props[asset].size[1], ball = BALLS.has(asset);
       if (!ball && (p.attach || p.p[1] > 0.4)) continue;
       const center = new Vector3(0, h / 2, 0).applyQuaternion(new Quaternion(...p.q)).add(new Vector3(...p.p));
@@ -88,6 +93,23 @@ for (const file of args) {
         const d = ball ? (inside > 0 ? h / 2 + inside : Math.max(0, h / 2 - v.distanceTo(near))) : inside;
         const slot = ball ? 'ballOverlap' : 'propOverlap';
         if (d > res[slot].max) res[slot] = { max: d, at: r3(t), pair: `${id} in ${actor}.${b.name}` };
+      }
+    }
+    if (scene.world) for (const actor of ids) {
+      const parts = boxes[actor].filter((b) => /^(torso|head|body|pelvis)$/.test(b.name));
+      for (const b of parts) for (const q of b.points) {
+        const v = new Vector3(...q).applyMatrix4(fr.actors[actor].world[b.joint]);
+        for (const s of solids) { const d = depth(v, s); if (d > res.furniture.max) res.furniture = { max: r3(d), at: r3(t), pair: `${actor}.${b.name} in ${s.id}` }; }
+      }
+      const c = ev.chars[actor];
+      for (const [id, p] of Object.entries(fr.props)) {
+        if (p.visible === false || p.attach?.actor !== actor || !/^hand_/.test(p.attach.at ?? 'hand_R')) continue;
+        if (scene.props.find((x) => x.id === id).track.some((e) => e.attach?.actor === actor && t >= e.t0 - 1e-6 && t < e.t0 + 0.25)) continue; // 막 쥐거나 손을 바꾸는 순간은 따라붙는 중
+        const info = registry.props[scene.props.find((x) => x.id === id).asset], side = (p.attach.at ?? 'hand_R').slice(-1);
+        const hand = c.anchors.hand[side].clone().applyMatrix4(fr.actors[actor].world[`${c.master.prefix}_j_wrist_${side}`]);
+        const v = hand.sub(new Vector3(...p.p)).applyQuaternion(new Quaternion(...p.q).invert()), n = v.clone().set(...[0, 1, 2].map((k) => Math.min(info.bounds[1][k], Math.max(info.bounds[0][k], v.getComponent(k)))));
+        const gap = v.distanceTo(n);
+        if (gap > res.held.max) res.held = { max: r3(gap), at: r3(t), pair: `${id} - ${actor}.${side}` };
       }
     }
     prev = fr;
@@ -132,11 +154,14 @@ for (const file of args) {
   for (const a of scene.actors) {
     const moves = a.clips.filter((x) => x.to && (x.action === 'walk' || x.action === 'run'));
     // 꺾어 가는 길은 마지막 구간만 본다(이어지는 구간의 중간점은 목적지가 아니다)
-    for (const c of moves.filter((x) => !moves.some((y) => y !== x && Math.abs(y.t0 - x.t1) < 0.02))) {
+    // scene.world: 문을 지나거나 곧바로 앉을 때는 멈추지 않고 이어 걷는다
+    const goesOn = (x) => scene.world && (a.clips.some((y) => y !== x && y.to && y.t0 > x.t1 - 0.6 && y.t0 < x.t1 + 0.02) || a.warps?.some((w) => w.t > x.t1 - 0.6 && w.t < x.t1 + 0.6));
+    for (const c of moves.filter((x) => !moves.some((y) => y !== x && Math.abs(y.t0 - x.t1) < 0.02) && !goesOn(x))) {
       const root = (f) => { const st = ev.frame(f).actors[a.id]; return new Vector3().setFromMatrixPosition(st.world[`${ev.chars[a.id].master.prefix}_j_root`]); };
       const due = Math.min(total - 1, Math.round(c.t1 * fps));
       let f = due;
       const far = (g) => Math.hypot(root(g).x - c.to[0], root(g).z - c.to[1]);
+      if (scene.world && [...Array(Math.round(fps * 0.4))].some((_, k) => far(Math.max(0, due - k)) <= 0.08)) { res.arrival.push({ actor: a.id, due: r3(c.t1), late: 0 }); continue; } // 도착해서 곧바로 앉거나 문을 지난다
       while (f < total - 1 && far(f) > 0.08) f++;
       res.arrival.push({ actor: a.id, due: r3(c.t1), late: r3((f - due) / fps) });
     }
@@ -147,11 +172,13 @@ for (const file of args) {
     res.propOverlap.max > LIMIT.penetration && 'propOverlap',
     res.ballOverlap.max > LIMIT.ball && 'ballOverlap',
     res.propStep.max > LIMIT.propStep && 'propStep',
+    res.furniture.max > LIMIT.furniture && 'furniture',
+    res.held.max > LIMIT.held && 'held',
     res.attachOverlap.length && 'attachOverlap',
     res.contact.some((c) => c.gap > LIMIT.contact) && 'contact',
     res.arrival.some((c) => c.late > LIMIT.arrival) && 'arrival',
   ].filter(Boolean);
   all[scene.meta.id] = res;
-  console.log(scene.meta.id, JSON.stringify({ pen: [res.penetration.max, res.penetration.at, res.penetration.pair, res.penetration.frames], overlap: res.propOverlap, ball: res.ballOverlap, pairs: res.pairs, step: res.propStep, contact: res.contact.map((c) => c.gap), late: res.arrival.map((c) => c.late), attach: res.attachOverlap.length, fail: res.fail }));
+  console.log(scene.meta.id, JSON.stringify({ pen: [res.penetration.max, res.penetration.at, res.penetration.pair, res.penetration.frames], overlap: res.propOverlap, ...(scene.world ? { furniture: res.furniture, held: res.held } : {}), ball: res.ballOverlap, pairs: res.pairs, step: res.propStep, contact: res.contact.map((c) => c.gap), late: res.arrival.map((c) => c.late), attach: res.attachOverlap.length, fail: res.fail }));
 }
 if (out) writeFileSync(out, JSON.stringify({ limit: LIMIT, scenes: all }, null, 1));

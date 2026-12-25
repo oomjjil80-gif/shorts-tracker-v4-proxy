@@ -62,6 +62,7 @@ test('worker count follows CPU and memory; the quote never promises zero cost', 
   assert.equal(renderWorkers({ ANIM3D_RENDER_WORKERS: '4' }, { cpus: 8, availableMb: 2000 }).workers, 1)
   assert.equal(renderWorkers({}, { cpus: 2, availableMb: 900 }).enough, false)
   assert.ok(anim3dQuote(600).usd >= 0.01)
+  assert.ok(anim3dQuote(600, true).seconds > anim3dQuote(600).seconds)
 })
 
 test('existing workers never claim a 3D job and a 3D worker takes other jobs first', async () => {

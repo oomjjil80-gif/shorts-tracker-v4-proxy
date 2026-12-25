@@ -1,6 +1,8 @@
-"""배경 MASTER 6종 · 소품 MASTER 30종 생성기 (자체 절차적 디자인, 외부 자산 없음).
+"""배경·소품 MASTER 생성기 (자체 절차적 디자인, 외부 자산 없음).
 
-실행: python build_env.py <assets 디렉터리>
+실행: python build_env.py <assets 디렉터리>            등록부에 없는 것만 만든다(이미 있는 파일은 다시 쓰지 않는다)
+      python build_env.py --remake a,b <assets 디렉터리>  이름을 준 것만 다시 만든다(1.1.0 추가분만)
+추가분(소품·배경·문·앞벽)은 env_more.py 에 있다.
 출력: env/props/<key>.glb, env/bg/<key>.glb, env/registry.json
 좌표는 glTF(Y-up, +Z 정면, 미터). Blender(Z-up)로 변환해 만들고 glTF 로 내보낸다.
 """
@@ -877,9 +879,9 @@ BACKGROUNDS = {
                                  place("toilet", "toilet", 0.8, -1.75), place("bath_door", "bath_door", 1.9, -2.08)]),
 }
 
-registry = {"schema": "globloani.env/1", "version": VERSION, "props": {}, "backgrounds": {}}
 
-for key, name, fn, meta in PROPS:
+
+def prop_entry(key, name, fn, meta):
     m = Model(key)
     fn(m)
     nodes = [n for n in m.nodes if n]
@@ -888,32 +890,69 @@ for key, name, fn, meta in PROPS:
     if openable:
         openable = dict(openable, pivot=list(m.nodes[openable["node"]]))
     collision = meta.get("collision")
-    registry["props"][key] = dict(
-        id=f"GA-PROP-{key.upper()}", version=VERSION, name=name, glb=f"env/props/{key}.glb", root=f"P_{key}",
+    return dict(
+        id=f"GA-PROP-{key.upper()}", version=meta.get("version", VERSION), name=name, glb=f"env/props/{key}.glb", root=f"P_{key}",
         size=[round(info["max"][i] - info["min"][i], 4) for i in range(3)], bounds=[info["min"], info["max"]],
         pivot="floor-center", materials=info["materials"],
         collision=collision if collision is not None else [[info["min"], info["max"]]],
         grip=meta.get("grip"), use=meta.get("use"), openable=openable, movable=meta.get("movable", True),
-        nodes=nodes, nodePivots={n: list(m.nodes[n]) for n in nodes}, triangles=info["triangles"], bytes=info["bytes"])
+        nodes=nodes, nodePivots={n: list(m.nodes[n]) for n in nodes}, triangles=info["triangles"], bytes=info["bytes"],
+        **{k: meta[k] for k in ("light", "pendulum") if k in meta})
 
-for key, b in BACKGROUNDS.items():
+
+def background_entry(key, b):
     m = Model(key)
     b["build"](m)
     info = m.export(os.path.join(OUT, "bg", key + ".glb"), f"BG_{key}")
-    wall_planes = [] if b.get("outdoor") else [
+    wall_planes = b.get("walls") if b.get("outdoor") or b.get("walls") else [
         {"node": "wall_back", "point": [0, 0, BACK], "normal": [0, 0, 1]},
         {"node": "wall_left", "point": [-HALF, 0, 0], "normal": [1, 0, 0]},
         {"node": "wall_right", "point": [HALF, 0, 0], "normal": [-1, 0, 0]}]
-    registry["backgrounds"][key] = {
-        "id": f"GA-BG-{key.upper()}", "version": VERSION, "name": b["name"], "status": "임시 디자인(사용자 검수 전)",
+    return {
+        "id": f"GA-BG-{key.upper()}", "version": b.get("version", VERSION), "name": b["name"], "status": "임시 디자인(사용자 검수 전)",
         "glb": f"env/bg/{key}.glb", "root": f"BG_{key}", "sky": b["sky"], "ambient": AMB, "sun": SUN,
         "walk": b["walk"], "walls": wall_planes,
-        "camera": {"azimuth": [-55, 55], "elevation": [2, 32], "maxDistance": 14},
+        "camera": {"azimuth": b.get("azimuth", [-55, 55]), "elevation": [2, 32], "maxDistance": 14, **b.get("camera", {})},
         "doors": b["doors"], "paths": b["paths"], "slots": b["slots"], "placements": b["placements"],
-        "triangles": info["triangles"], "bytes": info["bytes"]}
+        "triangles": info["triangles"], "bytes": info["bytes"], **({"occluders": m.occ} if hasattr(m, "occ") else {}),
+        **{k: b[k] for k in ("outdoor", "areas", "gates", "lights") if k in b and b.get("version")}}
 
-with open(os.path.join(OUT, "registry.json"), "w") as fh:
-    json.dump(registry, fh, ensure_ascii=False, separators=(",", ":"))
-print("props", len(registry["props"]), "backgrounds", len(registry["backgrounds"]),
-      "tris", sum(p["triangles"] for p in registry["props"].values()),
-      "bytes", sum(p["bytes"] for p in registry["props"].values()) + sum(b["bytes"] for b in registry["backgrounds"].values()))
+
+def main():
+    sys.modules["build_env"] = sys.modules[__name__]  # env_more 가 이 파일의 도구를 가져다 쓴다
+    from env_more import EXTRA, FRONTS, MORE_BACKGROUNDS, V
+    remake = set(sys.argv[sys.argv.index("--remake") + 1].split(",")) if "--remake" in sys.argv else set()
+    path = os.path.join(OUT, "registry.json")
+    registry = json.load(open(path)) if os.path.exists(path) else {"schema": "globloani.env/1", "version": VERSION, "props": {}, "backgrounds": {}}
+    locked = {k for part in ("props", "backgrounds") for k, v in registry[part].items() if v["version"] == VERSION}
+    if remake & locked:
+        sys.exit(f"1.0.0 MASTER 는 다시 만들지 않습니다: {sorted(remake & locked)}")
+    made = []
+    for key, name, fn, meta in PROPS:
+        if key not in registry["props"] or key in remake:
+            registry["props"][key] = prop_entry(key, name, fn, meta)
+            made.append(key)
+    for key, b in {**BACKGROUNDS, **MORE_BACKGROUNDS}.items():
+        if key not in registry["backgrounds"] or key in remake:
+            registry["backgrounds"][key] = background_entry(key, b)
+            made.append(key)
+    # 1.0.0 배경에 덧붙이는 정보. 원래 항목은 그대로 두고 more 안에만 넣는다
+    for key, more in EXTRA.items():
+        more = dict(more)
+        if key in FRONTS:
+            glb = f"env/bg/{key}_front.glb"
+            if not os.path.exists(os.path.join(OUT, "bg", f"{key}_front.glb")) or f"{key}_front" in remake:
+                m = Model(f"{key}_front")
+                FRONTS[key](m)
+                m.export(os.path.join(OUT, "bg", f"{key}_front.glb"), f"BG_{key}")
+                made.append(f"{key}_front")
+            more.update(front=glb, walls=[{"node": "wall_front", "point": [0, 0, FRONT], "normal": [0, 0, -1]}], azimuth=[-180, 180])
+        registry["backgrounds"][key]["more"] = more
+    registry["version"] = V
+    with open(path, "w") as fh:
+        json.dump(registry, fh, ensure_ascii=False, separators=(",", ":"))
+    print("새로 만든 것", len(made), made, "| 소품", len(registry["props"]), "배경", len(registry["backgrounds"]))
+
+
+if __name__ == "__main__":
+    main()
