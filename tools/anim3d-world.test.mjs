@@ -4,13 +4,14 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { Quaternion, Vector3 } from 'three'
-import { blendFrames, floorBlocks, isOpen, nearestOpen, outputSeconds, route, SEASONS, solidBoxes, stateAt, STATES, timeMap, TIMES, WEATHERS } from '../lib/anim3d/engine/world.mjs'
+import { blendFrames, floorBlocks, isOpen, lighting, nearestOpen, outputSeconds, route, SEASONS, solidBoxes, stateAt, STATES, timeMap, TIMES, WEATHERS } from '../lib/anim3d/engine/world.mjs'
 import { drips, EFFECTS } from '../lib/anim3d/engine/effects.mjs'
 import { WORLD_VERBS } from '../lib/anim3d/engine/interact.mjs'
 import { compile, VERB_PARAMS, VERBS } from '../lib/anim3d/engine/director.mjs'
 import { createEvaluator } from '../lib/anim3d/engine/stage.mjs'
 import { loadAssets } from '../lib/anim3d/engine/assets.mjs'
 import { buildProject, engineVersion } from '../lib/anim3d/project.mjs'
+import { loadStudio, studioLight, thingSurface } from '../lib/anim3d/three/studio.js'
 
 const ASSETS = fileURLToPath(new URL('../poc/anim-engine/assets', import.meta.url)), V = '1.5.0-rc1'
 const has = existsSync(`${ASSETS}/masters-${V}/masters.json`) && Boolean(JSON.parse(readFileSync(`${ASSETS}/env/registry.json`, 'utf8')).props.hamburger)
@@ -107,4 +108,18 @@ test('the studio look keeps the eating hand out of the head and leaves other loo
   assert.ok(plain.z < 0.24) // 이전 화면은 그대로(손이 머리 안)
   assert.ok(studio.z > 0.24 + 0.12, `손이 얼굴에 너무 가깝다 ${studio.z}`)
   assert.ok(make({ look: 'cinema' }).errors.length)
+})
+
+test('the studio light keeps the baked day and follows time, weather and lamps', async () => {
+  const probe = (outdoor) => ({ outdoor, keyDir: [-0.4, 0.68, 0.6], light: { key: { color: [1, 0.96, 0.9], power: 3 } } }), at = (outdoor, world) => studioLight(lighting(outdoor, world), probe(outdoor), world)
+  for (const outdoor of [false, true]) {
+    const day = at(outdoor, { time: 'day' }), night = at(outdoor, { time: 'night' })
+    assert.ok(day.day.every((v) => Math.abs(v - 1) < 1e-6) && day.lamp === 0) // 낮은 구운 그대로
+    assert.ok(night.power < day.power * 0.5 && night.day.every((v) => v < 0.3))
+  }
+  assert.ok(at(false, { time: 'night' }).lamp > 1 && at(false, { time: 'night', lights: 'off' }).lamp === 0)
+  assert.ok(at(true, { time: 'night' }).lamps > 0) // 가로등은 실시간 등불이 맡는다
+  assert.ok(at(true, { weather: 'rain' }).power < at(true, {}).power * 0.6)
+  assert.deepEqual([thingSurface('#a9d672', 0.95), thingSurface('#63b06a', 0.85), thingSurface('#fde8c8', 0.9), thingSurface('#20303f', 0.08, 'car'), thingSurface('#ffb3a7', 0.9, 'bed')], ['lawn', 'bush', 'wall', 'gloss', 'linen'])
+  assert.equal(await loadStudio({ background: { zones: [{ id: 'a' }] }, registry: { backgrounds: { a: {} } } }), null) // 구운 자료가 없으면 기존 화면
 })
