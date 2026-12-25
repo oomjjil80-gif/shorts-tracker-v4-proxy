@@ -178,3 +178,17 @@ node tools/flow_video.mjs out/v3/noob_motion_before_after.mp4 work/v2/before  # 
 node tools/review_check.mjs out/v4/review_after.json
 node tools/flow_video.mjs out/v4/noob_walk_run_sit_stand_before_after.mp4 work/v2/before2/poc/anim-engine 1.3.0-rc1 1.3.0-rc1 all review_scenes
 ```
+
+## 캐릭터 9종과 동작 등급
+
+- 인간형 6종과 청소로봇은 같은 16관절을, 검은 구비는 구비의 관절·표정·동작을 그대로 씁니다. 형상과 생성 코드는 비공개입니다.
+- 청소로봇: `engine/robot.mjs`. 행동 `drive`(normal·sudden·reverse) `clean` `ride` `dismount`, 동작 `spin` `brake` `crash` `charge` `lowbattery` `broken`
+- 모두가 쓰는 행동: `pursue`(쫓고 쫓기기) `flee` `bump`(충돌·반동)
+- `action` 제어: `speed`(배속) `intensity`(상체 동작 크기) `repeat` `fade`(전환 초) `expression`(함께 짓는 표정)
+- 쓰러져 끝나는 동작은 누운 자세를 유지하고, 다음 행동 전에 누운 방향에 맞춰 스스로 일어납니다.
+- 등급: PASS 는 AI·연출이 자유롭게, WARNING 은 사람이 고를 때만(`allowWarning: true`), FAIL 은 쓰지 못합니다. 등급표는 비공개 자산 `env/motion_quality.json` 입니다.
+
+```bash
+node tools/motions/check.mjs <버전> <캐릭터> all <결과>/<캐릭터>@<버전>.json
+node tools/motions/grade.mjs <결과> assets/env/motion_quality.json
+```
