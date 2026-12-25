@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { Quaternion, Vector3 } from 'three'
 import { blendFrames, floorBlocks, isOpen, nearestOpen, outputSeconds, route, SEASONS, solidBoxes, stateAt, STATES, timeMap, TIMES, WEATHERS } from '../lib/anim3d/engine/world.mjs'
 import { drips, EFFECTS } from '../lib/anim3d/engine/effects.mjs'
 import { WORLD_VERBS } from '../lib/anim3d/engine/interact.mjs'
@@ -92,4 +93,18 @@ test('a plan with a world becomes a project whose cuts cover the slowed length',
   assert.equal(cuts.at(-1).to, frames - 1)
   for (let i = 1; i < cuts.length; i++) assert.equal(cuts[i].from, cuts[i - 1].to + 1)
   assert.equal(new Set(cuts.map((c) => c.warn).filter(Boolean)).size, 0)
+})
+
+test('the studio look keeps the eating hand out of the head and leaves other looks unchanged', { skip: !has || !JSON.parse(readFileSync(`${ASSETS}/env/registry.json`, 'utf8')).props.pizza_slice?.slot }, () => {
+  const assets = loadAssets({ actors: [{ master: `x@${V}` }] }), { grip, slot } = assets.registry.props.pizza_slice
+  const make = (world) => {
+    const made = compile({ schema: 'globloani.director/1', meta: { id: 'slot', fps: 24 }, background: 'living_room', world, actors: [{ id: 'n', master: `GA-CHAR-NOOB@${V}`, pos: [0, 0], yaw: 0 }], props: [{ id: 'p', asset: 'pizza_slice', heldBy: { actor: 'n' } }], timeline: [{ actor: 'n', do: 'eat', prop: 'p', bites: 1 }] }, assets)
+    if (!made.scene) return made
+    const { p, q } = createEvaluator(made.scene, assets.masters, assets.registry).frame(10).props.p
+    return new Vector3(...(world.look ? slot.grip : grip)).applyQuaternion(new Quaternion(...q)).add(new Vector3(...p)) // 입에 문 순간 손이 잡은 자리
+  }
+  const plain = make({}), studio = make({ look: 'studio' })
+  assert.ok(plain.z < 0.24) // 이전 화면은 그대로(손이 머리 안)
+  assert.ok(studio.z > 0.24 + 0.12, `손이 얼굴에 너무 가깝다 ${studio.z}`)
+  assert.ok(make({ look: 'cinema' }).errors.length)
 })
