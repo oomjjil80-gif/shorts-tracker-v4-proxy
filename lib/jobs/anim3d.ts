@@ -46,7 +46,7 @@ export function anim3dAllowed(ws: string, env: Env = process.env) {
   const list = (env.ANIM3D_WORKSPACES ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[0-9a-f]{16,64}$/.test(x))
   return list.length ? list.some((x) => ws.startsWith(x)) : anim3dState(env).mode !== 'on' && !env.RAILWAY_ENVIRONMENT_NAME // 인터넷에 열린 시험 서버도 목록이 있어야 한다
 }
-const masterVersion = (env: Env = process.env) => env.ANIM3D_MASTER_VERSION || '1.7.0-rc1'
+const masterVersion = (env: Env = process.env) => env.ANIM3D_MASTER_VERSION || '1.8.0-rc2'
 
 // ── 비공개 자산 ─────────────────────────────────────────────────────
 const inside = (dir: string, path: string) => { const full = resolve(dir, path); if (!full.startsWith(resolve(dir) + sep)) throw new Error('자산 경로가 올바르지 않습니다'); return full }

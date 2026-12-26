@@ -11,7 +11,7 @@ import { assetFilePath } from '../lib/jobs/anim3d.js'
 
 const [dir, pack, flag] = process.argv.slice(2)
 if (!dir || !/^[\w.-]{1,60}$/.test(pack || '')) { console.error('사용법: tsx tools/anim3d-assets.ts <자산 폴더> <묶음 이름> [--upload]'); process.exit(2) }
-const version = process.env.ANIM3D_MASTER_VERSION || '1.7.0-rc1'
+const version = process.env.ANIM3D_MASTER_VERSION || '1.8.0-rc2'
 const TYPES: Record<string, string> = { '.glb': 'model/gltf-binary', '.json': 'application/json', '.png': 'image/png', '.e5': 'application/octet-stream', '.f16': 'application/octet-stream' } // e5·f16: 구운 조명
 const list = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(join(d, e.name)) : [join(d, e.name)]))
 // 렌더에 쓰는 것만: 등록 목록이 가리키는 배경·소품·구운 조명 폴더, 바탕 결, 동작, 그리고 이 버전의 MASTER. 옛 조명·옛 목록은 올리지 않는다

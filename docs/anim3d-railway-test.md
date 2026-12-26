@@ -7,7 +7,7 @@
 비공개 R2 에 **시험 전용 버킷**을 새로 만든다(예: `tracker-anim3d-test`, 공개 접근 끔). 운영 버킷은 쓰지 않는다.
 열쇠(API 토큰)는 그 버킷 하나에만 읽기·쓰기를 준다. 자산은 약 336MB, CUT·최종 영상까지 0.5GB 안쪽이다.
 
-    ANIM3D_TEST_UPLOAD=yes R2_…  tsx tools/anim3d-assets.ts poc/anim-engine/assets test-1.7.0-rc1 --upload
+    ANIM3D_TEST_UPLOAD=yes R2_…  tsx tools/anim3d-assets.ts poc/anim-engine/assets test-1.8.0-rc2 --upload
 
 끊기면 같은 명령을 다시 실행한다. 이미 올라간 파일은 보내지 않는다. `test-` 로 시작하는 묶음은 운영(`ANIM3D_MODE=on`)에서 쓸 수 없다.
 
@@ -29,7 +29,7 @@ API·Worker 공통 변수:
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `R2_ENDPOINT` `R2_BUCKET` `R2_ACCESS_KEY_ID` `R2_SECRET_ACCESS_KEY` | 시험 버킷 |
 | `ANIM3D_MODE` | `test` (환경 이름이 `production` 이면 켜지지 않는다) |
-| `ANIM3D_ASSETS_PACK` | `test-1.7.0-rc1` |
+| `ANIM3D_ASSETS_PACK` | `test-1.8.0-rc2` |
 | `RAILPACK_DEPLOY_APT_PACKAGES` | `libnss3 libnspr4 libexpat1 mesa-vulkan-drivers` (Chromium 이 실제로 부르는 라이브러리 + 소프트웨어 GPU) |
 | `TRENDING_COLLECT` | `off` |
 
@@ -52,7 +52,7 @@ Worker 만: `ANIM3D_WORKER=on`, `ANIM3D_RENDER_WORKERS=1`, `WORKER_RUN_STARTUP_O
 
 - 시간·CPU·최대 메모리: 화면의 `실제:` 줄(Worker 가 프로세스에서 잰 값).
 - 실제 사용량: Railway → Usage 에서 `anim3d-test` 의 메모리·CPU·전송. 화면의 금액은 공개 단가로 계산한 값이고 청구액이 아니다.
-- 저장·접근 점검(읽기 전용): `ANIM3D_ASSETS_PACK=test-1.7.0-rc1 tsx tools/anim3d-r2-check.ts <시험 API 주소> <연결 키 파일>`
+- 저장·접근 점검(읽기 전용): `ANIM3D_ASSETS_PACK=test-1.8.0-rc2 tsx tools/anim3d-r2-check.ts <시험 API 주소> <연결 키 파일>`
 - 새 기기 복원: 다른 브라우저(또는 시크릿 창)에서 같은 주소를 열고 연결 키를 넣어 프로젝트를 불러온다.
 
 ## 6. 예상 비용

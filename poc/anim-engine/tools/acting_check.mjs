@@ -80,7 +80,7 @@ function surface(master, world, p) {
 
 if (process.argv[1]?.endsWith('acting_check.mjs')) {
   const args = process.argv.slice(2), opt = (n, d) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args.splice(i, 2)[1]; };
-  const key = opt('sweep'), acting = opt('acting', 'full'), version = opt('master', '1.7.0-rc1');
+  const key = opt('sweep'), acting = opt('acting', 'full'), version = opt('master', '1.8.0-rc2');
   if (key) {
     const { CHAR_KEY } = await import('../../../lib/anim3d/engine/stage.mjs'), id = Object.keys(CHAR_KEY).find((k) => CHAR_KEY[k] === key), master = `${id}@${version}`;
     const base = (clips, dur) => ({ schema: 'globloani.scene/1', meta: { id: 's', motion: 2, fps: 30, duration: dur, width: 540, height: 960 }, background: 'park', world: { look: 'cinema', acting }, environment: {}, camera: { shots: [{ t0: 0, t1: dur, preset: 'follow', subjects: ['a'] }] }, actors: [{ id: 'a', master, start: { pos: [0, 0], yaw: 0 }, clips }], props: [] });
