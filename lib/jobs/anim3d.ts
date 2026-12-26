@@ -152,7 +152,8 @@ export const isQuality = (x: unknown): x is Anim3dQuality => typeof x === 'strin
 export function anim3dQuote(frames: number, world = false, studio = false, o: { quality?: Anim3dQuality; allFrames?: number; software?: boolean } = {}) {
   const quality = o.quality ?? 'final', q = QUALITY[quality], m = FINAL[studio ? 'studio' : world ? 'world' : 'plain'], all = o.allFrames ?? frames
   const seconds = frames ? Math.ceil(m.startup + frames * m.perFrame * q.time * (o.software ? SOFTWARE_SLOWER : 1)) : 5
-  const cores = round(m.cores * q.cpu, 1), memoryGb = round(m.gb * q.memory, 2), storageMb = Math.ceil((m.mb20s * q.bytes * all) / 600), transferMb = Math.ceil((storageMb * frames) / Math.max(1, all)) + storageMb // 저장소로 보내고 휴대폰으로 받는다
+  const cores = round(m.cores * q.cpu, 1), memoryGb = round(m.gb * q.memory, 2), cutsMb = Math.ceil((m.mb20s * q.bytes * all) / 600), project = quality === 'preview' ? 0 : cutsMb + 8 // 적용한 프로젝트(CUT 영상+최종 MP4)
+  const storageMb = cutsMb + project * 2, transferMb = Math.ceil((cutsMb * 2 * frames) / Math.max(1, all)) + project * 3 // 저장소로 보내고 휴대폰으로 받고, 기존 클라우드 저장이 프로젝트 전체를 세 번쯤 올린다(실측 한 번 54MB, 최근 두 벌 보관)
   const serverUsd = usage(seconds * cores, seconds * memoryGb), transferUsd = (transferMb / 1024) * TRANSFER_GB, storageUsdPerMonth = (storageMb / 1024) * STORE_GB_MONTH
   const usd = Math.max(0.01, Math.ceil((serverUsd + transferUsd) * 100) / 100)
   return {
