@@ -60,10 +60,10 @@ export function actingReport(scene, { masters, registry }, step = 1) {
     if (!EVENT[e.type] || e.fail) continue;
     const f = Math.min(ev.frames - 1, Math.round(e.t * fps)), who = e.from ?? e.actor, me = ev.chars[who];
     if (!me?.anchors.joint('wrist_R')) continue;
-    const st = ev.actor(who, f), hands = ['L', 'R'].map((s) => me.anchors.hand[s].clone().applyMatrix4(st.world[`${me.master.prefix}_j_wrist_${s}`]));
+    const st = ev.actor(who, f), at = (e.type === 'clap' || e.type === 'pet' || e.type === 'handshake') && me.anchors.palm ? 'palm' : 'hand', hands = ['L', 'R'].map((s) => me.anchors[at][s].clone().applyMatrix4(st.world[`${me.master.prefix}_j_wrist_${s}`]));
     let d = null;
     if (e.type === 'clap') d = hands[0].distanceTo(hands[1]);
-    else if (e.type === 'handshake') { const o = ev.chars[e.to], so = ev.actor(e.to, f); d = Math.min(...['L', 'R'].flatMap((s) => hands.map((h) => o.anchors.hand[s].clone().applyMatrix4(so.world[`${o.master.prefix}_j_wrist_${s}`]).distanceTo(h)))); }
+    else if (e.type === 'handshake') { const o = ev.chars[e.to], so = ev.actor(e.to, f); d = Math.min(...['L', 'R'].flatMap((s) => hands.map((h) => (o.anchors.palm ?? o.anchors.hand)[s].clone().applyMatrix4(so.world[`${o.master.prefix}_j_wrist_${s}`]).distanceTo(h)))); }
     else if (e.type === 'pet') { const o = ev.chars[e.to], so = ev.actor(e.to, f); d = Math.min(...hands.map((h) => surface(o.master, so.world, h))); }
     else if (e.prop) { const p = ev.prop(e.prop, f), i = ev.registry.props[ev.props.get(e.prop).asset], mid = V(p.center ?? [p.p[0], p.p[1] + i.size[1] / 2, p.p[2]]); d = Math.max(0, Math.min(...hands.map((h) => h.distanceTo(mid))) - Math.max(...i.size) / 2); }
     if (d !== null) touch.push({ type: e.type, t: r(e.t, 2), cm: r(d * 100) });
