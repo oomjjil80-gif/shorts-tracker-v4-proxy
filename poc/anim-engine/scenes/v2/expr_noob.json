@@ -1,0 +1,146 @@
+{
+ "schema": "globloani.scene/1",
+ "meta": {
+  "id": "expr_noob",
+  "title": "표정 MASTER 15종 (noob)",
+  "fps": 4,
+  "duration": 15,
+  "width": 360,
+  "height": 360,
+  "motion": 2
+ },
+ "background": null,
+ "environment": {
+  "background": "#dfe9f2",
+  "ambient": {
+   "color": "#e2e8f6",
+   "intensity": 0.72
+  },
+  "sun": {
+   "color": "#fffaf3",
+   "intensity": 1.75,
+   "azimuth": 24,
+   "elevation": 50
+  },
+  "ground": {
+   "color": "#d9dee6",
+   "size": 40,
+   "roughness": 0.95
+  },
+  "static": []
+ },
+ "camera": {
+  "shots": [
+   {
+    "t0": 0,
+    "t1": 15,
+    "preset": "face_closeup",
+    "subjects": [
+     "noob"
+    ],
+    "part": "head",
+    "azimuth": 0,
+    "fill": 0.74,
+    "smooth": 0
+   }
+  ]
+ },
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.1.0-rc1",
+   "start": {
+    "pos": [
+     0,
+     0
+    ],
+    "yaw": 0
+   },
+   "clips": [
+    {
+     "action": "idle",
+     "t0": 0,
+     "t1": 15
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "default",
+     "blend": 0.05
+    },
+    {
+     "t": 1,
+     "name": "smile",
+     "blend": 0.05
+    },
+    {
+     "t": 2,
+     "name": "happy",
+     "blend": 0.05
+    },
+    {
+     "t": 3,
+     "name": "surprise",
+     "blend": 0.05
+    },
+    {
+     "t": 4,
+     "name": "flustered",
+     "blend": 0.05
+    },
+    {
+     "t": 5,
+     "name": "sad",
+     "blend": 0.05
+    },
+    {
+     "t": 6,
+     "name": "cry",
+     "blend": 0.05
+    },
+    {
+     "t": 7,
+     "name": "angry",
+     "blend": 0.05
+    },
+    {
+     "t": 8,
+     "name": "sulky",
+     "blend": 0.05
+    },
+    {
+     "t": 9,
+     "name": "suspicious",
+     "blend": 0.05
+    },
+    {
+     "t": 10,
+     "name": "scared",
+     "blend": 0.05
+    },
+    {
+     "t": 11,
+     "name": "tired",
+     "blend": 0.05
+    },
+    {
+     "t": 12,
+     "name": "disappointed",
+     "blend": 0.05
+    },
+    {
+     "t": 13,
+     "name": "playful",
+     "blend": 0.05
+    },
+    {
+     "t": 14,
+     "name": "satisfied",
+     "blend": 0.05
+    }
+   ]
+  }
+ ],
+ "props": []
+}

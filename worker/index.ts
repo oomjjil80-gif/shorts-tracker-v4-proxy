@@ -7,6 +7,7 @@ import { createJobStore } from '../lib/jobs/store.js'
 import { createVercelJobBlobStore } from '../lib/jobs/blobs.js'
 import { getSourceAsset } from '../lib/sourceAssetRegistry.js'
 import { runOnce } from './runJob.js'
+import { anim3dWorker } from '../lib/jobs/anim3d.js'
 import { createBlockStore } from '../lib/jobs/blockStore.js'
 import { createBlockGate } from '../lib/jobs/blockRuntime.js'
 import { runStyleExamplesOnce } from './oneoffStyleExamples.js'
@@ -91,6 +92,7 @@ async function main() {
       console.log(`[worker ${workerId}] FINAL_VERIFY_JOB_ID skipped: ${String(e?.code || e?.message || e)}`)
     }
   }
+  const anim3d = anim3dWorker()
   const work = createWorkWait()
   const token = process.env.WORKER_WAKE_TOKEN
   const listener = token ? await listenForWorkerWake(token, work.wake) : null
@@ -112,7 +114,7 @@ async function main() {
         }
         return getSourceAsset(id) as any
       }
-      const out = await runOnce({ store, blobs, workerId, executors, resolveSourceAsset, resolveSourceFile: createBlobSourceFileResolver(blobGet as any), leaseMs: 120_000, blocks })
+      const out = await runOnce({ store, blobs, workerId, executors, resolveSourceAsset, resolveSourceFile: createBlobSourceFileResolver(blobGet as any), leaseMs: 120_000, blocks, anim3d })
       const now = Date.now()
       if (!stopping && trendKey && now >= nextTrendAt && !trendRun) {
         nextTrendAt = now + COLLECT_EVERY_MS
@@ -140,7 +142,7 @@ async function main() {
         }
         console.log(`[worker ${workerId}] job=${out.jobId} stage=${out.stage} -> ${out.outcome}${detail}`)
       } else if (!stopping) {
-        const nextClaimAt = listener ? await store.nextClaimAt(executors.map(({ stage }) => stage)) : null
+        const nextClaimAt = listener ? await store.nextClaimAt(executors.map(({ stage }) => stage), anim3d) : null
         const interval = listener ? IDLE_RECONCILE_MS : idlePollMs
         const scanAt = Math.min(now + interval, nextClaimAt ?? Infinity, nextTrendAt)
         if (!stopping) await work.wait(Math.max(pollMs, scanAt - Date.now()))

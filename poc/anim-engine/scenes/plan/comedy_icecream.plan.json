@@ -1,0 +1,202 @@
+{
+ "schema": "globloani.plan/1",
+ "meta": {
+  "id": "comedy_icecream",
+  "title": "자랑하다 뺏긴 아이스크림",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+ },
+ "background": "house_yard",
+ "cast": [
+  {
+   "id": "noob",
+   "character": "noob",
+   "pos": [
+    -0.9,
+    0.3
+   ],
+   "yaw": 55
+  },
+  {
+   "id": "gubby",
+   "character": "gubby",
+   "pos": [
+    0.8,
+    0.45
+   ],
+   "yaw": -35
+  }
+ ],
+ "props": [
+  {
+   "id": "ice",
+   "asset": "icecream",
+   "heldBy": {
+    "actor": "noob"
+   }
+  }
+ ],
+ "scenes": [
+  {
+   "id": "brag",
+   "beat": "setup",
+   "note": "뉴비가 아이스크림을 자랑한다",
+   "sfx": [
+    {
+     "name": "ding",
+     "offset": 0.3
+    }
+   ],
+   "camera": {
+    "preset": "two_shot"
+   },
+   "steps": [
+    {
+     "actor": "gubby",
+     "do": "look",
+     "prop": "ice",
+     "duration": 3.0
+    },
+    {
+     "actor": "noob",
+     "do": "rejoice",
+     "duration": 2.4,
+     "parallel": true
+    }
+   ]
+  },
+  {
+   "id": "slip",
+   "beat": "twist",
+   "note": "우쭐대다 미끄러져 떨어뜨린다",
+   "sfx": [
+    {
+     "name": "whoosh",
+     "offset": 0.1
+    },
+    {
+     "name": "thud",
+     "offset": 0.8
+    }
+   ],
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "action",
+     "action": "slip",
+     "duration": 1.6
+    },
+    {
+     "actor": "noob",
+     "do": "drop",
+     "prop": "ice",
+     "parallel": true,
+     "delay": 0.45
+    },
+    {
+     "actor": "noob",
+     "do": "expression",
+     "name": "surprise",
+     "duration": 0.8
+    }
+   ],
+   "camera": {
+    "preset": "follow",
+    "subjects": [
+     "noob",
+     "ice"
+    ],
+    "fill": 0.84
+   }
+  },
+  {
+   "id": "grab",
+   "beat": "action",
+   "note": "구비가 냉큼 물고 도망간다",
+   "sfx": [
+    {
+     "name": "boing"
+    },
+    {
+     "name": "squeak",
+     "offset": 1.6
+    }
+   ],
+   "steps": [
+    {
+     "actor": "gubby",
+     "do": "chase",
+     "prop": "ice"
+    },
+    {
+     "actor": "gubby",
+     "do": "run",
+     "to": [
+      1.8,
+      0.9
+     ]
+    }
+   ]
+  },
+  {
+   "id": "eat",
+   "beat": "action",
+   "note": "뉴비 눈앞에서 먹어 버린다",
+   "sfx": [
+    {
+     "name": "crunch",
+     "offset": 1.6
+    },
+    {
+     "name": "gulp",
+     "offset": 2.4
+    }
+   ],
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "approach",
+     "target": "gubby",
+     "gait": "run",
+     "distance": 1.3
+    },
+    {
+     "actor": "gubby",
+     "do": "eat",
+     "prop": "ice"
+    }
+   ]
+  },
+  {
+   "id": "cry",
+   "beat": "reaction",
+   "note": "뉴비 울상, 구비 만족",
+   "sfx": [
+    {
+     "name": "sad_trombone"
+    }
+   ],
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "expression",
+     "name": "cry",
+     "duration": 0.6
+    },
+    {
+     "actor": "noob",
+     "do": "action",
+     "action": "cry",
+     "duration": 3.0
+    },
+    {
+     "actor": "gubby",
+     "do": "rejoice",
+     "duration": 3.0,
+     "parallel": true
+    }
+   ]
+  }
+ ]
+}

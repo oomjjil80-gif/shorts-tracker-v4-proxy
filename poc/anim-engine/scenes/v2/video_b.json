@@ -1,0 +1,627 @@
+{
+ "schema": "globloani.scene/1",
+ "meta": {
+  "id": "video_b",
+  "title": "공을 가져오는 구비",
+  "fps": 24,
+  "duration": 14.0,
+  "width": 720,
+  "height": 1280,
+  "motion": 2
+ },
+ "background": "house_yard",
+ "environment": {
+  "background": "#bfe4fb",
+  "ambient": {
+   "color": "#e2e8f6",
+   "intensity": 0.72
+  },
+  "sun": {
+   "color": "#fffaf3",
+   "intensity": 1.75,
+   "azimuth": 24,
+   "elevation": 50
+  },
+  "ground": null,
+  "static": []
+ },
+ "camera": {
+  "shots": [
+   {
+    "t0": 0.0,
+    "t1": 1.6,
+    "preset": "two_shot",
+    "subjects": [
+     "noob",
+     "gubby"
+    ],
+    "azimuth": -4,
+    "fill": [
+     0.84,
+     0.94
+    ]
+   },
+   {
+    "t0": 1.6,
+    "t1": 2.6,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 36,
+    "fill": 0.76
+   },
+   {
+    "t0": 2.6,
+    "t1": 3.5,
+    "preset": "follow",
+    "subjects": [
+     "ball"
+    ],
+    "azimuth": 6,
+    "fill": 0.24,
+    "elevation": 10,
+    "smooth": 0.12
+   },
+   {
+    "t0": 3.5,
+    "t1": 4.6,
+    "preset": "follow",
+    "subjects": [
+     "gubby",
+     "ball"
+    ],
+    "azimuth": 40,
+    "fill": 0.76,
+    "elevation": 20
+   },
+   {
+    "t0": 4.6,
+    "t1": 5.45,
+    "preset": "upper_body",
+    "subjects": [
+     "gubby",
+     "carrot"
+    ],
+    "azimuth": -4,
+    "part": "full",
+    "fill": 0.74,
+    "elevation": 14
+   },
+   {
+    "t0": 5.45,
+    "t1": 5.92,
+    "preset": "reaction",
+    "subjects": [
+     "gubby"
+    ],
+    "azimuth": 12,
+    "part": "head",
+    "fill": [
+     0.55,
+     0.68
+    ]
+   },
+   {
+    "t0": 5.92,
+    "t1": 6.45,
+    "preset": "upper_body",
+    "subjects": [
+     "gubby",
+     "carrot"
+    ],
+    "part": "full",
+    "azimuth": -20,
+    "fill": 0.72,
+    "elevation": 18
+   },
+   {
+    "t0": 6.45,
+    "t1": 8.25,
+    "preset": "follow",
+    "subjects": [
+     "gubby"
+    ],
+    "azimuth": 4,
+    "fill": 0.6
+   },
+   {
+    "t0": 8.25,
+    "t1": 9.45,
+    "preset": "two_shot",
+    "subjects": [
+     "noob",
+     "gubby",
+     "carrot"
+    ],
+    "azimuth": -6,
+    "elevation": 15
+   },
+   {
+    "t0": 9.45,
+    "t1": 10.45,
+    "preset": "snap_zoom",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 30,
+    "part": "upper",
+    "fill": [
+     0.6,
+     0.82
+    ]
+   },
+   {
+    "t0": 10.45,
+    "t1": 11.45,
+    "preset": "upper_body",
+    "subjects": [
+     "gubby",
+     "carrot"
+    ],
+    "part": "full",
+    "azimuth": 8,
+    "fill": 0.8,
+    "elevation": 17
+   },
+   {
+    "t0": 11.45,
+    "t1": 12.75,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 16,
+    "fill": 0.76
+   },
+   {
+    "t0": 12.75,
+    "t1": 14.0,
+    "preset": "two_shot",
+    "subjects": [
+     "noob",
+     "gubby"
+    ],
+    "azimuth": 0,
+    "elevation": 9,
+    "fill": [
+     0.92,
+     1.0
+    ]
+   }
+  ]
+ },
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.1.0-rc1",
+   "start": {
+    "pos": [
+     -0.62,
+     0.15
+    ],
+    "yaw": 34
+   },
+   "clips": [
+    {
+     "action": "idle",
+     "t0": 0.0,
+     "t1": 1.45,
+     "face": 34
+    },
+    {
+     "action": "throw",
+     "t0": 1.6,
+     "t1": 3.0,
+     "face": 104,
+     "release": 0.68
+    },
+    {
+     "action": "point",
+     "t0": 3.05,
+     "t1": 4.0,
+     "face": 100,
+     "target": {
+      "point": [
+       2.3,
+       0.5,
+       -0.9
+      ]
+     }
+    },
+    {
+     "action": "clap",
+     "t0": 4.2,
+     "t1": 5.4,
+     "face": 70
+    },
+    {
+     "action": "idle",
+     "t0": 6.8,
+     "t1": 8.4,
+     "face": 48
+    },
+    {
+     "action": "lookback",
+     "t0": 9.45,
+     "t1": 9.85,
+     "face": 40,
+     "intensity": 0.0
+    },
+    {
+     "action": "point",
+     "t0": 9.6,
+     "t1": 10.45,
+     "face": 64,
+     "target": {
+      "point": [
+       2.2,
+       0.2,
+       -0.95
+      ]
+     }
+    },
+    {
+     "action": "shake",
+     "t0": 10.45,
+     "t1": 11.2,
+     "face": 40
+    },
+    {
+     "action": "slip",
+     "t0": 11.55,
+     "t1": 12.7,
+     "face": 26
+    },
+    {
+     "action": "sitlaugh",
+     "t0": 12.7,
+     "t1": 14.0,
+     "face": 26
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "happy"
+    },
+    {
+     "t": 1.6,
+     "name": "playful"
+    },
+    {
+     "t": 3.6,
+     "name": "happy"
+    },
+    {
+     "t": 8.4,
+     "name": "suspicious"
+    },
+    {
+     "t": 9.45,
+     "name": "flustered"
+    },
+    {
+     "t": 10.45,
+     "name": "disappointed"
+    },
+    {
+     "t": 11.5,
+     "name": "surprise"
+    },
+    {
+     "t": 12.75,
+     "name": "happy"
+    }
+   ]
+  },
+  {
+   "id": "gubby",
+   "master": "GA-CHAR-GUBBY@1.1.0-rc1",
+   "start": {
+    "pos": [
+     0.42,
+     0.72
+    ],
+    "yaw": -55
+   },
+   "clips": [
+    {
+     "action": "wag",
+     "t0": 0.0,
+     "t1": 1.6,
+     "face": -58
+    },
+    {
+     "action": "joy",
+     "t0": 1.0,
+     "t1": 2.0,
+     "face": -58
+    },
+    {
+     "action": "run",
+     "t0": 3.05,
+     "t1": 4.55,
+     "to": [
+      1.75,
+      -0.45
+     ]
+    },
+    {
+     "action": "stop",
+     "t0": 4.55,
+     "t1": 4.9,
+     "face": 130
+    },
+    {
+     "action": "sniff",
+     "t0": 4.9,
+     "t1": 5.45,
+     "face": 125
+    },
+    {
+     "action": "earsUp",
+     "t0": 5.45,
+     "t1": 5.85,
+     "face": 60
+    },
+    {
+     "action": "walk",
+     "t0": 5.5,
+     "t1": 5.95,
+     "to": [
+      1.93,
+      -0.14
+     ]
+    },
+    {
+     "action": "grab",
+     "t0": 5.85,
+     "t1": 6.55,
+     "face": 89,
+     "target": {
+      "of": "carrot"
+     }
+    },
+    {
+     "action": "run",
+     "t0": 6.55,
+     "t1": 7.9,
+     "to": [
+      0.18,
+      0.72
+     ]
+    },
+    {
+     "action": "stop",
+     "t0": 7.9,
+     "t1": 8.25,
+     "face": -48
+    },
+    {
+     "action": "bow",
+     "t0": 8.25,
+     "t1": 8.85,
+     "face": -52
+    },
+    {
+     "action": "sit",
+     "t0": 8.85,
+     "t1": 9.65,
+     "face": -40
+    },
+    {
+     "action": "tilt",
+     "t0": 9.75,
+     "t1": 10.5,
+     "face": -40
+    },
+    {
+     "action": "walk",
+     "t0": 10.3,
+     "t1": 10.6,
+     "to": [
+      0.02,
+      0.9
+     ]
+    },
+    {
+     "action": "grab",
+     "t0": 10.6,
+     "t1": 11.15,
+     "face": -45,
+     "target": {
+      "of": "carrot"
+     }
+    },
+    {
+     "action": "eat",
+     "t0": 11.15,
+     "t1": 11.55,
+     "face": -20
+    },
+    {
+     "action": "sit",
+     "t0": 11.7,
+     "t1": 14.0,
+     "face": -30
+    },
+    {
+     "action": "wag",
+     "t0": 12.6,
+     "t1": 14.0,
+     "face": -30
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "happy"
+    },
+    {
+     "t": 4.9,
+     "name": "suspicious"
+    },
+    {
+     "t": 5.45,
+     "name": "surprise"
+    },
+    {
+     "t": 5.95,
+     "name": "satisfied"
+    },
+    {
+     "t": 9.75,
+     "name": "playful"
+    },
+    {
+     "t": 10.9,
+     "name": "satisfied"
+    }
+   ]
+  }
+ ],
+ "props": [
+  {
+   "id": "ball",
+   "asset": "ball",
+   "pos": [
+    0,
+    -5,
+    0
+   ],
+   "track": [
+    {
+     "t0": 0.0,
+     "t1": 2.55,
+     "attach": {
+      "actor": "noob",
+      "at": "hand_R"
+     }
+    },
+    {
+     "t0": 2.55,
+     "t1": 3.45,
+     "move": [
+      1.95,
+      0.0,
+      -0.75
+     ],
+     "arc": 0.9,
+     "ease": "linear",
+     "roll": 400
+    },
+    {
+     "t0": 3.45,
+     "t1": 3.85,
+     "move": [
+      2.2,
+      0.0,
+      -0.95
+     ],
+     "arc": 0.18,
+     "ease": "linear",
+     "roll": 180
+    }
+   ]
+  },
+  {
+   "id": "carrot",
+   "asset": "carrot",
+   "pos": [
+    2.42,
+    0.072,
+    -0.12
+   ],
+   "rotation": [
+    0,
+    0,
+    84
+   ],
+   "track": [
+    {
+     "t": 0.0,
+     "set": [
+      2.42,
+      0.072,
+      -0.12
+     ],
+     "rotation": [
+      0,
+      0,
+      84
+     ]
+    },
+    {
+     "t0": 6.22,
+     "t1": 8.35,
+     "attach": {
+      "actor": "gubby",
+      "at": "mouth"
+     },
+     "tilt": [
+      0,
+      0,
+      86
+     ]
+    },
+    {
+     "t0": 8.35,
+     "t1": 8.65,
+     "move": [
+      -0.26,
+      0.072,
+      1.16
+     ]
+    },
+    {
+     "t": 8.65,
+     "rotation": [
+      0,
+      0,
+      84
+     ]
+    },
+    {
+     "t0": 10.92,
+     "t1": 12.0,
+     "attach": {
+      "actor": "gubby",
+      "at": "mouth"
+     },
+     "tilt": [
+      0,
+      0,
+      86
+     ]
+    },
+    {
+     "t0": 11.05,
+     "t1": 11.2,
+     "squash": {
+      "node": "*",
+      "range": [
+       1,
+       0.62
+      ]
+     }
+    },
+    {
+     "t0": 11.3,
+     "t1": 11.45,
+     "squash": {
+      "node": "*",
+      "range": [
+       0.62,
+       0.25
+      ]
+     }
+    },
+    {
+     "t": 11.55,
+     "visible": false
+    }
+   ]
+  }
+ ]
+}

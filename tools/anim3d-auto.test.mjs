@@ -1,0 +1,71 @@
+// AI 자동 연출 감독: 이야기 → 이야기 구조 → 연출 계획 → 제작 전 검사. 캐릭터 자산은 비공개라 계산은 자산이 있는 곳에서만, 읽기 규칙은 어디서나 확인한다.
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { parseStory, STORY_SCHEMA } from '../lib/anim3d/auto/story.mjs'
+import { checkStory, directStory, searchMotions } from '../lib/anim3d/auto/autodirect.mjs'
+import { inspect } from '../lib/anim3d/auto/precheck.mjs'
+import { buildProject, directorGuide } from '../lib/anim3d/project.mjs'
+import { loadAssets } from '../lib/anim3d/engine/assets.mjs'
+import { compilePlan } from '../lib/anim3d/engine/plan.mjs'
+import { motionGrade } from '../lib/anim3d/engine/director.mjs'
+import { ANIM3D_GUIDE_MAX } from '../lib/story/sceneDirection.ts'
+
+const V = '1.7.0-rc1', DIR = fileURLToPath(new URL('../poc/anim-engine/assets', import.meta.url)), skip = existsSync(`${DIR}/masters-${V}/masters.json`) ? false : '비공개 자산 없음'
+const registry = { props: { ball: { name: '공' }, cake: { name: '케이크' }, icecream: { name: '아이스크림' } }, backgrounds: { park: { name: '공원' }, living_room: { name: '거실' }, street: { name: '골목' } } }
+const acts = (s) => s.beats.map((b) => [b.act, b.who.join('+'), b.target ?? '', b.prop ?? '', b.try ? 'try' : ''].join(' ').trim().replace(/ +/g, ' '))
+
+test('a story is read into who does what to whom; nothing unknown is replaced by something that exists', () => {
+  const a = parseStory('제목: 공놀이\n길이: 15~20초\n장소: 공원\n등장인물: NOOB, GUBBY, BLACK\n스토리:\n구비가 공원에서 공을 가지고 놀고 있다.\n블랙이 공을 빼앗으려 한다.\n뉴비가 구비를 도와준다.\n블랙은 균형을 잃고 넘어지고, 뉴비와 구비는 기뻐한다.', { registry })
+  assert.equal(a.schema, STORY_SCHEMA); assert.equal(a.background, 'park'); assert.deepEqual(a.meta.seconds, [15, 20])
+  assert.deepEqual(acts(a), ['play gubby ball', 'steal black gubby ball try', 'help noob gubby', 'stumble black', 'fall black', 'celebrate noob+gubby'])
+  const b = parseStory('눈 오는 밤, 거실에서 아들이 케이크를 먹는다. 아빠가 케이크를 빼앗아 도망간다. 아들이 운다.', { registry })
+  assert.deepEqual(acts(b), ['eat son cake', 'steal dad son cake', 'flee dad', 'cry son'])
+  assert.equal(b.background, 'living_room'); assert.equal(b.world.time, 'night'); assert.equal(b.world.weather, 'snow')
+  const c = parseStory('공원에서 갈색 구비가 우주선을 던진다.', { registry })
+  assert.ok(c.missing.some((m) => m.word === '갈색 구비') && c.missing.some((m) => m.word === '우주선'), JSON.stringify(c.missing))
+  // 다르게 부르는 말은 그 소품이 목록에 있을 때만 읽는다. 바나나는 밟으면 껍질, 먹으면 바나나
+  assert.ok(!parseStory('공원에서 아들이 사과를 먹는다.', { registry }).beats.some((b) => b.prop))
+  const more = { ...registry, props: { ...registry.props, apple: { name: '빨간 사과' }, banana: { name: '통바나나' }, banana_peel: { name: '바나나 껍질' } } }
+  assert.deepEqual(acts(parseStory('공원에서 아들이 사과를 먹는다. 아빠가 바나나를 먹는다. 아빠가 사과한다.', { registry: more })), ['eat son apple', 'eat dad banana', 'apologize dad'])
+})
+
+test('acting words are read, and the acting stage is on for new stories only', () => {
+  const a = parseStory('공원에서 구비가 뉴비에게 공을 물어 온다. 뉴비가 구비를 쓰다듬는다. 구비가 뉴비에게 애교를 부린다. 뉴비가 구비를 가리킨다. 뉴비가 박수를 친다.', { registry })
+  assert.deepEqual(acts(a), ['fetch gubby noob ball', 'pet noob gubby', 'nuzzle gubby noob', 'point noob gubby', 'clap noob'])
+  assert.deepEqual(acts(parseStory('거실에서 아빠가 엄마와 악수한다. 아빠가 전화를 받는다. 엄마가 아빠와 이야기를 나눈다. 아들이 기절한다.', { registry })), ['handshake dad mom', 'phone dad', 'talk mom dad', 'fall son'])
+  const story = parseStory('공원에서 뉴비가 구비를 쓰다듬는다.', { registry })
+  assert.equal(story.world.acting, undefined, '이야기 구조에는 적지 않고 연출을 만들 때 정한다')
+})
+
+test('motions are found by meaning, graded, and FAIL never comes back; a wrong story is explained', { skip }, () => {
+  process.env.ANIM3D_ASSETS_DIR ??= DIR
+  const assets = loadAssets({ actors: [{ master: `x@${V}` }] }), found = searchMotions('바이올린을 켠다', assets, 'mom')
+  assert.equal(found[0].id, 'm_violin'); assert.equal(found[0].grade, 'PASS')
+  const worse = structuredClone(assets.registry); worse.motions.quality = JSON.parse(JSON.stringify(worse.motions.quality).replaceAll('"PASS"', '"FAIL"'))
+  if (motionGrade(worse, assets.masters.characters.mom, 'mom', 'm_violin') === 'FAIL') assert.ok(!searchMotions('바이올린을 켠다', { ...assets, registry: worse }, 'mom').some((m) => m.id === 'm_violin'))
+  const errors = checkStory({ schema: STORY_SCHEMA, cast: ['noob', 'dragon'], background: 'moon', beats: [{ act: 'fly', who: ['noob'] }, { act: 'eat', who: ['noob'], prop: 'laser' }] }, assets)
+  for (const word of ['dragon', 'moon', 'fly', 'laser']) assert.ok(errors.some((e) => e.message.includes(word)), word)
+  assert.ok(directorGuide(V).prompt.length < ANIM3D_GUIDE_MAX, '기존 AI 연출 감독 호출에 들어가는 길이')
+})
+
+test('different stories become plans made only of existing assets, with cues, checks and an honest grade list', { skip }, () => {
+  process.env.ANIM3D_ASSETS_DIR ??= DIR
+  const assets = loadAssets({ actors: [{ master: `x@${V}` }] })
+  const made = buildProject({ story: '교실에서 로봇이 청소를 한다. 엄마가 바이올린을 켠다. 로봇이 신나게 춤을 춘다. 엄마는 깜짝 놀란다. 둘은 함께 웃는다.', masterVersion: V, precheck: true })
+  assert.ok(made.ok, JSON.stringify(made.errors))
+  const { plan, summary } = made
+  assert.equal(plan.background, 'classroom'); assert.deepEqual(plan.cast.map((c) => c.character).sort(), ['cleaning_robot', 'mom'])
+  for (const s of plan.scenes) for (const step of s.steps.filter((x) => x.do === 'action' && assets.registry.motions.clips[x.action])) for (const id of [step.actor].flat()) assert.notEqual(motionGrade(assets.registry, assets.masters.characters[id], id, step.action), 'FAIL')
+  assert.equal(summary.cuts.length, plan.scenes.length); assert.ok(summary.duration >= 14 && summary.duration <= 26, String(summary.duration))
+  assert.equal(summary.bgm[0].cue, 'start'); assert.ok(summary.cuts.some((c) => c.sfx.length)); assert.ok(summary.check.motions.UNVERIFIED.length, '등급이 없는 기본 동작은 검증된 것으로 적지 않는다')
+  assert.ok(summary.studio && summary.world)
+  // 저장한 계획만으로 같은 승인 해시가 나온다(이야기를 다시 풀지 않는다)
+  assert.equal(buildProject({ plan, masterVersion: V }).summary.approvalHash, summary.approvalHash)
+  // 두 캐릭터를 겹쳐 세우면 그 CUT 만 지적한다
+  const bad = { schema: 'globloani.plan/1', meta: { id: 'x', title: 'x' }, background: 'park', world: {}, cast: [{ id: 'noob', character: 'noob', pos: [0, 1.4] }, { id: 'dad', character: 'dad', pos: [0.45, 1.4] }], props: [], scenes: [{ id: 'one', steps: [{ actor: 'noob', do: 'wait', duration: 1.5 }] }] }
+  const c = compilePlan(bad, assets, { draft: true })
+  if (c.ok) assert.ok(inspect(c, bad, assets, { step: 6, draft: true }).cuts[0].issues.some((i) => i.code === 'PENETRATION' && i.level === 'fix'))
+  else assert.equal(c.errors[0].path.startsWith('cast'), true)
+})

@@ -1,0 +1,17 @@
+node_modules/
+work/
+__pycache__/
+*.blend1
+# 저장소가 public 이고 캐릭터 권리가 확인되지 않아, 자산·원본 이미지·렌더 산출물은 올리지 않는다.
+# assets/ 는 private/build_masters.py(비공개)로 만든다.
+assets/
+reference/
+out/
+# 권리 판단 등 내부 내용이 담긴 보고서는 공개 저장소에 올리지 않는다(ZIP 으로 전달)
+REPORT.md
+# 캐릭터 형상이 들어 있는 소스(표정 모프 등)는 공개 저장소에 올리지 않는다(ZIP 으로 전달)
+private/
+# 연출 JSON 에서 만들어지는 엔진 장면
+scenes/director/*.scene.json
+scenes/plan/*.scene.json
+*.approval.json
