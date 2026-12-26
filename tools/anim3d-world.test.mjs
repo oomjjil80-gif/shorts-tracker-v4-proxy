@@ -184,3 +184,26 @@ test('the acting stage is opt-in: hands, blinks and squash appear only with worl
   const hand = (id) => new Vector3().setFromMatrixPosition(fr.actors[id].world[two.ev.chars[id].master.joints.find((j) => j.name.endsWith('wrist_R')).name])
   assert.ok(hand('dad').distanceTo(hand('son')) < 0.42, `맞잡은 손 ${hand('dad').distanceTo(hand('son')).toFixed(2)}m`)
 })
+
+test('the same moment is played differently by character and partner, and never against the motion', async () => {
+  const { afterShock, PERSONA, tint } = await import('../lib/anim3d/engine/persona.mjs'), { EXPRESSION_LIST, faceOf, TONES } = await import('../lib/anim3d/engine/emotion.mjs')
+  const names = new Set(EXPRESSION_LIST.map(([id]) => id)), cast = Object.keys(PERSONA)
+  assert.ok(new Set(cast.map((c) => tint(c, 'smile'))).size >= 4)
+  assert.notEqual(tint('gubby', 'smile', 'noob'), tint('gubby', 'smile', 'black')) // 같은 미소도 상대가 다르면 다르다
+  assert.equal(afterShock('noob', 'gubby').face, 'scared'); assert.equal(afterShock('noob', 'black').face, 'playful')
+  assert.equal(tint('cleaning_robot', 'happy'), 'happy') // 성향이 없는 캐릭터는 그대로
+  for (const c of cast) for (const n of names) for (const p of [null, ...cast]) {
+    assert.ok(names.has(tint(c, n, p)))
+    for (const action of ['m_laugh_big', 'm_talk_angry', 'm_sob']) if ((faceOf(action).tone * (TONES[n] ?? 0)) >= 0) assert.ok(faceOf(action).tone * (TONES[tint(c, n, p, action)] ?? 0) >= 0, `${c} ${n} ${p} ${action}`)
+  }
+})
+
+test('quads keep the confirmed face in acted scenes; only eye size, blink, ears and head move', { skip: has && existsSync(`${ASSETS}/masters-1.7.0-rc1/masters.json`) ? false : '비공개 자산 없음' }, () => {
+  const steps = ['happy', 'cry', 'angry', 'surprise', 'default'].map((name) => ({ actor: 'gubby', do: 'expression', name, duration: 1 }))
+  const scenes = ['', 'full'].map((acting) => { const r = buildProject({ masterVersion: '1.7.0-rc1', plan: { schema: 'globloani.plan/1', meta: { id: 'q', title: 'q' }, background: 'park', world: acting ? { acting } : {}, cast: [{ id: 'gubby', character: 'gubby', pos: [0, 1] }], scenes: [{ id: 'a', beat: 'setup', steps }] } }); assert.ok(r.ok, JSON.stringify(r.errors)); return r.scene })
+  const [plain, acted] = scenes.map((s) => { const { masters, registry } = loadAssets(s); return createEvaluator(s, masters, registry) }), ear = (e, f) => e.actor('gubby', f).nodes.GUBBY_j_ear_L.q[0]
+  assert.ok(plain.actor('gubby', 24).morph.happy > 0.9)
+  let low = 9, high = -9
+  for (let f = 0; f < acted.frames; f += 3) { const s = acted.actor('gubby', f); assert.deepEqual(s.morph, {}); assert.ok(!s.mouth); assert.ok(s.face.wide >= 1 && s.face.wide <= 1.25); low = Math.min(low, ear(acted, f)); high = Math.max(high, ear(acted, f)) }
+  assert.ok(high - low > 0.4) // 감정은 귀로 드러난다
+})
