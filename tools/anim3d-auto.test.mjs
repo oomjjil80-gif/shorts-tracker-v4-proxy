@@ -25,6 +25,10 @@ test('a story is read into who does what to whom; nothing unknown is replaced by
   assert.equal(b.background, 'living_room'); assert.equal(b.world.time, 'night'); assert.equal(b.world.weather, 'snow')
   const c = parseStory('공원에서 갈색 구비가 우주선을 던진다.', { registry })
   assert.ok(c.missing.some((m) => m.word === '갈색 구비') && c.missing.some((m) => m.word === '우주선'), JSON.stringify(c.missing))
+  // 다르게 부르는 말은 그 소품이 목록에 있을 때만 읽는다. 바나나는 밟으면 껍질, 먹으면 바나나
+  assert.ok(!parseStory('공원에서 아들이 사과를 먹는다.', { registry }).beats.some((b) => b.prop))
+  const more = { ...registry, props: { ...registry.props, apple: { name: '빨간 사과' }, banana: { name: '통바나나' }, banana_peel: { name: '바나나 껍질' } } }
+  assert.deepEqual(acts(parseStory('공원에서 아들이 사과를 먹는다. 아빠가 바나나를 먹는다. 아빠가 사과한다.', { registry: more })), ['eat son apple', 'eat dad banana', 'apologize dad'])
 })
 
 test('motions are found by meaning, graded, and FAIL never comes back; a wrong story is explained', { skip }, () => {

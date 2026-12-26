@@ -415,6 +415,8 @@ def kitchen(m, bits):
 
 # ══════════════════════════════════════════════════════════ 아이 방
 def kids_room(m, bits):
+    lo, hi = kit.size(path("tt/chest-of-drawers"))
+    TOP = (hi[2] - lo[2]) * 0.82  # 서랍장 윗면
     base.floor_planks(m, "#f0cf9c", "#d9ae74")
     base.walls(m, "#ffe6ee", wainscot="#bfe3f5")
     paper(m, ("back", "left", "right"), "#fdd9e5", panel=WHITE, skip=(("left", 0.5, 1.9),))
@@ -434,9 +436,10 @@ def kids_room(m, bits):
     on(m, "lib/tractor", "back", 1.68, 0.14, 1.80, 0.17, yaw=70, rough=0.35)
     on(m, "tt/rubber-duck", "back", 2.0, 0.14, 1.80, 0.75)
     on(m, "tt/teddy-bear", "back", 2.36, 0.15, 1.80, 0.42)
-    # 오른쪽: 침대
-    put(m, "tt/bed", 2.52, 0.42, 0, (0.98, 0.95, 0.98), node="wall_right", colors={**woods("tt/bed"), "#87c3e7": "#8fc0ea", "#64a0d6": "#8fc0ea"}, roughs={"#8fc0ea": 0.95, "#f8dbc6": 0.95})
-    on(m, "tt/cushion", "right", 1.02, 0.55, 0.5, 0.62, yaw=0, colors={"#f39832": YEL}, roughs={YEL: 0.95})
+    # 오른쪽: 벽에 붙는 얕은 가구만(걷는 곳 가까이 나온 침대는 사람을 가리고, 벽과 함께 숨으면 그림자만 남는다)
+    against(m, "tt/chest-of-drawers", "right", 0.45, 0, (0.92, 0.82, 0.62))
+    on(m, "tt/teddy-bear", "right", 0.2, 0.19, TOP, 0.62, yaw=10)
+    on(m, "tt/rubber-duck", "right", 0.62, 0.17, TOP, 0.9, yaw=-15)
     art(m, "right", 0.45, 1.9, 0.72, 0.52, "star", WHITE)
     against(m, "tt/nightstand", "right", 1.86, 0, 0.72)
     on(m, "tt/bedside-lamp", "right", 1.86, 0.25, 0.5, 0.62, colors={"#dde5ea": "#ffe9a8", "#fec345": PINK, "#f7e6b3": "#fff0c2"}, roughs={"#ffe9a8": 0.9})
