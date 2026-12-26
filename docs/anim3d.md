@@ -40,6 +40,7 @@
 | 이름 | 기본 | 뜻 |
 |---|---|---|
 | `ANIM3D_MODE` | off | `test` 는 운영 배포에서 켜지지 않는다. `on` 은 `ANIM3D_RIGHTS_CONFIRMED=yes` 가 함께 있어야 한다 |
+| `ANIM3D_WORKSPACES` | (없음) | `on` 일 때 3D 를 쓸 작업공간 코드(16자 이상, 쉼표 구분). 비어 있으면 아무도 쓰지 못한다. 허용되지 않은 기기의 화면에 그 기기의 코드가 나온다. 캐릭터 원본과 서버 비용을 지키는 장치다 |
 | `ANIM3D_WORKER` | (꺼짐) | `on` 인 Worker 만 3D Job 을 맡는다. 다른 Job 이 항상 먼저다 |
 | `ANIM3D_RENDER_WORKERS` | 1 | CPU·메모리가 허용하는 범위에서만 늘어난다. 구운 조명 장면은 작업자마다 3코어·1.4GB 가 있어야 늘린다(4코어에서는 2개로 해도 빨라지지 않고 메모리만 3.2GB) |
 | `ANIM3D_TIMEOUT_MS`, `ANIM3D_MAX_MB` | 20분, 작업자 수에 비례 | 넘으면 중단(`world` 장면은 예상 시간의 1.5배까지). 끝난 CUT 은 보존 |
@@ -50,5 +51,5 @@ Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="..
 
 ## 켜는 순서
 1. 권리 확인 → `ANIM3D_RIGHTS_CONFIRMED=yes` 로 `tools/anim3d-assets.ts` 업로드(기본은 목록만 확인). 이미 있는 묶음은 덮어쓰지 않는다.
-2. API 와 Worker 에 `ANIM3D_MODE=on`, `ANIM3D_ASSETS_PACK`, 맡길 Worker 에만 `ANIM3D_WORKER=on`.
+2. API 와 Worker 에 `ANIM3D_MODE=on`, `ANIM3D_ASSETS_PACK`, API 에 `ANIM3D_WORKSPACES`, 맡길 Worker 에만 `ANIM3D_WORKER=on`.
 3. 화면은 기기마다 `?anim3d=1` 로 켠다(`?anim3d=0` 으로 끈다). 끄려면 `ANIM3D_MODE` 만 지우면 되고 이미 적용한 CUT 영상은 그대로다.

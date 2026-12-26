@@ -40,6 +40,11 @@ export function anim3dState(env: Env = process.env): { enabled: boolean; mode: s
 }
 /** 이 Worker 가 3D 렌더 Job 을 맡는가. API 플래그와 별도라서, API 만 켜져도 기존 Worker 는 이 Job 을 가져가지 않는다. */
 export const anim3dWorker = (env: Env = process.env) => anim3dState(env).enabled && env.ANIM3D_WORKER === 'on'
+/** 캐릭터 원본과 서버 비용을 지킨다: 동기화 키는 누구나 만들 수 있으므로, 운영(on)에서는 ANIM3D_WORKSPACES 에 적은 작업공간(코드 16자 이상, 쉼표 구분)만 3D 를 쓴다. */
+export function anim3dAllowed(ws: string, env: Env = process.env) {
+  const list = (env.ANIM3D_WORKSPACES ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[0-9a-f]{16,64}$/.test(x))
+  return list.length ? list.some((x) => ws.startsWith(x)) : anim3dState(env).mode !== 'on'
+}
 const masterVersion = (env: Env = process.env) => env.ANIM3D_MASTER_VERSION || '1.7.0-rc1'
 
 // ── 비공개 자산 ─────────────────────────────────────────────────────
@@ -205,6 +210,7 @@ async function stateOf(store: JobStore, blobs: JobBlobStore, ws: string, job: Jo
 
 export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobStore, ws: string, input: any, notifyWorker?: () => Promise<void>, env: Env = process.env) {
   const state = anim3dState(env)
+  if (state.enabled && !anim3dAllowed(ws, env)) Object.assign(state, { enabled: false, message: `이 작업공간은 3D 제작이 허용되지 않았습니다. 작업공간 코드: ${ws.slice(0, 16)}` })
   if (input.taskType === 'job_anim3d_check' && input.probe === true) return { enabled: state.enabled, mode: state.mode, message: state.message }
   if (!state.enabled) throw new JobError('ANIM3D_DISABLED', state.message)
   const version = masterVersion(env)

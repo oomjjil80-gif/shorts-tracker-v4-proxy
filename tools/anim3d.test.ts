@@ -6,7 +6,7 @@ import test from 'node:test'
 import { createMemoryBlobStore, sha256 } from '../lib/jobs/blobs.js'
 import { createJobStore } from '../lib/jobs/store.js'
 import { createJobsHttp } from '../lib/jobs/http.js'
-import { anim3dAssets, anim3dMonthly, anim3dQuote, assetFilePath, anim3dState, renderWorkers } from '../lib/jobs/anim3d.js'
+import { anim3dAllowed, anim3dAssets, anim3dHttp, anim3dMonthly, anim3dQuote, assetFilePath, anim3dState, renderWorkers } from '../lib/jobs/anim3d.js'
 import { firstStage, nextStage } from '../lib/jobs/pipeline.js'
 import { parseFillDirectionsInput, fillDirectionsPrompt, pickAnim3dPlan } from '../lib/story/sceneDirection.js'
 import { runOnce } from '../worker/runJob.js'
@@ -54,6 +54,19 @@ test('flag is off by default, needs rights in production and never runs test mod
   const w = await world()
   assert.equal((await w.post({ taskType: 'job_anim3d_check', probe: true })).data.enabled, false)
   for (const taskType of ['job_anim3d_check', 'job_anim3d', 'job_anim3d_status']) assert.equal((await w.post({ taskType, projectId: 'ep1', approvalHash: 'a'.repeat(64), plan: plan() })).data.error.code, 'ANIM3D_DISABLED')
+})
+
+test('in production only listed workspaces reach 3D assets or start a render', async () => {
+  const mine = 'a'.repeat(64), other = 'b'.repeat(64), on = { ANIM3D_MODE: 'on', ANIM3D_RIGHTS_CONFIRMED: 'yes' }
+  assert.equal(anim3dAllowed(mine, on), false, '목록이 없으면 아무도 쓰지 못한다')
+  assert.equal(anim3dAllowed(mine, { ...on, ANIM3D_WORKSPACES: 'aaaa' }), false, '짧은 코드는 무시한다')
+  const env = { ...on, ANIM3D_WORKSPACES: ` ${mine.slice(0, 16)} , ${'c'.repeat(16)}` }
+  assert.equal(anim3dAllowed(mine, env), true); assert.equal(anim3dAllowed(other, env), false)
+  assert.equal(anim3dAllowed(other, { ANIM3D_MODE: 'test' }), true)
+  const fail = async () => assert.fail('허용되지 않은 작업공간은 저장소에 닿지 않는다')
+  const probe: any = await anim3dHttp(fail as any, {} as any, other, { taskType: 'job_anim3d_check', probe: true }, undefined, env)
+  assert.equal(probe.enabled, false); assert.match(probe.message, /b{16}/)
+  for (const taskType of ['job_anim3d_check', 'job_anim3d', 'job_anim3d_status', 'job_anim3d_download']) await assert.rejects(anim3dHttp(fail as any, {} as any, other, { taskType, guide: true }, undefined, env), /허용되지/)
 })
 
 test('worker count follows CPU and memory; the quote never promises zero cost', () => {
