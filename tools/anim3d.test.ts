@@ -117,6 +117,12 @@ test('private asset pack is verified file by file and one stored file serves eve
   assert.equal(blobs.binaries.size, 2)
 })
 
+test('every shader switch the studio look reads is one the renderer defines', () => {
+  const read = (f: string) => readFileSync(new URL(`../lib/anim3d/three/${f}`, import.meta.url), 'utf8')
+  const look = read('look.js'), used = [...(look + read('studio.js')).matchAll(/#ifdef ([A-Z]+)\b/g)].map((m) => m[1])
+  for (const name of new Set(used)) assert.ok(new RegExp(`\\b${name}: |defines\\.${name}\\b`).test(look + read('studio.js')), `${name} 을 켜는 곳이 없다`)
+})
+
 test('the existing director call can carry a 3D plan; without it nothing changes', () => {
   const scenes = [{ label: '자랑', narration: '', prompt: '' }]
   assert.ok('error' in parseFillDirectionsInput({ scenes, targets: [1] }))
