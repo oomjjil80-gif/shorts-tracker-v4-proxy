@@ -192,6 +192,11 @@ test('the same moment is played differently by character and partner, and never 
   assert.notEqual(tint('gubby', 'smile', 'noob'), tint('gubby', 'smile', 'black')) // 같은 미소도 상대가 다르면 다르다
   assert.equal(afterShock('noob', 'gubby').face, 'scared'); assert.equal(afterShock('noob', 'black').face, 'playful')
   assert.equal(tint('cleaning_robot', 'happy'), 'happy') // 성향이 없는 캐릭터는 그대로
+  const { polish } = await import('../lib/anim3d/engine/actdirect.mjs'), given = (to) => { // 같은 선물도 받는 이에 따라 다르게 받는다
+    const actors = new Map([['noob', { id: 'noob', char: 'noob', human: true, clips: [], expressions: [], gaze: [] }], [to, { id: to, char: to, human: true, clips: [], expressions: [], gaze: [] }]]);
+    polish({ actors, events: [{ type: 'handover', t: 2, from: 'noob', to }], duration: 4, r3: (x) => x, look: null }); return actors.get(to).expressions.at(-1)?.name;
+  };
+  assert.deepEqual([given('mom'), given('rich'), given('black')], ['happy', 'satisfied', 'playful']);
   for (const c of cast) for (const n of names) for (const p of [null, ...cast]) {
     assert.ok(names.has(tint(c, n, p)))
     for (const action of ['m_laugh_big', 'm_talk_angry', 'm_sob']) if ((faceOf(action).tone * (TONES[n] ?? 0)) >= 0) assert.ok(faceOf(action).tone * (TONES[tint(c, n, p, action)] ?? 0) >= 0, `${c} ${n} ${p} ${action}`)
