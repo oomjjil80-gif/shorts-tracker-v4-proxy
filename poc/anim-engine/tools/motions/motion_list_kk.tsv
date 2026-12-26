@@ -3,10 +3,6 @@ dodge_back	뒤로 펄쩍 피하기	액션	kk:Dodge_Backward	once	3
 dodge_left	왼쪽으로 펄쩍 피하기	액션	kk:Dodge_Left	once	3
 dodge_right	오른쪽으로 펄쩍 피하기	액션	kk:Dodge_Right	once	3
 hit_stagger	맞고 휘청하기	몸개그	kk:Hit_B	once	3
-flop_down	벌러덩 드러눕기	몸개그	kk:Lie_Down	once	3
-flop_rise	누웠다 벌떡 일어나기	몸개그	kk:Lie_StandUp	once	3
-knockout	맞고 뒤로 뻗기	몸개그	kk:Death_A	once	3
-collapse	앞으로 푹 쓰러지기	몸개그	kk:Death_B	once	3
 floor_sit	바닥에 털썩 앉기	일상	kk:Sit_Floor_Down	once	3
 floor_sit_idle	바닥에 앉아 있기	일상	kk:Sit_Floor_Idle	loop	3
 floor_rise	바닥에서 일어서기	일상	kk:Sit_Floor_StandUp	once	3

@@ -161,5 +161,10 @@ test('props say in the registry how they are eaten or sat on', { skip: !has || !
   assert.equal(eat.events.filter((e) => e.type === 'bite').length, 3)
   const sit = run([{ actor: 'noob', do: 'sit', on: 'x' }], [{ id: 'x', asset: 'armchair', pos: [0, 0, -0.1] }])
   assert.ok(sit.ok, JSON.stringify(sit.errors))
+  // 꾸밈 배경에만 있는 나무가 카메라를 막으면 그 컷에서만 비우고, 각도는 원래 배경과 같다
+  const shot = (decor) => { const b = compile({ schema: 'globloani.director/1', meta: { id: 't', fps: 24 }, background: 'street', world: { look: 'cinema', decor }, props: [], timeline: [{ actor: 'noob', do: 'action', action: 'wave' }], shots: [{ t0: 0, preset: 'full_front', subjects: ['noob'], fill: 0.4 }], actors: [{ id: 'noob', master: `GA-CHAR-NOOB@${V}`, start: { pos: [-0.6, 0.6], yaw: -60 } }] }, loadAssets({ actors: [{ master: `x@${V}` }] })); assert.ok(b.ok, JSON.stringify(b.errors)); return b.scene.camera.shots[0] }
+  const [basic, rich] = [shot('basic'), shot('rich')]
+  assert.equal(rich.azimuth, basic.azimuth)
+  assert.ok((rich.gone?.length ?? 0) >= (basic.gone?.length ?? 0))
   assert.equal(run([{ actor: 'noob', do: 'sit', on: 'x' }], [{ id: 'x', asset: 'taxi', pos: [2.4, 0, 1.5] }]).ok, false) // 외형만 있는 소품
 })

@@ -13,6 +13,7 @@ import build_env as base
 from build_env import (BACK, BLUE, DARK, FRONT, GREEN, HALF, MINT, PINK, RED, STEEL, WALL_H, WHITE, WOOD, WOOD_D, YEL, Model)
 
 sys.modules.setdefault("build_env", base)
+import bmesh  # noqa: E402  (bpy 뒤에)
 import env_more as more  # noqa: E402
 import kit  # noqa: E402
 import trees  # noqa: E402
@@ -41,8 +42,16 @@ def put(m, name, x, z, yaw=0, s=1.0, y=0.0, node=None, **kw):
 _SRC = None
 
 
+BLOCKS = []  # 원본 배경에 없던 높은 것들의 상자: 카메라와 사람 사이에 오면 그 컷에서만 비운다(engine/shotplan.mjs)
+CROWN = {"bush": (0.52, 0.62), "tuft": (0.36, 0.78)}
+
+
 def forest(kinds, spots, name):
     global _SRC
+    for kind, x, z, s, _ in spots:
+        r, top = CROWN.get(kind, (0.86, 2.46))
+        if top * s > 0.55:
+            BLOCKS.append([[round(v, 2) for v in (x - r * s, 0.36, z - r * s)], [round(v, 2) for v in (x + r * s, top * s, z + r * s)]])
     _SRC = _SRC or trees.load(os.path.join(SRC, "trees.json"))
     box = (0.86, 0.82, 2.46)
     make = {
@@ -143,18 +152,36 @@ def on(m, name, wall, u, d, y, s=1.0, yaw=0, wood=False, colors=None, **kw):
     return put(m, name, x, z, SIDE[wall] + yaw, s, y, node=f"wall_{wall}", colors={**(woods(name) if wood else {}), **(colors or {})}, **kw)
 
 
+def flat(m, wall):
+    """벽에 붙은 얇은 판(벽지·그림): 앞면만 만든다. 옆면이 있으면 그 얇은 띠에 어두운 빛이 구워져 점선으로 보인다"""
+    m.joint(f"wall_{wall}", (0, 0, 0))
+
+    def put_(u, y, d, w, h, color, rough=0.9, shape="box"):
+        bm = bmesh.new()
+        if shape == "box":
+            pts = [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)]
+        elif shape == "oval":
+            pts = [(w / 2 * math.cos(i * math.pi / 14), h / 2 * math.sin(i * math.pi / 14)) for i in range(28)]
+        else:  # hill: 아래가 평평한 언덕
+            pts = [(w / 2 * math.cos(i * math.pi / 14), h * math.sin(i * math.pi / 14) - h / 2) for i in range(15)]
+        bm.faces.new([bm.verts.new((a, 0, b)) for a, b in pts])
+        x, z = {"back": (u, BACK + d), "front": (u, FRONT - d), "left": (-HALF + d, u), "right": (HALF - d, u)}[wall]
+        m._add(bm, m.mat(color, rough), (x, y, z), (0, SIDE[wall], 0), 0)
+    return put_
+
+
 def paper(m, walls, stripe, trim=WHITE, y0=1.03, step=0.36, width=0.17, panel=None, rail=2.98, skip=()):
     """벽 꾸밈: 세로 줄무늬 벽지, 징두리판 몰딩, 액자 걸이 몰딩, 걸레받이 위 얇은 줄"""
     for w in walls:
         put_ = more.on_wall(m, f"wall_{w}", HALF, BACK, FRONT)
         lo, hi = (-HALF, HALF) if w in ("back", "front") else (BACK, FRONT)
-        n = int((hi - lo) / step)
+        n, strip = int((hi - lo) / step), flat(m, w)
         for i in range(n + 1):
             u = lo + (hi - lo - n * step) / 2 + i * step
             if lo + 0.1 < u < hi - 0.1 and stripe:
-                put_(u, (y0 + rail) / 2, 0.002, (width, rail - y0, 0.004), stripe, 0.0, 0.9)
+                strip(u, (y0 + rail) / 2, 0.003, width, rail - y0, stripe)
         put_((lo + hi) / 2, rail, 0.02, (hi - lo, 0.07, 0.04), trim, 0.012, 0.55)
-        put_((lo + hi) / 2, rail + 0.055, 0.012, (hi - lo, 0.03, 0.024), trim, 0.008, 0.55)
+        put_((lo + hi) / 2, rail + 0.044, 0.012, (hi - lo, 0.034, 0.024), trim, 0.008, 0.55)
         if panel:  # 징두리판: 액자 모양 테두리
             k = round((hi - lo) / 0.78)
             for i in range(k):
@@ -209,22 +236,24 @@ def art(m, wall, u, y, w, h, kind, frame=WOOD_D):
     p = more.on_wall(m, f"wall_{wall}", HALF, BACK, FRONT)
     for dx, dy, a, b in ((0, h / 2, w + 0.05, 0.05), (0, -h / 2, w + 0.05, 0.05), (-w / 2, 0, 0.05, h + 0.05), (w / 2, 0, 0.05, h + 0.05)):
         p(u + dx, y + dy, 0.025, (a, b, 0.045), frame, 0.012, 0.45)
-    p(u, y, 0.012, (w, h, 0.012), "#fbf6ee", 0.0, 0.85)
+    q = flat(m, wall)
+    q(u, y, 0.012, w, h, "#fbf6ee", 0.85)
     if kind == "hill":
-        p(u, y + h * 0.05, 0.02, (w * 0.8, h * 0.66, 0.006), "#bfe0f5", 0.0, 0.85)
-        p(u - w * 0.14, y - h * 0.17, 0.024, (w * 0.5, h * 0.22, 0.006), "#8fc98a", 0.0, 0.85)
-        p(u + w * 0.16, y - h * 0.2, 0.027, (w * 0.46, h * 0.16, 0.006), "#5fae6b", 0.0, 0.85)
-        p(u + w * 0.2, y + h * 0.2, 0.026, (0.09, 0.09, 0.008), YEL, 0.04, 0.85)
+        q(u, y + h * 0.05, 0.016, w * 0.8, h * 0.66, "#bfe0f5", 0.85)
+        q(u + w * 0.2, y + h * 0.2, 0.019, h * 0.17, h * 0.17, YEL, 0.85, "oval")
+        q(u - w * 0.1, y - h * 0.13, 0.022, w * 0.6, h * 0.30, "#8fc98a", 0.85, "hill")
+        q(u + w * 0.13, y - h * 0.18, 0.025, w * 0.54, h * 0.20, "#5fae6b", 0.85, "hill")
     elif kind == "abstract":
-        for dx, dy, a, b, c in ((-0.18, 0.12, 0.34, 0.42, "#f59a7a"), (0.16, -0.08, 0.36, 0.5, "#7fb8d8"), (0.0, 0.26, 0.5, 0.14, YEL)):
-            p(u + dx * w, y + dy * h, 0.02 + 0.004 * dx, (a * w, b * h, 0.006), c, 0.0, 0.85)
+        for k, (dx, dy, a, b, c, f) in enumerate(((-0.14, 0.08, 0.5, 0.5, "#f59a7a", "oval"), (0.15, -0.1, 0.42, 0.46, "#7fb8d8", "box"), (0.06, 0.22, 0.24, 0.2, YEL, "oval"))):
+            q(u + dx * w, y + dy * h, 0.016 + 0.004 * k, a * w, b * h, c, 0.85, f)
     elif kind == "leaf":
-        for i in range(5):
-            p(u + (i % 2 * 2 - 1) * w * 0.11, y - h * 0.24 + i * h * 0.12, 0.022, (w * 0.24, h * 0.09, 0.006), "#5fae6b", 0.0, 0.85)
-        p(u, y - h * 0.02, 0.02, (0.012, h * 0.66, 0.006), "#4f8a55", 0.0, 0.85)
+        q(u, y - h * 0.04, 0.016, 0.014, h * 0.68, "#4f8a55", 0.85)
+        for i in range(6):
+            q(u + (i % 2 * 2 - 1) * w * 0.13, y - h * 0.26 + i * h * 0.105, 0.019, w * 0.27, h * 0.1, "#5fae6b" if i % 3 else "#7cc487", 0.85, "oval")
+        q(u, y + h * 0.33, 0.019, w * 0.12, h * 0.14, "#5fae6b", 0.85, "oval")
     elif kind == "star":
-        for dx, dy, c in ((-0.2, 0.14, YEL), (0.2, 0.2, PINK), (0.05, -0.12, BLUE), (-0.25, -0.22, MINT), (0.26, -0.24, YEL)):
-            p(u + dx * w, y + dy * h, 0.022, (0.07, 0.07, 0.008), c, 0.03, 0.85)
+        for dx, dy, k, c in ((-0.2, 0.16, 0.2, YEL), (0.2, 0.2, 0.15, PINK), (0.05, -0.1, 0.24, BLUE), (-0.25, -0.24, 0.14, MINT), (0.27, -0.25, 0.17, "#f2a93b")):
+            q(u + dx * w, y + dy * h, 0.016, k * h, k * h, c, 0.85, "oval")
     m.root()
 
 
@@ -433,10 +462,10 @@ def kids_room(m, bits):
 
 
 # ══════════════════════════════════════════════════════════ 거리
-STREET = [("A", {"#435f72": "#d98f6a", "#0a4644": "#7a4a3a", "#095e51": "#7a4a3a", "#00847d": RED}), ("B", {"#c66632": "#8fb6cc", "#a54e2b": "#7fa3bd", "#3e5969": "#5f7f95", "#ea7835": "#ffd45c"}),
-          ("A", {"#435f72": "#c9745c", "#0a4644": "#3f5a52", "#095e51": "#3f5a52", "#00847d": "#4f9d8a"}), ("B", {"#c66632": "#c4b1d8", "#3e5969": "#7a6a95", "#a54e2b": "#a795c2"}),
-          ("B", {"#c66632": "#a9c08f", "#3e5969": "#6f8a55", "#a54e2b": "#93ad78"}), ("D", {}),
-          ("A", {"#435f72": "#e8b8c4", "#0a4644": "#a06f80", "#095e51": "#a06f80", "#00847d": "#7c6ee6"}), ("A", {"#435f72": "#f0d08a", "#0a4644": "#8a6a3a", "#095e51": "#8a6a3a", "#00847d": GREEN}), ("A", {"#435f72": "#a9d3ca", "#0a4644": "#4f7f78", "#095e51": "#4f7f78", "#00847d": "#ff9b52"})]
+STREET = [("A", {"#435f72": "#d98f6a", "#0a4644": "#a9705a", "#095e51": "#a9705a", "#00847d": RED}), ("B", {"#c66632": "#8fb6cc", "#a54e2b": "#7fa3bd", "#3e5969": "#7b9db5", "#ea7835": "#ffd45c"}),
+          ("A", {"#435f72": "#c9745c", "#0a4644": "#6d9c8c", "#095e51": "#6d9c8c", "#00847d": "#4f9d8a"}), ("B", {"#c66632": "#c4b1d8", "#3e5969": "#9c8bbd", "#a54e2b": "#a795c2"}),
+          ("B", {"#c66632": "#a9c08f", "#3e5969": "#8dab6f", "#a54e2b": "#93ad78"}), ("D", {}),
+          ("A", {"#435f72": "#e8b8c4", "#0a4644": "#c08c9d", "#095e51": "#c08c9d", "#00847d": "#7c6ee6"}), ("A", {"#435f72": "#f0d08a", "#0a4644": "#b8935a", "#095e51": "#b8935a", "#00847d": GREEN}), ("A", {"#435f72": "#a9d3ca", "#0a4644": "#72a89f", "#095e51": "#72a89f", "#00847d": "#ff9b52"})]
 
 
 def street(m, bits):
@@ -501,6 +530,7 @@ def main():
     os.makedirs(os.path.join(OUT, "env", f"rich-{V}"), exist_ok=True)
     for name in names:
         m = Model(name)
+        BLOCKS.clear()
         bits = []  # 구운 빛을 쓰지 않는 자잘한 것(꽃·울타리·화분): 작은 조각이 많으면 빛 지도에서 어둡게 뭉개진다
         n = BUILDERS[name](m, bits)
         info = m.export(os.path.join(OUT, "env", f"rich-{V}", f"{name}.glb"), f"BG_{name}")
@@ -509,10 +539,17 @@ def main():
         if bits:
             b = Model(f"{name}_bits")
             for f in bits:
+                had = {k: len(v[0]) for k, v in b.buf.items()}
                 f(b)
+                new = [v for k, buf in b.buf.items() for v in buf[0][had.get(k, 0):]]  # Blender 축: 높이는 z, 앞은 -y
+                lo, hi = ([fn(v[i] for v in new) for i in range(3)] for fn in (min, max))
+                if hi[2] > 0.55 and hi[0] - lo[0] < 5 and hi[1] - lo[1] < 5:
+                    BLOCKS.append([[round(lo[0], 2), 0.36, round(-hi[1], 2)], [round(hi[0], 2), round(hi[2], 2), round(-lo[1], 2)]])
             entry["triangles"] += b.export(os.path.join(OUT, "env", f"rich-{V}", f"{name}_bits.glb"), f"BG_{name}")["triangles"]
             entry["plain"].append(f"env/rich-{V}/{name}_bits.glb")
         entry["bytes"] += sum(os.path.getsize(os.path.join(OUT, p)) for p in entry["plain"])
+        if BLOCKS:
+            entry["blocks"] = list(BLOCKS)
         if name in ROOMS:
             f = Model(f"{name}_front")
             ROOMS[name](f)

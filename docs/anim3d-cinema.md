@@ -54,6 +54,7 @@
 - **바뀌는 것**: 벽·바닥·나무·건물·장식 GLB 와 구운 빛. **바뀌지 않는 것**: 걷는 곳, 가구 자리, 문, 카메라 범위, 가림 상자(검사: `tools/anim3d-world.test.mjs`).
 - `rich.plain` 의 GLB(나뭇잎·꽃·울타리·길가 소품)는 구운 빛 지도를 쓰지 않는다. 작은 조각이 많으면 빛 지도 한 칸보다 작아 어둡게 뭉개지기 때문이다.
 - 만들기: `blender/env_rich.py <assets> <원본 에셋> <배경>` → `RICH=1 blender/bake_light.py` → `blender/pack_light.py`. 원본 에셋은 색 지도를 읽어 단색 재질로 바꾸므로 계절·야간 창문·질감 규칙이 그대로 적용된다(`blender/kit.py`). 나무는 `blender/trees.py`.
+- `rich.blocks` 는 원래 배경에 없던 높은 물체의 상자다. 카메라 각도를 고를 때는 세지 않고, 가릴 때만 그 컷에서 비운다(그늘은 남는다).
 - 새 소품: `blender/props_more.py … --register`. 등록 정보의 `role` 이 `use` 면 기존 상호작용 규격(들기·먹기 `eat`·앉기 `seats`)으로 쓰고, `decor` 면 외형만 있다.
 - 새 동작: `tools/motions/rocketbox.py` → `retarget.py`(`motion_list_rb.tsv`, `motion_list_kk.tsv`).
 - 받은 파일과 결과물은 비공개 자산 폴더에만 둔다. 출처·이용 조건은 `env/asset_sources.json`.
