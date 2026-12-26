@@ -121,7 +121,7 @@ test('private asset pack is verified file by file and one stored file serves eve
 
 test('every shader switch the studio look reads is one the renderer defines', () => {
   const read = (f: string) => readFileSync(new URL(`../lib/anim3d/three/${f}`, import.meta.url), 'utf8')
-  const look = read('look.js') + read('cinema.js'), used = [...(look + read('studio.js')).matchAll(/#ifdef ([A-Z]+)\b/g)].map((m) => m[1])
+  const look = read('look.js') + read('cinema.js'), used = [...(look + read('studio.js')).matchAll(/#ifdef ([A-Z]+)\b/g)].map((m) => m[1]).filter((n) => n !== 'OPAQUE') // three.js 가 켜는 것
   for (const name of new Set(used)) assert.ok(new RegExp(`\\b${name}: |defines\\.${name}\\b`).test(look + read('studio.js')), `${name} 을 켜는 곳이 없다`)
 })
 
