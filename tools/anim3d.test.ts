@@ -106,7 +106,7 @@ test('existing workers never claim a 3D job and a 3D worker takes other jobs fir
 
 test('private asset pack is verified file by file and one stored file serves every pack', async () => {
   setEnv({})
-  const blobs = createMemoryBlobStore(), file = Buffer.from('glb'), light = Buffer.from('baked light')
+  const blobs = createMemoryBlobStore(), file = Buffer.from(`glb ${process.pid} ${Date.now()}`), light = Buffer.from('baked light') // 내용이 매번 달라야 앞 실행의 임시 캐시를 읽지 않는다
   const files = [{ path: 'env/a.glb', sha256: sha256(file) }, { path: 'env/studio/room.e5', sha256: sha256(light) }, { path: 'env/copy/a.glb', sha256: sha256(file) }]
   await blobs.putJson('anim3d/masters/p1/manifest.json', { files })
   await blobs.putBytes(assetFilePath('env/a.glb', sha256(file)), file, 'model/gltf-binary')
