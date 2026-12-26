@@ -58,3 +58,13 @@
 - 새 소품: `blender/props_more.py … --register`. 등록 정보의 `role` 이 `use` 면 기존 상호작용 규격(들기·먹기 `eat`·앉기 `seats`)으로 쓰고, `decor` 면 외형만 있다.
 - 새 동작: `tools/motions/rocketbox.py` → `retarget.py`(`motion_list_rb.tsv`, `motion_list_kk.tsv`).
 - 받은 파일과 결과물은 비공개 자산 폴더에만 둔다. 출처·이용 조건은 `env/asset_sources.json`.
+
+### 확장판 배경 실측(위와 같은 장면·조건, 공원)
+| | 원래 배경 | 확장판 |
+|---|---|---|
+| 렌더 | 898초 | 1,127초 |
+| CPU | 3,003초 | 3,720초 |
+| 최대 메모리 | 1,963MB | 2,041MB |
+| 계산 비용(공개 단가) | $0.0298 | $0.0374 |
+
+공원이 가장 무겁다(나무 포함 약 64만 삼각형). 거리는 26만, 실내는 6만 안팎이다. 비용을 줄이려면 그 연출만 `world.decor` 를 `"basic"` 으로 둔다.
