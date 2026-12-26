@@ -88,7 +88,7 @@ export async function anim3dAssets(blobs: JobBlobStore, env: Env = process.env):
 }
 
 // ── 별도 프로세스 ───────────────────────────────────────────────────
-const PASS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'NODE_ENV', 'FFMPEG_PATH', 'LD_LIBRARY_PATH', 'ANIM3D_GL', 'ANIM3D_BROWSER', 'ANIM3D_CHROMIUM_PATH']
+const PASS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'NODE_ENV', 'FFMPEG_PATH', 'LD_LIBRARY_PATH', 'ANIM3D_GL', 'ANIM3D_LOOK', 'ANIM3D_BROWSER', 'ANIM3D_CHROMIUM_PATH']
 type ChildResult = { code: number | null; stdout: string; stderr: string; stopped: 'timeout' | 'abort' | null }
 /** 비밀 환경 변수는 넘기지 않는다. 시간이 넘거나 취소되면 브라우저·인코더까지 프로세스 묶음째 끝낸다. */
 function child(args: string[], o: { input?: string; assets: string; env?: Env; timeoutMs: number; signal?: AbortSignal; heapMb?: number }): Promise<ChildResult> {

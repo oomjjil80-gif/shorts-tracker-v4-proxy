@@ -44,6 +44,7 @@
 | `ANIM3D_WORKER` | (꺼짐) | `on` 인 Worker 만 3D Job 을 맡는다. 다른 Job 이 항상 먼저다 |
 | `ANIM3D_RENDER_WORKERS` | 1 | CPU·메모리가 허용하는 범위에서만 늘어난다. 구운 조명 장면은 작업자마다 3코어·1.4GB 가 있어야 늘린다(4코어에서는 2개로 해도 빨라지지 않고 메모리만 3.2GB) |
 | `ANIM3D_TIMEOUT_MS`, `ANIM3D_MAX_MB` | 20분, 작업자 수에 비례 | 넘으면 중단(`world` 장면은 예상 시간의 1.5배까지). 끝난 CUT 은 보존 |
+| `ANIM3D_LOOK` | cinema | `studio` 면 새 자동 연출을 이전 화면으로 만든다. 저장한 연출은 바뀌지 않는다(`docs/anim3d-cinema.md`) |
 | `ANIM3D_GL` | 자동 | `mesa-vulkan-drivers` 가 있으면 lavapipe, 없으면 SwiftShader(구운 조명 장면 실측 2.4배 느림) |
 
 렌더 중에는 그 Worker 가 다른 Job 을 처리하지 못한다. Worker 가 하나뿐이면 켜기 전에 이 점을 정해야 한다.

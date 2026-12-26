@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { Quaternion, Vector3 } from 'three'
-import { blendFrames, floorBlocks, isOpen, lighting, nearestOpen, outputSeconds, route, SEASONS, solidBoxes, stateAt, STATES, timeMap, TIMES, WEATHERS } from '../lib/anim3d/engine/world.mjs'
+import { blendFrames, floorBlocks, isOpen, isStudio, lighting, nearestOpen, outputSeconds, route, SEASONS, solidBoxes, stateAt, STATES, timeMap, TIMES, WEATHERS } from '../lib/anim3d/engine/world.mjs'
 import { drips, EFFECTS } from '../lib/anim3d/engine/effects.mjs'
 import { WORLD_VERBS } from '../lib/anim3d/engine/interact.mjs'
 import { compile, VERB_PARAMS, VERBS } from '../lib/anim3d/engine/director.mjs'
@@ -12,6 +12,7 @@ import { createEvaluator } from '../lib/anim3d/engine/stage.mjs'
 import { loadAssets } from '../lib/anim3d/engine/assets.mjs'
 import { buildProject, engineVersion } from '../lib/anim3d/project.mjs'
 import { balance, loadStudio, studioLight, thingSurface } from '../lib/anim3d/three/studio.js'
+import { rigOf } from '../lib/anim3d/three/cinema.js'
 
 const ASSETS = fileURLToPath(new URL('../poc/anim-engine/assets', import.meta.url)), V = '1.5.0-rc1'
 const has = existsSync(`${ASSETS}/masters-${V}/masters.json`) && Boolean(JSON.parse(readFileSync(`${ASSETS}/env/registry.json`, 'utf8')).props.hamburger)
@@ -107,7 +108,19 @@ test('the studio look keeps the eating hand out of the head and leaves other loo
   const plain = make({}), studio = make({ look: 'studio' })
   assert.ok(plain.z < 0.24) // 이전 화면은 그대로(손이 머리 안)
   assert.ok(studio.z > 0.24 + 0.12, `손이 얼굴에 너무 가깝다 ${studio.z}`)
-  assert.ok(make({ look: 'cinema' }).errors.length)
+  assert.ok(make({ look: 'cinema' }).equals(studio)) // 시네마 화면은 동작과 잡는 자리를 바꾸지 않는다
+  assert.ok(make({ look: 'film' }).errors.length)
+})
+
+test('every time and weather has a cinema light that keeps faces readable and colours natural', () => {
+  for (const outdoor of [true, false]) for (const time of Object.keys(TIMES)) for (const weather of Object.keys(WEATHERS)) {
+    const r = rigOf(outdoor, { time, weather }), name = `${outdoor} ${time} ${weather}`
+    for (const v of [r.key, r.amb, r.rimK, r.exposure, r.con, r.sat, ...r.keyColor, ...r.ambColor, ...r.rim, ...r.lift, ...r.gain, ...r.sky]) assert.ok(Number.isFinite(v), name)
+    assert.ok(r.sat <= 1.25 && r.con <= 0.35 && r.amb >= 0.6 && r.lift.every((v) => v >= 0), name) // 과한 채도·대비와 암부 손실을 막는다
+    assert.ok(outdoor || r.haze === 0, name)
+  }
+  assert.notEqual(rigOf(true, { weather: 'rain' }), rigOf(true, {})); assert.notEqual(rigOf(true, { time: 'night' }), rigOf(false, { time: 'night' }))
+  assert.deepEqual(['studio', 'cinema', undefined].map((look) => isStudio({ look })), [true, true, false])
 })
 
 test('the studio light keeps the baked day and follows time, weather and lamps', async () => {
