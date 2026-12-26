@@ -2,6 +2,8 @@
 // 파일은 내용 해시 이름(anim3d/masters/files/)으로 한 번만 올라간다: 새 묶음은 바뀐 파일만 더하고 목록을 새로 쓴다.
 //   tsx tools/anim3d-assets.ts <자산 폴더> <묶음 이름>             # 목록만 출력(업로드 없음)
 //   ANIM3D_RIGHTS_CONFIRMED=yes tsx tools/anim3d-assets.ts <자산 폴더> <묶음 이름> --upload
+//   ANIM3D_TEST_UPLOAD=yes … test-<이름> --upload                 # 권리 확인 전 비공개 시험용. 이 이름의 묶음은 운영(on)에서 쓸 수 없다
+// 중간에 끊기면 같은 명령을 다시 실행한다: 이미 올라간 파일은 건너뛰고, 목록은 모두 올라간 뒤에만 쓴다.
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
@@ -21,11 +23,20 @@ const paths = [...new Set(['env/registry.json', 'env/motions.json', 'env/motion_
 const files = paths.map((f) => { const bytes = readFileSync(f); return { path: relative(dir, f), sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length } })
 console.log(JSON.stringify({ pack, masterVersion: version, files: files.length, unique: new Set(files.map((f) => f.sha256)).size, bytes: files.reduce((n, f) => n + f.bytes, 0) }))
 if (flag === '--upload') {
-  if (process.env.ANIM3D_RIGHTS_CONFIRMED !== 'yes') { console.error('캐릭터 이용 권리를 확인하기 전에는 올리지 않습니다(ANIM3D_RIGHTS_CONFIRMED=yes).'); process.exit(1) }
+  if (process.env.ANIM3D_RIGHTS_CONFIRMED !== 'yes' && !(process.env.ANIM3D_TEST_UPLOAD === 'yes' && pack.startsWith('test-'))) { console.error('캐릭터 이용 권리를 확인하기 전에는 올리지 않습니다(ANIM3D_RIGHTS_CONFIRMED=yes).'); process.exit(1) }
   const { createVercelJobBlobStore } = await import('../lib/jobs/blobs.js')
   const blobs = createVercelJobBlobStore(), manifest = `anim3d/masters/${pack}/manifest.json`
   if (await blobs.getJson(manifest)) { console.error('같은 이름의 묶음이 있습니다. 새 이름을 쓰세요.'); process.exit(1) }
-  for (const f of files) await blobs.putBytes(assetFilePath(f.path, f.sha256), readFileSync(join(dir, f.path)), TYPES[extname(f.path)])
+  let sent = 0, kept = 0
+  const queue = [...new Map(files.map((f) => [f.sha256 + extname(f.path), f])).values()], { head } = await import('../lib/objectStorage.js')
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let f = queue.shift(); f; f = queue.shift()) {
+      const path = assetFilePath(f.path, f.sha256)
+      if ((await head(path, { legacyFallback: false }))?.size === f.bytes) { kept += f.bytes; continue }
+      await blobs.putBytes(path, readFileSync(join(dir, f.path)), TYPES[extname(f.path)]); sent += f.bytes
+    }
+  }))
+  console.log(JSON.stringify({ sentBytes: sent, alreadyStoredBytes: kept }))
   await blobs.putJson(manifest, { schema: 'anim3d-pack/1', masterVersion: version, files })
   console.log(`업로드 완료: ${manifest}`)
 }

@@ -50,6 +50,7 @@ test('flag is off by default, needs rights in production and never runs test mod
   assert.equal(anim3dState({ ANIM3D_MODE: 'on' }).enabled, false)
   assert.equal(anim3dState({ ANIM3D_MODE: 'on', ANIM3D_RIGHTS_CONFIRMED: 'yes' }).enabled, true)
   assert.equal(anim3dState({ ANIM3D_MODE: 'test', RAILWAY_ENVIRONMENT_NAME: 'production' }).enabled, false)
+  assert.equal(anim3dState({ ANIM3D_MODE: 'on', ANIM3D_RIGHTS_CONFIRMED: 'yes', ANIM3D_ASSETS_PACK: 'test-1' }).enabled, false) // 시험용 자산은 운영에서 쓰지 않는다
   setEnv({})
   const w = await world()
   assert.equal((await w.post({ taskType: 'job_anim3d_check', probe: true })).data.enabled, false)
@@ -63,6 +64,7 @@ test('in production only listed workspaces reach 3D assets or start a render', a
   const env = { ...on, ANIM3D_WORKSPACES: ` ${mine.slice(0, 16)} , ${'c'.repeat(16)}` }
   assert.equal(anim3dAllowed(mine, env), true); assert.equal(anim3dAllowed(other, env), false)
   assert.equal(anim3dAllowed(other, { ANIM3D_MODE: 'test' }), true)
+  assert.equal(anim3dAllowed(other, { ANIM3D_MODE: 'test', RAILWAY_ENVIRONMENT_NAME: 'anim3d-test' }), false, '인터넷에 열린 시험 서버도 목록이 있어야 한다')
   const fail = async () => assert.fail('허용되지 않은 작업공간은 저장소에 닿지 않는다')
   const probe: any = await anim3dHttp(fail as any, {} as any, other, { taskType: 'job_anim3d_check', probe: true }, undefined, env)
   assert.equal(probe.enabled, false); assert.match(probe.message, /b{16}/)

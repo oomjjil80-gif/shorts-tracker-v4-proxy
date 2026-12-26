@@ -48,6 +48,7 @@
 
 렌더 중에는 그 Worker 가 다른 Job 을 처리하지 못한다. Worker 가 하나뿐이면 켜기 전에 이 점을 정해야 한다.
 Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="... mesa-vulkan-drivers"` 가 필요하다(운영에서 확인 전).
+실제 서버 시험 절차와 비용 상한은 `docs/anim3d-railway-test.md`.
 
 ## 켜는 순서
 1. 권리 확인 → `ANIM3D_RIGHTS_CONFIRMED=yes` 로 `tools/anim3d-assets.ts` 업로드(기본은 목록만 확인). 이미 있는 묶음은 덮어쓰지 않는다.

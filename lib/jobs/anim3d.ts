@@ -34,6 +34,7 @@ const okHash = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{
 export function anim3dState(env: Env = process.env): { enabled: boolean; mode: string; message: string } {
   const mode = String(env.ANIM3D_MODE || 'off')
   if (mode === 'on' && env.ANIM3D_RIGHTS_CONFIRMED !== 'yes') return { enabled: false, mode, message: '캐릭터 이용 권리 확인 전이라 3D 제작을 켤 수 없습니다.' }
+  if (mode === 'on' && env.ANIM3D_ASSETS_PACK?.startsWith('test-')) return { enabled: false, mode, message: '시험용 캐릭터 자산은 운영에서 사용할 수 없습니다.' }
   if (mode === 'test' && (env.RAILWAY_ENVIRONMENT_NAME === 'production' || env.VERCEL_ENV === 'production')) return { enabled: false, mode, message: '3D 제작 검증 모드는 운영 배포에서 사용할 수 없습니다.' }
   if (mode !== 'on' && mode !== 'test') return { enabled: false, mode: 'off', message: '3D 애니메이션 제작 기능이 꺼져 있습니다.' }
   return { enabled: true, mode, message: '' }
@@ -43,7 +44,7 @@ export const anim3dWorker = (env: Env = process.env) => anim3dState(env).enabled
 /** 캐릭터 원본과 서버 비용을 지킨다: 동기화 키는 누구나 만들 수 있으므로, 운영(on)에서는 ANIM3D_WORKSPACES 에 적은 작업공간(코드 16자 이상, 쉼표 구분)만 3D 를 쓴다. */
 export function anim3dAllowed(ws: string, env: Env = process.env) {
   const list = (env.ANIM3D_WORKSPACES ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[0-9a-f]{16,64}$/.test(x))
-  return list.length ? list.some((x) => ws.startsWith(x)) : anim3dState(env).mode !== 'on'
+  return list.length ? list.some((x) => ws.startsWith(x)) : anim3dState(env).mode !== 'on' && !env.RAILWAY_ENVIRONMENT_NAME // 인터넷에 열린 시험 서버도 목록이 있어야 한다
 }
 const masterVersion = (env: Env = process.env) => env.ANIM3D_MASTER_VERSION || '1.7.0-rc1'
 
