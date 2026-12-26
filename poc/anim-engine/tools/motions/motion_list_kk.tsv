@@ -1,0 +1,18 @@
+# KayKit Adventurers 1.0(CC0). tools/motions/rocketbox.py 로 먼저 풀어 둔다
+dodge_back	뒤로 펄쩍 피하기	액션	kk:Dodge_Backward	once	3
+dodge_left	왼쪽으로 펄쩍 피하기	액션	kk:Dodge_Left	once	3
+dodge_right	오른쪽으로 펄쩍 피하기	액션	kk:Dodge_Right	once	3
+hit_stagger	맞고 휘청하기	몸개그	kk:Hit_B	once	3
+flop_down	벌러덩 드러눕기	몸개그	kk:Lie_Down	once	3
+flop_rise	누웠다 벌떡 일어나기	몸개그	kk:Lie_StandUp	once	3
+knockout	맞고 뒤로 뻗기	몸개그	kk:Death_A	once	3
+collapse	앞으로 푹 쓰러지기	몸개그	kk:Death_B	once	3
+floor_sit	바닥에 털썩 앉기	일상	kk:Sit_Floor_Down	once	3
+floor_sit_idle	바닥에 앉아 있기	일상	kk:Sit_Floor_Idle	loop	3
+floor_rise	바닥에서 일어서기	일상	kk:Sit_Floor_StandUp	once	3
+throw_over	머리 위로 던지기	상호작용	kk:Throw	once	3
+cast_raise	두 팔 들어 기 모으기	감정	kk:Spellcast_Raise	once	3
+cheer_hop	깡충 뛰며 만세	감정	kk:Cheer	once	3
+spin_swing	빙글 돌며 휘두르기	액션	kk:2H_Melee_Attack_Spin	once	3
+leap_far	멀리 뛰기	액션	kk:Jump_Full_Long	once	3
+kick_front	앞차기	액션	kk:Unarmed_Melee_Attack_Kick	once	3

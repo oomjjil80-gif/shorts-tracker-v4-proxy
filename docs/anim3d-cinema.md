@@ -9,6 +9,8 @@
 | 이미 저장한 연출 | 적힌 `look` 그대로(이전 화면은 픽셀까지 같다) |
 | 연출 계획의 `world.look` 을 `"studio"` 로 | 그 영상만 이전 화면 |
 | API·Worker 환경 변수 `ANIM3D_LOOK=studio` | 새 자동 연출도 이전 화면 |
+| `world.decor: "rich"` | 배경을 꾸밈 확장판으로 그린다(새 자동 연출의 기본값). 없거나 `"basic"` 이면 원래 배경 |
+| API·Worker 환경 변수 `ANIM3D_DECOR=basic` | 새 자동 연출도 원래 배경 |
 | `world.focus: 0` | 배경 흐림을 끈다(렌즈 바로 앞 물체의 흐림은 남는다) |
 
 구운 조명이 없는 배경이면 `studio` 와 똑같이 기본 화면으로 내려간다. 휴대폰 미리보기는 `studio` 처럼 가벼운 화면을 쓴다.
@@ -45,3 +47,13 @@
 | 계산한 서버 사용량 | $0.0330 | $0.0298 |
 
 장면을 네 번 열고 닫아도 남는 GPU 자원과 JS 메모리는 늘지 않았다. 견적 상수는 느린 쪽(studio)을 함께 쓴다.
+
+## 꾸밈 확장판 배경(`world.decor: "rich"`)
+공원·거실·주방·아이 방·도시 거리 5종. 원래 12종은 그대로 두고 `backgrounds[id].rich` 로 덧붙인다. 확장판이 없는 배경은 원래 모습으로 그린다.
+
+- **바뀌는 것**: 벽·바닥·나무·건물·장식 GLB 와 구운 빛. **바뀌지 않는 것**: 걷는 곳, 가구 자리, 문, 카메라 범위, 가림 상자(검사: `tools/anim3d-world.test.mjs`).
+- `rich.plain` 의 GLB(나뭇잎·꽃·울타리·길가 소품)는 구운 빛 지도를 쓰지 않는다. 작은 조각이 많으면 빛 지도 한 칸보다 작아 어둡게 뭉개지기 때문이다.
+- 만들기: `blender/env_rich.py <assets> <원본 에셋> <배경>` → `RICH=1 blender/bake_light.py` → `blender/pack_light.py`. 원본 에셋은 색 지도를 읽어 단색 재질로 바꾸므로 계절·야간 창문·질감 규칙이 그대로 적용된다(`blender/kit.py`). 나무는 `blender/trees.py`.
+- 새 소품: `blender/props_more.py … --register`. 등록 정보의 `role` 이 `use` 면 기존 상호작용 규격(들기·먹기 `eat`·앉기 `seats`)으로 쓰고, `decor` 면 외형만 있다.
+- 새 동작: `tools/motions/rocketbox.py` → `retarget.py`(`motion_list_rb.tsv`, `motion_list_kk.tsv`).
+- 받은 파일과 결과물은 비공개 자산 폴더에만 둔다. 출처·이용 조건은 `env/asset_sources.json`.

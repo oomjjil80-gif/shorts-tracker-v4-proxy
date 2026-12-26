@@ -1,5 +1,5 @@
 """배경의 간접광을 한 번 구워 실시간 렌더러가 쓰게 한다(원본 배경·소품 GLB 는 바꾸지 않는다). 모든 배경이 같은 설정을 쓴다.
-  .venv/bin/python blender/bake_light.py <assets> <배경> <출력 폴더> [배율]
+  .venv/bin/python blender/bake_light.py <assets> <배경> <출력 폴더> [배율]      RICH=1 이면 꾸밈 확장판(rich)을 굽는다
 결과: room | front | props(제자리 가구 전부) 의 .npy + 두 번째 UV 를 가진 GLB, probe(둘러본 풍경). 실내는 낮(이름) 과 실내등(이름_lamp) 두 벌"""
 import bpy, json, math, os, sys, time
 import numpy as np
@@ -16,8 +16,10 @@ def load(path, group, pos=(0, 0, 0), yaw=0):
     for o in new:
         if o.parent is None and (yaw or any(pos)): o.rotation_mode = 'XYZ'; o.location = B(pos); o.rotation_euler = (0, 0, math.radians(yaw))
     groups.setdefault(group, []).extend(new); return new
-load(bg['glb'], 'room')
-if more.get('front'): load(more['front'], 'front')
+rich = bg['rich'] if os.environ.get('RICH') else {}
+load(rich.get('glb', bg['glb']), 'room')
+if more.get('front'): load(rich.get('front', more['front']), 'front')
+for p in rich.get('plain', []): load(p, 'plain')  # 나무: 그늘만 드리우고 굽지는 않는다
 ids = []
 for p in bg['placements']: load(reg['props'][p['asset']]['glb'], p['id'], p['pos'], p.get('yaw', 0)); ids.append(p['id'])
 for g in (more.get('gates') or bg.get('gates') or {}).values():

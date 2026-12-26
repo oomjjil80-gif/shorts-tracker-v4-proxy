@@ -1,5 +1,6 @@
 """BVH(사람 모션 캡처) → 엔진 공통 인간형 골격의 동작 묶음.
   python retarget.py <CMU 저장소 폴더> <motion_list.tsv> <out/motions.json> [--only id,id]
+  python retarget.py <rocketbox.py 출력 폴더> <motion_list_rb.tsv|motion_list_kk.tsv> <out/motions_rb.json>
 캐릭터와 무관한 형식으로 저장한다: 관절 회전(기본 자세 = 팔·다리를 내린 차렷)과 발 닿음, 다리 길이로 나눈 이동.
 캐릭터별 비율 보정(발 고정, 팔이 몸에 파묻히지 않게)은 엔진(lib/anim3d/engine/mocap.mjs)이 불러올 때 한다.
 원본 동작 파일과 결과 묶음은 공개 저장소에 올리지 않는다."""
@@ -17,6 +18,8 @@ NEXT = {'LeftArm': 'LeftForeArm', 'LeftForeArm': 'LeftHand', 'LeftHand': 'LeftHa
 
 
 def load(path):
+    if path.endswith('.npz'):  # rocketbox.py 가 푼 것(Rocketbox·KayKit)
+        z = np.load(path); return list(z['names']), z['P'], [R.from_quat(z['Q'][:, i]) for i in range(len(z['names']))], len(z['P'])
     head, body = open(path, encoding='latin-1').read().split('MOTION', 1)
     names, parents, offs, chans, stack, end = [], [], [], [], [], False
     for line in head.splitlines():
@@ -194,10 +197,11 @@ def pick(m, mode, sec, cat='', free=False):
 def build(args):
     root, row = args
     mid, name, cat, src, mode, sec = row[:6]
-    path = f"{root}/data/{int(src.split('_')[0]):03d}/{src}.bvh"
+    path = f"{root}/{src[3:]}.npz" if src[2] == ':' else f"{root}/data/{int(src.split('_')[0]):03d}/{src}.bvh"
     m = convert(path)
     if mode == 'loco' and m['n'] < 20: return dict(id='m_' + mid, error='short')
-    try: a, b, score = pick(m, mode, float(sec), cat, len(row) > 6 and row[6] == 'free')
+    # Rocketbox 의 이동 동작은 파일 하나가 이미 한 바퀴(두 걸음), KayKit 은 손으로 만든 짧은 동작이라 통째로 쓴다
+    try: a, b, score = (0, m['n'], 0.0) if src[:3] == 'kk:' or (mode == 'loco' and src[:3] == 'rb:') else pick(m, mode, float(sec), cat, len(row) > 6 and row[6] == 'free')
     except ValueError as e: return dict(id='m_' + mid, error=str(e))
     g = smooth(m['glob'])[a:b].copy(); X = gaussian_filter1d(m['X'], 0.7, axis=0)[a:b].copy(); ix = m['ix']
     X[:, :, 1] -= np.percentile(X[:, [ix[k] for k in ('LeftToeBase', 'RightToeBase', 'LeftFoot', 'RightFoot')], 1].min(1), 4)  # 구간마다 바닥을 다시 잡는다

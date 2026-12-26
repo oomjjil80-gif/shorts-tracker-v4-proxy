@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { Quaternion, Vector3 } from 'three'
-import { blendFrames, floorBlocks, isOpen, isStudio, lighting, nearestOpen, outputSeconds, route, SEASONS, solidBoxes, stateAt, STATES, timeMap, TIMES, WEATHERS } from '../lib/anim3d/engine/world.mjs'
+import { backgroundOf, blendFrames, floorBlocks, isOpen, isStudio, lighting, nearestOpen, outputSeconds, route, SEASONS, solidBoxes, stateAt, STATES, timeMap, TIMES, WEATHERS } from '../lib/anim3d/engine/world.mjs'
 import { drips, EFFECTS } from '../lib/anim3d/engine/effects.mjs'
 import { WORLD_VERBS } from '../lib/anim3d/engine/interact.mjs'
 import { compile, VERB_PARAMS, VERBS } from '../lib/anim3d/engine/director.mjs'
@@ -137,4 +137,29 @@ test('the studio light keeps the baked day and follows time, weather and lamps',
   const cosy = balance([0.72, 0.63, 0.52], [0.16, 0.11, 0.06], false), pale = balance([0.9, 0.95, 1.1], [0.05, 0.05, 0.04], false) // 방의 평균 색·밝기로 화면을 고르게 맞춘다
   assert.ok(cosy.white[2] > 1 && pale.white[2] < 1 && pale.exposure < cosy.exposure && pale.lamp > cosy.lamp)
   assert.equal(await loadStudio({ background: { zones: [{ id: 'a' }] }, registry: { backgrounds: { a: {} } } }), null) // 구운 자료가 없으면 기존 화면
+})
+
+test('rich decor changes only what is drawn, never where actors and cameras go', () => {
+  const base = { glb: 'env/bg/a.glb', root: 'BG_a', sky: '#fff', walk: [-2, 2, -1, 2], walls: [], camera: { azimuth: [-50, 50], elevation: [2, 30], maxDistance: 9 }, placements: [{ id: 'sofa', asset: 'sofa', pos: [0, 0, -1] }], more: { front: 'env/bg/a_front.glb', occluders: [[[0, 0, 0], [1, 1, 1]]] } }
+  const registry = { props: {}, backgrounds: { a: { ...base, rich: { glb: 'env/rich/a.glb', front: 'env/rich/a_front.glb', plain: ['env/rich/a_trees.glb'], studio: { dir: 'env/s/a' } } }, b: base } }
+  const at = (background, decor) => backgroundOf({ background, world: { look: 'cinema', ...(decor ? { decor } : {}) } }, registry)
+  const plain = at('a'), rich = at('a', 'rich'), strip = (b) => JSON.stringify({ ...b, rich: undefined, zones: b.zones.map(({ glbs, rich: _, ...z }) => z) })
+  assert.deepEqual(plain.zones[0].glbs, ['env/bg/a.glb', 'env/bg/a_front.glb'])
+  assert.equal(plain.zones[0].rich, undefined)
+  assert.deepEqual(at('a', 'basic').zones[0].glbs, plain.zones[0].glbs)
+  assert.deepEqual(rich.zones[0].glbs, ['env/rich/a.glb', 'env/rich/a_front.glb'])
+  assert.deepEqual(rich.zones[0].rich.plain, ['env/rich/a_trees.glb'])
+  assert.equal(strip(rich), strip(plain))
+  assert.deepEqual(at('b', 'rich').zones[0].glbs, plain.zones[0].glbs) // 확장판이 없는 배경은 원본 그대로
+})
+
+test('props say in the registry how they are eaten or sat on', { skip: !has || !JSON.parse(readFileSync(`${ASSETS}/env/registry.json`, 'utf8')).props.apple }, () => {
+  process.env.ANIM3D_ASSETS_DIR = ASSETS
+  const run = (steps, props) => compile({ schema: 'globloani.director/1', meta: { id: 't', fps: 24 }, background: 'park', world: { decor: 'rich' }, props, timeline: steps, actors: [{ id: 'noob', master: `GA-CHAR-NOOB@${V}`, start: { pos: [-0.9, 0.9], yaw: 20 } }] }, loadAssets({ actors: [{ master: `x@${V}` }] }))
+  const eat = run([{ actor: 'noob', do: 'pick', prop: 'x' }, { actor: 'noob', do: 'eat', prop: 'x', bites: 3 }], [{ id: 'x', asset: 'apple', pos: [-0.3, 0, 1.6] }])
+  assert.ok(eat.ok, JSON.stringify(eat.errors))
+  assert.equal(eat.events.filter((e) => e.type === 'bite').length, 3)
+  const sit = run([{ actor: 'noob', do: 'sit', on: 'x' }], [{ id: 'x', asset: 'armchair', pos: [0, 0, -0.1] }])
+  assert.ok(sit.ok, JSON.stringify(sit.errors))
+  assert.equal(run([{ actor: 'noob', do: 'sit', on: 'x' }], [{ id: 'x', asset: 'taxi', pos: [2.4, 0, 1.5] }]).ok, false) // 외형만 있는 소품
 })
