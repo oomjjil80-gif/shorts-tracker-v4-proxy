@@ -186,17 +186,23 @@ test('the acting stage is opt-in: hands, blinks and squash appear only with worl
 })
 
 test('the same moment is played differently by character and partner, and never against the motion', async () => {
-  const { afterShock, PERSONA, tint } = await import('../lib/anim3d/engine/persona.mjs'), { EXPRESSION_LIST, faceOf, TONES } = await import('../lib/anim3d/engine/emotion.mjs')
+  const { afterShock, moodOf, PERSONA, PERSONA_STATUS, respond, tint } = await import('../lib/anim3d/engine/persona.mjs'), { EXPRESSION_LIST, faceOf, TONES } = await import('../lib/anim3d/engine/emotion.mjs')
   const names = new Set(EXPRESSION_LIST.map(([id]) => id)), cast = Object.keys(PERSONA)
   assert.ok(new Set(cast.map((c) => tint(c, 'smile'))).size >= 4)
   assert.notEqual(tint('gubby', 'smile', 'noob'), tint('gubby', 'smile', 'black')) // 같은 미소도 상대가 다르면 다르다
-  assert.equal(afterShock('noob', 'gubby').face, 'scared'); assert.equal(afterShock('noob', 'black').face, 'playful')
+  assert.equal(afterShock('noob', 'gubby').face, 'scared'); assert.equal(afterShock('noob', 'black').face, 'flustered') // 착한 뉴비는 맞수가 넘어져도 비웃지 않는다
+  assert.equal(PERSONA_STATUS, 'draft')
+  assert.notDeepEqual(respond('black', 'harm', 'noob'), respond('black', 'harm', 'noob', { mood: 'thanks' })) // 앞서 있었던 일에 따라 달라진다
+  assert.equal(respond('gubby', 'harm', 'black', { mood: 'grudge' }).face, 'happy')
+  const past = [{ type: 'take', t: 1, from: 'gubby', to: 'black' }, { type: 'hug', t: 2, from: 'mom', to: 'gubby' }], self = (x) => x
+  assert.deepEqual([moodOf('gubby', 'black', past, 3, self), moodOf('noob', 'black', past, 3, self), moodOf('gubby', 'mom', past, 3, self), moodOf('gubby', 'black', past, 0.5, self)], ['grudge', 'grudge', 'thanks', null])
+  assert.equal(new Set(['noob', 'black', 'rich', 'dad', 'mom', 'son'].map((c) => JSON.stringify([respond(c, 'harm'), respond(c, 'mess'), respond(c, 'robbed'), respond(c, 'gift')]))).size, 6)
   assert.equal(tint('cleaning_robot', 'happy'), 'happy') // 성향이 없는 캐릭터는 그대로
   const { polish } = await import('../lib/anim3d/engine/actdirect.mjs'), given = (to) => { // 같은 선물도 받는 이에 따라 다르게 받는다
     const actors = new Map([['noob', { id: 'noob', char: 'noob', human: true, clips: [], expressions: [], gaze: [] }], [to, { id: to, char: to, human: true, clips: [], expressions: [], gaze: [] }]]);
     polish({ actors, events: [{ type: 'handover', t: 2, from: 'noob', to }], duration: 4, r3: (x) => x, look: null }); return actors.get(to).expressions.at(-1)?.name;
   };
-  assert.deepEqual([given('mom'), given('rich'), given('black')], ['happy', 'satisfied', 'playful']);
+  assert.deepEqual([given('mom'), given('rich'), given('black')], ['happy', 'satisfied', 'suspicious']);
   for (const c of cast) for (const n of names) for (const p of [null, ...cast]) {
     assert.ok(names.has(tint(c, n, p)))
     for (const action of ['m_laugh_big', 'm_talk_angry', 'm_sob']) if ((faceOf(action).tone * (TONES[n] ?? 0)) >= 0) assert.ok(faceOf(action).tone * (TONES[tint(c, n, p, action)] ?? 0) >= 0, `${c} ${n} ${p} ${action}`)
