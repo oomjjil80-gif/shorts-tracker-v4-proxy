@@ -1,12 +1,12 @@
 // 3D 애니메이션 Job: 플래그·소유·승인·중복·취소·복구. 캐릭터 자산은 비공개라 저장소에 없으므로, 실제 계산·렌더 검사는 자산이 있는 곳에서만 돈다.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { createMemoryBlobStore, sha256 } from '../lib/jobs/blobs.js'
 import { createJobStore } from '../lib/jobs/store.js'
 import { createJobsHttp } from '../lib/jobs/http.js'
-import { anim3dAssets, anim3dQuote, anim3dState, renderWorkers } from '../lib/jobs/anim3d.js'
+import { anim3dAssets, anim3dMonthly, anim3dQuote, assetFilePath, anim3dState, renderWorkers } from '../lib/jobs/anim3d.js'
 import { firstStage, nextStage } from '../lib/jobs/pipeline.js'
 import { parseFillDirectionsInput, fillDirectionsPrompt, pickAnim3dPlan } from '../lib/story/sceneDirection.js'
 import { runOnce } from '../worker/runJob.js'
@@ -61,9 +61,18 @@ test('worker count follows CPU and memory; the quote never promises zero cost', 
   assert.equal(renderWorkers({ ANIM3D_RENDER_WORKERS: '4' }, { cpus: 4, availableMb: 16000 }).workers, 2)
   assert.equal(renderWorkers({ ANIM3D_RENDER_WORKERS: '4' }, { cpus: 8, availableMb: 2000 }).workers, 1)
   assert.equal(renderWorkers({}, { cpus: 2, availableMb: 900 }).enough, false)
+  assert.deepEqual([4, 8].map((cpus) => renderWorkers({ ANIM3D_RENDER_WORKERS: '4' }, { cpus, availableMb: 16000 }, true).workers), [1, 2], 'studio 는 작업자마다 3코어')
+  assert.ok(renderWorkers({}, { cpus: 4, availableMb: 16000 }, true).maxMb > 1750 && !renderWorkers({}, { cpus: 4, availableMb: 1700 }, true).enough)
   assert.ok(anim3dQuote(600).usd >= 0.01)
   assert.ok(anim3dQuote(600, true).seconds > anim3dQuote(600).seconds)
   assert.ok(anim3dQuote(600, true, true).seconds > anim3dQuote(600, true).seconds)
+  const [preview, standard, final] = (['preview', 'standard', 'final'] as const).map((quality) => anim3dQuote(600, true, true, { quality }))
+  assert.ok(preview.seconds < standard.seconds && standard.seconds < final.seconds)
+  assert.equal(final.aiUsd, 0)
+  const fix = anim3dQuote(100, true, true, { allFrames: 600 })
+  assert.ok(fix.serverUsd < final.serverUsd / 3 && fix.storageMb === final.storageMb, 'only the CUTs left to draw are charged')
+  assert.ok(anim3dQuote(600, true, true, { software: true }).seconds > final.seconds * 2)
+  assert.deepEqual(anim3dMonthly(600, true, true).months.map((m) => m.videos), [50, 100, 150])
 })
 
 test('existing workers never claim a 3D job and a 3D worker takes other jobs first', async () => {
@@ -82,14 +91,17 @@ test('existing workers never claim a 3D job and a 3D worker takes other jobs fir
   assert.equal((await w.store.listJobs(ws, 10)).some((j) => j.id === three.id), false)
 })
 
-test('private asset pack is verified file by file', async () => {
+test('private asset pack is verified file by file and one stored file serves every pack', async () => {
   setEnv({})
-  const blobs = createMemoryBlobStore(), file = Buffer.from('glb')
-  await blobs.putJson('anim3d/masters/p1/manifest.json', { files: [{ path: 'env/a.glb', sha256: 'bad' }] })
-  await blobs.putBytes('anim3d/masters/p1/env/a.glb', file, 'model/gltf-binary')
-  await assert.rejects(anim3dAssets(blobs, { ANIM3D_ASSETS_PACK: 'p1' }), /손상/)
-  await blobs.putJson('anim3d/masters/p1/manifest.json', { files: [{ path: 'env/a.glb', sha256: sha256(file) }] }, { overwrite: true })
-  assert.ok(existsSync((await anim3dAssets(blobs, { ANIM3D_ASSETS_PACK: 'p1' })) + '/env/a.glb'))
+  const blobs = createMemoryBlobStore(), file = Buffer.from('glb'), light = Buffer.from('baked light')
+  const files = [{ path: 'env/a.glb', sha256: sha256(file) }, { path: 'env/studio/room.e5', sha256: sha256(light) }, { path: 'env/copy/a.glb', sha256: sha256(file) }]
+  await blobs.putJson('anim3d/masters/p1/manifest.json', { files })
+  await blobs.putBytes(assetFilePath('env/a.glb', sha256(file)), file, 'model/gltf-binary')
+  await assert.rejects(anim3dAssets(blobs, { ANIM3D_ASSETS_PACK: 'p1' }), /손상/) // 구운 조명이 빠진 묶음은 쓰지 않는다
+  await blobs.putBytes(assetFilePath('env/studio/room.e5', sha256(light)), light, 'application/octet-stream')
+  const dir = await anim3dAssets(blobs, { ANIM3D_ASSETS_PACK: 'p1' })
+  for (const f of files) assert.equal(sha256(readFileSync(`${dir}/${f.path}`)), f.sha256)
+  assert.equal(blobs.binaries.size, 2)
 })
 
 test('the existing director call can carry a 3D plan; without it nothing changes', () => {
@@ -168,6 +180,14 @@ test('check → approve → render → edit → recover', { skip: hasAssets ? fa
     const s = await status(first.hash)
     assert.equal(s.status, 'COMPLETE')
     assert.deepEqual(s.cuts.map((c: any) => [c.id, c.reused]), [['a', false], ['b', false]])
+    const progress = await w.blobs.getJson<any>(`anim3d/${ws}/progress/${s.jobId}.json`)
+    assert.deepEqual([progress.done, progress.frames], [2, progress.totalFrames])
+    assert.ok(s.render.cpuSeconds > 0 && s.render.usd > 0)
+    // 다 그린 연출은 다시 그릴 것이 없고, 다른 품질은 따로 그린다
+    const c = await check({ plan: plan() })
+    assert.deepEqual([c.estimates.final.cuts, c.estimates.standard.cuts], [[], ['a', 'b']])
+    assert.equal((await w.post({ taskType: 'job_anim3d_status', projectId: 'ep1', approvalHash: first.hash, quality: 'standard' })).data.status, 'NOT_STARTED')
+    assert.equal((await w.post({ taskType: 'job_anim3d_status', projectId: 'ep1', approvalHash: first.hash, quality: '4k' })).data.ok, false)
     assert.equal(s.cuts[1].from, s.cuts[0].to + 1)
     assert.equal(s.cuts[1].sfx[0].name, 'pop')
     firstCuts = s.cuts
@@ -181,6 +201,7 @@ test('check → approve → render → edit → recover', { skip: hasAssets ? fa
     const ops = [{ type: 'expression', actor: 'gubby', t: firstCuts[1].from / 30 + 0.4, name: 'surprise' }]
     const next = await approve({ plan: plan(), ops })
     assert.notEqual(next.hash, first.hash)
+    assert.deepEqual((await check({ plan: plan(), ops })).estimates.final.cuts, ['b'], 'the quote counts only the changed CUT')
     assert.equal((await start(next)).data.status, 'QUEUED')
     assert.equal(((await w.work(true)) as any).outcome, 'completed')
     const s = await status(next.hash)

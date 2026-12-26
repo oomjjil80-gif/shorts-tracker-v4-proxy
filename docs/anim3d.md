@@ -9,29 +9,46 @@
 ## API (`POST /api/story`, X-Sync-Key)
 | taskType | 하는 일 |
 |---|---|
-| `job_anim3d_check` | `probe` 켜짐 여부 · `guide` 사용할 수 있는 목록과 지시문 · `plan`+`ops` 검증, 승인 해시, CUT 구간, 예상 비용 · `preview` 미리보기 HTML |
+| `job_anim3d_check` | `probe` 켜짐 여부 · `guide` 사용할 수 있는 목록과 지시문 · `plan`(또는 이야기)+`ops` 검증, 승인 해시, CUT 구간, 품질별 견적 `estimates`, 월 추정 `monthly` · `preview` 미리보기 HTML |
 | `job_anim3d` | 저장된 프로젝트의 승인을 확인하고 비용 승인 뒤 Job 생성 |
 | `job_anim3d_status` | 진행 상황과 CUT 목록 |
 | `job_anim3d_download` | CUT MP4 |
 
 취소는 기존 `job_cancel`. 승인 해시 = 장면 + 자산 + 엔진 코드 + 렌더 설정. CUT 파일 이름은 그 구간 내용의 해시라 재시도·부분 수정 때 바뀐 CUT 만 그린다.
 
-자동 카메라는 캐릭터를 안전영역(가장자리 2.5% 안쪽)에 담고, 화면에 걸쳐 잘리는 캐릭터는 함께 담거나 완전히 뺀다. 손으로 고쳐 잘리는 CUT 은 `summary.cuts[].warn` 으로 알린다(막지 않음).
-효과음은 CUT 적용 때 기존 `audioEvents` 의 빈 SFX 칸(이름·시각)이 된다. 음원 첨부와 합성은 기존 기능이 한다.
+자동 카메라는 캐릭터를 안전영역(가장자리 2.5% 안쪽)에 담고, 화면에 걸쳐 잘리는 캐릭터는 함께 담거나 완전히 뺀다. 손으로 고쳐 잘리는 CUT 은 `summary.cuts[].warn` 으로 알린다(막지 않음). 직접 고른 구도에서 배경 건물이나 놓인 물건이 화면을 막으면 그 시간도 `수정 필요` 로 알린다.
+미리보기는 구운 빛을 싣지 않는다(배경마다 10MB 이상). 동작·구도·표정은 완성본과 같고 빛과 재질만 단순하다.
+효과음은 CUT 적용 때 기존 `audioEvents` 의 빈 SFX 칸(이름·시각)이 된다. ⑤ 오디오의 '기본 효과음·배경음 넣기'가 화면에서 계산한 소리(`anim3dSound.js`, 음원 파일 없음)로 채우고, 사용자가 넣은 파일은 바꾸지 않는다. 합성은 기존 MP4 만들기가 한다.
+
+## 품질과 견적
+`quality`: `preview` 360p(움직임 확인, CUT 에 적용하지 않음) · `standard` 720p · `final` 1080×1920(기본). 품질마다 CUT 파일이 따로다.
+- `estimates[품질]` 은 **아직 만들지 않은 CUT 만** 센다(시간·코어·메모리·서버·저장·전송 비용, AI 비용은 항상 0). 추정 상수는 `lib/jobs/anim3d.ts` 의 `FINAL`·`QUALITY` 이고 실측값이다.
+- 실제 사용량은 결과의 `render`(초, CPU 초, 최대 메모리, 계산한 금액)에 남는다. 금액은 Railway 공개 단가(RAM $10/GB·월, CPU $20/vCPU·월, 전송 $0.05/GB)로 계산한 값이며 청구서가 아니다.
+- 진행률은 그린 프레임 기준(`progress.frames/totalFrames`).
+
+## 저장 (비공개 R2)
+| 위치 | 내용 |
+|---|---|
+| `anim3d/masters/files/<sha256>.*` | 캐릭터·배경·소품·동작·구운 빛·질감. 내용이 같으면 한 번만 저장 |
+| `anim3d/masters/<묶음>/manifest.json` | 버전 묶음의 파일 목록. 프로젝트는 묶음 이름과 MASTER 버전만 참조한다 |
+| `anim3d/<작업공간>/plans`, `scenes` | 승인한 연출과 컴파일한 장면 |
+| `anim3d/<작업공간>/cuts/<구간 해시>[-품질].mp4` + `.json` | CUT 영상과 크기·해시. 같은 구간은 다시 만들지도 저장하지도 않는다 |
+
+효과음·배경음·최종 MP4·발행 정보는 기존 에피소드 저장(클라우드 동기화)에 들어간다. 저장은 세 번까지 다시 시도하고, 실패하면 `ANIM3D_STORAGE` 로 끝난 CUT 을 남긴 채 멈춘다.
 
 ## 환경 변수
 | 이름 | 기본 | 뜻 |
 |---|---|---|
 | `ANIM3D_MODE` | off | `test` 는 운영 배포에서 켜지지 않는다. `on` 은 `ANIM3D_RIGHTS_CONFIRMED=yes` 가 함께 있어야 한다 |
 | `ANIM3D_WORKER` | (꺼짐) | `on` 인 Worker 만 3D Job 을 맡는다. 다른 Job 이 항상 먼저다 |
-| `ANIM3D_RENDER_WORKERS` | 1 | CPU·메모리가 허용하는 범위에서만 늘어난다 |
+| `ANIM3D_RENDER_WORKERS` | 1 | CPU·메모리가 허용하는 범위에서만 늘어난다. 구운 조명 장면은 작업자마다 3코어·1.4GB 가 있어야 늘린다(4코어에서는 2개로 해도 빨라지지 않고 메모리만 3.2GB) |
 | `ANIM3D_TIMEOUT_MS`, `ANIM3D_MAX_MB` | 20분, 작업자 수에 비례 | 넘으면 중단(`world` 장면은 예상 시간의 1.5배까지). 끝난 CUT 은 보존 |
-| `ANIM3D_GL` | 자동 | `mesa-vulkan-drivers` 가 있으면 lavapipe, 없으면 SwiftShader(약 4배 느림) |
+| `ANIM3D_GL` | 자동 | `mesa-vulkan-drivers` 가 있으면 lavapipe, 없으면 SwiftShader(구운 조명 장면 실측 2.4배 느림) |
 
 렌더 중에는 그 Worker 가 다른 Job 을 처리하지 못한다. Worker 가 하나뿐이면 켜기 전에 이 점을 정해야 한다.
 Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="... mesa-vulkan-drivers"` 가 필요하다(운영에서 확인 전).
 
 ## 켜는 순서
-1. 권리 확인 → `ANIM3D_RIGHTS_CONFIRMED=yes` 로 `tools/anim3d-assets.ts` 업로드(기본은 목록만 확인).
+1. 권리 확인 → `ANIM3D_RIGHTS_CONFIRMED=yes` 로 `tools/anim3d-assets.ts` 업로드(기본은 목록만 확인). 이미 있는 묶음은 덮어쓰지 않는다.
 2. API 와 Worker 에 `ANIM3D_MODE=on`, `ANIM3D_ASSETS_PACK`, 맡길 Worker 에만 `ANIM3D_WORKER=on`.
 3. 화면은 기기마다 `?anim3d=1` 로 켠다(`?anim3d=0` 으로 끈다). 끄려면 `ANIM3D_MODE` 만 지우면 되고 이미 적용한 CUT 영상은 그대로다.
