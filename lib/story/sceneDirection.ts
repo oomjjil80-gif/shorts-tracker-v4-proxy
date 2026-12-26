@@ -71,7 +71,7 @@ export function fillDirectionsPrompt(p: { scenes: FillScene[]; targets: number[]
     p.title ? `[제목] ${p.title}` : '', p.summary ? `[요약]\n${p.summary}` : '',
     '[장면 목록]',
     JSON.stringify(p.scenes.map((s) => ({ sceneIndex: s.sceneIndex, label: s.label, narration: s.narration, ...(s.prompt ? { manualPrompt: s.prompt } : {}), ...(s.direction ? { existingDirection: s.direction } : {}), needsDirection: p.targets.includes(s.sceneIndex) })), null, 2),
-    p.anim3dGuide ? `[3D 연출 계획]\n위 장면 목록과 같은 순서·같은 개수의 scenes 로 3D 연출 계획을 만들어 anim3dPlanJson 에 JSON 문자열로 넣는다.\n${p.anim3dGuide}` : ''
+    p.anim3dGuide ? `[3D 연출 계획]\n위 장면 목록과 같은 순서·같은 개수의 scenes(이야기 구조라면 beats, "cuts":"exact")로 3D 연출 계획을 만들어 anim3dPlanJson 에 JSON 문자열로 넣는다.\n${p.anim3dGuide}` : ''
   ].filter(Boolean).join('\n')
 }
 export const FILL_DIRECTIONS_SCHEMA = {

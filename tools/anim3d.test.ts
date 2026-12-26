@@ -63,6 +63,7 @@ test('worker count follows CPU and memory; the quote never promises zero cost', 
   assert.equal(renderWorkers({}, { cpus: 2, availableMb: 900 }).enough, false)
   assert.ok(anim3dQuote(600).usd >= 0.01)
   assert.ok(anim3dQuote(600, true).seconds > anim3dQuote(600).seconds)
+  assert.ok(anim3dQuote(600, true, true).seconds > anim3dQuote(600, true).seconds)
 })
 
 test('existing workers never claim a 3D job and a 3D worker takes other jobs first', async () => {
@@ -128,6 +129,14 @@ test('check → approve → render → edit → recover', { skip: hasAssets ? fa
     assert.equal((await check({ plan: { ...plan(), cast: [{ id: 'noob', character: 'noob@9.9.9' }] } })).errors[0].code, 'UNKNOWN_MASTER')
     assert.equal((await check({ plan: { ...plan(), scenes: [{ steps: [{ actor: 'noob', do: 'wait', duration: 1e9 }] }] } })).errors[0].code, 'BAD_PARAM')
     assert.equal((await check({ plan: plan(), ops: [{ type: 'expression', actor: 'nobody', t: 0, name: 'smile' }] })).errors[0].code, 'BAD_OPS')
+  })
+  await t.test('a story is directed for free: the answer carries the plan to save, its checks and no job', async () => {
+    const c = await check({ story: '제목: 공 선물\n공원에서 뉴비가 구비에게 공을 준다. 구비가 공을 가지고 논다. 둘이 함께 기뻐한다.' })
+    assert.equal(c.valid, true, JSON.stringify(c.errors))
+    assert.equal(c.plan.schema, 'globloani.plan/1')
+    assert.equal(c.summary.cuts.length, c.plan.scenes.length)
+    assert.equal((await check({ plan: c.plan })).summary.approvalHash, c.summary.approvalHash)
+    assert.equal((await check({ story: '공룡이 달에서 춤춘다.' })).valid, false)
   })
   await t.test('automatic shots keep characters inside the safe area; a manual move that cuts one off is flagged, not blocked', async () => {
     const auto = await check({ plan: plan() })

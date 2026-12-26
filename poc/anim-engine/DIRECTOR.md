@@ -3,6 +3,7 @@
 ## 흐름
 
 ```
+기획안 문장 · 이야기 구조 (globloani.story/1) ──auto/──▶ 연출 계획 (globloani.plan/1)   ← 자동 연출 감독
 연출 계획 (globloani.plan/1) ──engine/plan.mjs──▶ 연출 Scene JSON
 기획 문장(.txt) ──engine/brief.mjs──▶ 연출 Scene JSON (globloani.director/1)   ← 보조
 연출 Scene JSON ──engine/director.mjs──▶ 검증 ──▶ 엔진 장면 (globloani.scene/1, motion 2) + 상호작용 이벤트
@@ -10,6 +11,7 @@
 ```
 
 ```bash
+node tools/auto.mjs <이야기.txt> <계획.json> [장면.json]   # 이야기 → 연출 계획 + 제작 전 검사
 node tools/plan.mjs <계획.json> <장면.json>          # 검증 + 자동 카메라
 node tools/plan.mjs --catalog <catalog.json>         # AI 감독에게 줄 MASTER 목록·스키마
 node three/preview.mjs <장면.json> <preview.html>    # 휴대폰 미리보기·수정
@@ -22,7 +24,38 @@ node tools/interaction_check.mjs <장면.json...>   # 관통·접촉·순간이�
 ```
 
 유료 AI API 를 쓰지 않습니다. `brief.mjs` 는 AI 가 아니라 정해진 낱말만 아는 규칙 변환기입니다(보조).
-실제 자동 연출은 기존 Tracker AI 연출 감독이 아래의 연출 계획 JSON 을 만들게 하는 방식이며, 연동은 TASK 11 범위입니다.
+자동 연출은 `lib/anim3d/auto` 가 하고, 기존 Tracker AI 연출 감독은 이야기 구조만 채웁니다.
+
+## 자동 연출 감독 (lib/anim3d/auto)
+
+이야기만 주면 자리·동작·표정·시선·카메라·소리 시점·시간을 정해 연출 계획을 만듭니다. AI 를 쓰지 않습니다.
+이야기는 두 가지로 받습니다. 어느 쪽이든 나오는 것은 아래의 연출 계획이고, 저장·승인·부분 수정·렌더는 그 계획으로 합니다.
+
+- **기획안 문장**: `제목 / 길이 / 장소 / 등장인물 / 소품 / 스토리` 를 적은 글. `story.mjs` 가 읽습니다. 못 읽은 문장은 `unread`, 목록에 없는 물건·인물은 `missing` 으로 돌려주고 비슷한 것으로 바꾸지 않습니다.
+- **이야기 구조** (`globloani.story/1`): 기존 AI 연출 감독이나 외부 AI 가 채우는 짧은 표입니다. 지시문은 `storyGuide()` 가 실제 자산으로 만듭니다.
+
+```json
+{"schema":"globloani.story/1","meta":{"title":"…","seconds":[15,20]},"background":"park","world":{"weather":"rain"},
+ "cast":["noob","gubby"],"beats":[{"act":"give","who":["noob"],"target":"gubby","prop":"ball"},{"act":"steal","who":["black"],"target":"gubby","prop":"ball","try":true},
+ {"act":"motion","motion":"바이올린 켜기","who":["mom"]},{"act":"celebrate","who":["noob","gubby"]}]}
+```
+
+`"cuts":"exact"` 를 넣으면 beat 하나를 CUT 하나로 지키고(장면 수가 정해진 프로젝트), 없으면 표정 CUT 을 끼우거나 "비틀거리다 넘어진다"를 한 CUT 으로 묶습니다.
+
+- **동작**: 의미로 찾아 PASS → 등급이 없는 기본 동작 → WARNING(`allowWarning` 과 검수 표시) 순서로 고르고 FAIL 은 고르지 않습니다. 기본 동작은 검증된 것으로 세지 않습니다(`UNVERIFIED`).
+- **시간**: `meta.seconds` 안에 들도록 빠르기를 맞춥니다. 행동이 많아 못 맞추면 `LENGTH` 로 알립니다.
+- **되풀이**: 초안을 빠르게 계산해 겹침이 있는 CUT 만 다른 방법으로 바꾸고, 안 되면 배치를 바꿉니다. 제한 시간(`LIMITS.directMs`) 안에서 가장 나은 것을 고릅니다.
+- **소리**: 효과음은 부딪히고 잡고 넘어지는 순간에 맞춘 이름과 시각, 배경음은 `bgm: {cue: start|change|stop, mood}` 시점만 적습니다. 음원은 넣지 않습니다.
+
+제작 전 검사(`precheck.mjs`)는 CUT 마다 `issues:[{level, code, message, at, hint}]` 를 줍니다. `fix` 는 고쳐야 할 것, `review` 는 사람이 볼 것입니다. 렌더를 막지는 않습니다.
+
+| code | 내용 |
+|---|---|
+| `PENETRATION` `BALL` `PROP` `FURNITURE` | 몸·공·소품·가구 겹침 |
+| `CONTACT` `HELD` `PROP_JUMP` | 손이 닿지 않음, 든 물건이 손에서 떨어짐, 소품이 순간 이동 |
+| `FACE_HIDDEN` `OCCLUDED` `HEADROOM` `SAFE_AREA` `EDGE` | 얼굴 가림, 위쪽 여백, 화면 밖 잘림 |
+| `CUT_SHORT` `CUT_LONG` `LENGTH` `HOOK` `ENDING` `CONTINUITY` | CUT·전체 길이, 첫 행동 시각, 마무리, CUT 사이 위치 |
+| `MOTION_FAIL` `MOTION_WARNING` `KNOWN_DEFECT` | 동작 등급, 이미 알려진 관통 조합 |
 
 ## 연출 계획 (globloani.plan/1)
 
@@ -172,6 +205,7 @@ node tools/interaction_check.mjs <장면.json...>   # 관통·접촉·순간이�
 ## Tracker 연결 (lib/anim3d/project.mjs)
 
 - 에피소드 전체를 한 Scene 으로 계산하고 `scenes[]` 하나가 CUT 하나가 됩니다. 위치·방향·자세·표정·소품 소유는 CUT 사이에 이어집니다.
+- `job_anim3d_check` 에 `plan` 대신 `story`(기획안 문장 또는 이야기 구조)를 주면 `plan`(저장할 연출 계획)·`report`·`summary.cuts[].issues`·`summary.bgm`·`estimate` 를 돌려줍니다. 저장·Job·AI 호출은 없습니다.
 - CUT 은 그 프레임 구간만 그립니다. 바뀌지 않은 CUT 은 다시 그리지 않습니다. 두 CUT 이 카메라 샷 하나를 함께 쓰면 한쪽을 고쳐도 둘 다 바뀝니다.
 - `minSeconds: { "장면 id": 초 }` 는 음성이 있는 CUT 에만 넘깁니다. 무음 콘텐츠는 계획의 시간을 그대로 씁니다.
 - `three/render.mjs frames <장면> <출력 폴더> --ranges 이름:a-b,이름:c-d` 는 브라우저를 한 번만 띄워 구간별 MP4 를 만듭니다.
