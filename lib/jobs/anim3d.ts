@@ -136,7 +136,7 @@ async function compute<T = any>(input: Record<string, unknown>, assets: string, 
 // 단가는 Railway 공개 사용량 요금(vCPU $20·메모리 1GB $10/월, 전송 $0.05/GB)과 R2 보관료($0.015/GB·월)다. 월 기본요금과 무료 크레딧은 넣지 않았다.
 type Measured = { perFrame: number; startup: number; cores: number; gb: number; mb20s: number }
 const FINAL: Record<'plain' | 'world' | 'studio', Measured> = {
-  plain: { perFrame: 0.65, startup: 15, cores: 4, gb: 1.2, mb20s: 12 }, world: { perFrame: 1.1, startup: 15, cores: 4, gb: 1.5, mb20s: 15 }, studio: { perFrame: 1.42, startup: 20, cores: 3.4, gb: 1.75, mb20s: 46 },
+  plain: { perFrame: 0.65, startup: 15, cores: 4, gb: 1.2, mb20s: 12 }, world: { perFrame: 1.1, startup: 15, cores: 4, gb: 1.5, mb20s: 15 }, studio: { perFrame: 1.6, startup: 20, cores: 3.4, gb: 1.9, mb20s: 49 },
 }
 const QUALITY: Record<Anim3dQuality, { size: string; use: string; time: number; cpu: number; memory: number; bytes: number }> = { // 최종 품질에 대한 비율(studio 60프레임 실측: 0.27·0.87초, 2.2·3.1코어, 1.37·1.57GB)
   preview: { size: '360×640', use: '움직임 확인용', time: 0.2, cpu: 0.7, memory: 0.8, bytes: 0.12 },
@@ -153,7 +153,7 @@ export const isQuality = (x: unknown): x is Anim3dQuality => typeof x === 'strin
 export function anim3dQuote(frames: number, world = false, studio = false, o: { quality?: Anim3dQuality; allFrames?: number; software?: boolean } = {}) {
   const quality = o.quality ?? 'final', q = QUALITY[quality], m = FINAL[studio ? 'studio' : world ? 'world' : 'plain'], all = o.allFrames ?? frames
   const seconds = frames ? Math.ceil(m.startup + frames * m.perFrame * q.time * (o.software ? SOFTWARE_SLOWER : 1)) : 5
-  const cores = round(m.cores * q.cpu, 1), memoryGb = round(m.gb * q.memory, 2), cutsMb = Math.ceil((m.mb20s * q.bytes * all) / 600), project = quality === 'preview' ? 0 : cutsMb + 8 // 적용한 프로젝트(CUT 영상+최종 MP4)
+  const cores = round(m.cores * q.cpu, 1), memoryGb = round(m.gb * q.memory, 2), cutsMb = Math.ceil((m.mb20s * q.bytes * all) / 600), project = quality === 'preview' ? 0 : cutsMb + Math.ceil(all / 30) // 적용한 프로젝트(CUT 영상+최종 MP4)
   const storageMb = cutsMb + project * 2, transferMb = Math.ceil((cutsMb * 2 * frames) / Math.max(1, all)) + project * 3 // 저장소로 보내고 휴대폰으로 받고, 기존 클라우드 저장이 프로젝트 전체를 세 번쯤 올린다(실측 한 번 54MB, 최근 두 벌 보관)
   const serverUsd = usage(seconds * cores, seconds * memoryGb), transferUsd = (transferMb / 1024) * TRANSFER_GB, storageUsdPerMonth = (storageMb / 1024) * STORE_GB_MONTH
   const usd = Math.max(0.01, Math.ceil((serverUsd + transferUsd) * 100) / 100)
