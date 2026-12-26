@@ -168,3 +168,19 @@ test('props say in the registry how they are eaten or sat on', { skip: !has || !
   assert.ok((rich.gone?.length ?? 0) >= (basic.gone?.length ?? 0))
   assert.equal(run([{ actor: 'noob', do: 'sit', on: 'x' }], [{ id: 'x', asset: 'taxi', pos: [2.4, 0, 1.5] }]).ok, false) // 외형만 있는 소품
 })
+
+test('the acting stage is opt-in: hands, blinks and squash appear only with world.acting, and contacts meet', { skip: has && existsSync(`${ASSETS}/masters-1.7.0-rc1/masters.json`) ? false : '비공개 자산 없음' }, async () => {
+  const { armClearance, clapBeats, held } = await import('../lib/anim3d/engine/acting.mjs')
+  assert.equal(typeof armClearance, 'function'); assert.ok(clapBeats(2).length >= 4)
+  const [mid, dur] = held({ t0: 0, t1: 2, pause: [0.8, 0.4] }, 1); assert.ok(mid > 0.8 && mid < 0.83 && dur < 1.63) // 멈춘 동안에는 거의 그대로
+  process.env.ANIM3D_ASSETS_DIR ??= ASSETS
+  const make = (acting) => buildProject({ masterVersion: '1.7.0-rc1', plan: { schema: 'globloani.plan/1', meta: { id: 'act', title: 'act' }, background: 'park', world: { ...(acting ? { acting } : {}) }, cast: [{ id: 'dad', character: 'dad', pos: [-1.2, 1], yaw: 90 }, { id: 'son', character: 'son', pos: [1, 1], yaw: -90 }, { id: 'gubby', character: 'gubby', pos: [2.4, 1.4], yaw: -90 }], props: [], scenes: [{ id: 'a', beat: 'setup', steps: acting ? [{ actor: 'dad', do: 'handshake', target: 'son' }, { actor: 'gubby', do: 'nuzzle', target: 'son' }] : [{ actor: 'dad', do: 'approach', target: 'son' }, { actor: 'gubby', do: 'approach', target: 'son' }] }] } })
+  const plain = make(), acted = make('full')
+  assert.ok(plain.ok && acted.ok, JSON.stringify(plain.errors ?? acted.errors)); assert.equal(plain.scene.world.acting, undefined)
+  const see = (b) => { const a = loadAssets(b.scene), ev = createEvaluator(b.scene, a.masters, a.registry); return { a, ev } }
+  const one = see(plain), two = see(acted), old = one.ev.frame(20).actors.dad, now = two.ev.frame(20).actors.dad
+  assert.ok(!old.hands && !old.face && now.hands && now.face, '표시가 없는 장면의 프레임에는 새 값이 없다')
+  const shake = acted.scene.events.find((e) => e.type === 'handshake'), fr = two.ev.frame(Math.round((shake.t + 0.6) * 30))
+  const hand = (id) => new Vector3().setFromMatrixPosition(fr.actors[id].world[two.ev.chars[id].master.joints.find((j) => j.name.endsWith('wrist_R')).name])
+  assert.ok(hand('dad').distanceTo(hand('son')) < 0.42, `맞잡은 손 ${hand('dad').distanceTo(hand('son')).toFixed(2)}m`)
+})

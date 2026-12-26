@@ -31,6 +31,14 @@ test('a story is read into who does what to whom; nothing unknown is replaced by
   assert.deepEqual(acts(parseStory('공원에서 아들이 사과를 먹는다. 아빠가 바나나를 먹는다. 아빠가 사과한다.', { registry: more })), ['eat son apple', 'eat dad banana', 'apologize dad'])
 })
 
+test('acting words are read, and the acting stage is on for new stories only', () => {
+  const a = parseStory('공원에서 구비가 뉴비에게 공을 물어 온다. 뉴비가 구비를 쓰다듬는다. 구비가 뉴비에게 애교를 부린다. 뉴비가 구비를 가리킨다. 뉴비가 박수를 친다.', { registry })
+  assert.deepEqual(acts(a), ['fetch gubby noob ball', 'pet noob gubby', 'nuzzle gubby noob', 'point noob gubby', 'clap noob'])
+  assert.deepEqual(acts(parseStory('거실에서 아빠가 엄마와 악수한다. 아빠가 전화를 받는다. 엄마가 아빠와 이야기를 나눈다. 아들이 기절한다.', { registry })), ['handshake dad mom', 'phone dad', 'talk mom dad', 'fall son'])
+  const story = parseStory('공원에서 뉴비가 구비를 쓰다듬는다.', { registry })
+  assert.equal(story.world.acting, undefined, '이야기 구조에는 적지 않고 연출을 만들 때 정한다')
+})
+
 test('motions are found by meaning, graded, and FAIL never comes back; a wrong story is explained', { skip }, () => {
   process.env.ANIM3D_ASSETS_DIR ??= DIR
   const assets = loadAssets({ actors: [{ master: `x@${V}` }] }), found = searchMotions('바이올린을 켠다', assets, 'mom')
