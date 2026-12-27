@@ -1,14 +1,17 @@
 // 모션 캡처 동작 점검(카메라·렌더 없음): 발 미끄러짐, 발 뜸·파묻힘, 팔·몸 관통, 순간 튐, 반복 이음매.
 //   ANIM3D_ASSETS_DIR=… node tools/motions/check.mjs <MASTER 버전> [캐릭터=noob] [id,id|all|basic] [out.json]   (basic = 기존 엔진 동작)
+// 등록한 캐릭터는 <캐릭터>에 key@버전 을 적는다(MASTER 버전 자리는 - 로 둔다)
 import { writeFileSync } from 'node:fs';
 import { Matrix4, Quaternion, Vector3 } from 'three';
-import { loadAssets } from '../../../../lib/anim3d/engine/assets.mjs';
+import { loadAssets, loadCharacter } from '../../../../lib/anim3d/engine/assets.mjs';
 import { createEvaluator, CHAR_KEY } from '../../../../lib/anim3d/engine/stage.mjs';
 import { hull, inside } from '../../../../lib/anim3d/engine/mocap.mjs';
 import { CATALOG } from '../../../../lib/anim3d/engine/library.mjs';
+import { connect } from '../../../../lib/anim3d/engine/registry.mjs';
 
-const [version, who = 'noob', ids = 'all', out] = process.argv.slice(2);
-const assets = loadAssets({ actors: [{ master: `x@${version}` }] });
+const [asked, name = 'noob', ids = 'all', out] = process.argv.slice(2), own = name.includes('@'), [who, version = asked] = name.split('@');
+const assets = own ? loadCharacter(name) : loadAssets({ actors: [{ master: `x@${version}` }] });
+connect(assets.masters);
 const { clips } = assets.registry.motions;
 const id = Object.keys(CHAR_KEY).find((k) => CHAR_KEY[k] === who);
 const basic = Object.fromEntries(CATALOG[id].filter((r) => !r.prop && !r.followNoob).map((r) => [r.id, r]));

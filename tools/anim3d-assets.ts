@@ -5,7 +5,7 @@
 //   ANIM3D_TEST_UPLOAD=yes … test-<이름> --upload                 # 권리 확인 전 비공개 시험용. 이 이름의 묶음은 운영(on)에서 쓸 수 없다
 // 중간에 끊기면 같은 명령을 다시 실행한다: 이미 올라간 파일은 건너뛰고, 목록은 모두 올라간 뒤에만 쓴다.
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
 import { assetFilePath } from '../lib/jobs/anim3d.js'
 
@@ -14,10 +14,10 @@ if (!dir || !/^[\w.-]{1,60}$/.test(pack || '')) { console.error('사용법: tsx 
 const version = process.env.ANIM3D_MASTER_VERSION || '1.8.0-rc2'
 const TYPES: Record<string, string> = { '.glb': 'model/gltf-binary', '.json': 'application/json', '.png': 'image/png', '.e5': 'application/octet-stream', '.f16': 'application/octet-stream' } // e5·f16: 구운 조명
 const list = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(join(d, e.name)) : [join(d, e.name)]))
-// 렌더에 쓰는 것만: 등록 목록이 가리키는 배경·소품·구운 조명 폴더, 바탕 결, 동작, 그리고 이 버전의 MASTER. 옛 조명·옛 목록은 올리지 않는다
+// 렌더에 쓰는 것만: 등록 목록이 가리키는 배경·소품·구운 조명 폴더, 바탕 결, 동작, 이 버전의 MASTER, 그리고 등록한 캐릭터·세계관. 옛 조명·옛 목록은 올리지 않는다
 const registry = readFileSync(join(dir, 'env/registry.json'), 'utf8')
 const refs = [...new Set([...registry.matchAll(/"(env\/[^"]+)"/g)].map((m) => m[1]))]
-const paths = [...new Set(['env/registry.json', 'env/motions.json', 'env/motion_quality.json', 'env/tex', ...refs, `masters-${version}`]
+const paths = [...new Set(['env/registry.json', 'env/motions.json', 'env/motion_quality.json', 'env/tex', ...refs, `masters-${version}`, ...['characters', 'universes'].filter((p) => existsSync(join(dir, p)))]
   .flatMap((p) => { const full = join(dir, p); return statSync(full).isDirectory() ? list(full) : [full] }))]
   .filter((f) => TYPES[extname(f)]).sort()
 const files = paths.map((f) => { const bytes = readFileSync(f); return { path: relative(dir, f), sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length } })

@@ -4,6 +4,7 @@
 
 - 엔진: `lib/anim3d/` 한 곳. `poc/anim-engine/` 은 이 엔진을 이어 쓰는 개발용 명령과 기록이다.
 - 계산·렌더는 별도 프로세스(`run.mjs`, `three/render.mjs`)라 API·Worker 의 메모리와 시간을 나눠 쓰지 않는다.
+- 새 캐릭터·세계관은 엔진을 고치지 않고 자료로 등록한다: [anim3d-register.md](anim3d-register.md). `job_anim3d_check` 의 이야기 글에 `세계관: 이름` 한 줄이면 된다.
 - 캐릭터·배경 자산은 저장소에 없다. `ANIM3D_ASSETS_DIR`(폴더) 또는 `ANIM3D_ASSETS_PACK`(비공개 R2 `anim3d/masters/<묶음>/`)에서 읽는다.
 
 ## API (`POST /api/story`, X-Sync-Key)
