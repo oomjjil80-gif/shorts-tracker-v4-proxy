@@ -40,7 +40,8 @@
 ## 환경 변수
 | 이름 | 기본 | 뜻 |
 |---|---|---|
-| `ANIM3D_MODE` | off | `test` 는 운영 배포에서 켜지지 않는다. `on` 은 `ANIM3D_RIGHTS_CONFIRMED=yes` 가 함께 있어야 한다 |
+| `ANIM3D_MODE` | off | `test` 는 운영 배포에서 켜지지 않는다. `on` 은 `ANIM3D_UNIVERSES`(권리를 확인한 세계관) 또는 `ANIM3D_RIGHTS_CONFIRMED=yes` 가 있어야 한다 |
+| `ANIM3D_UNIVERSES` | (없음) | `on` 일 때 제작을 허용할 세계관(예: `starwood`, 쉼표 구분). 이용 권리를 확인한 세계관만 적는다. `globloani` 와 그 캐릭터를 빌려 쓰는 세계관은 `ANIM3D_RIGHTS_CONFIRMED=yes` 가 있어야 열린다 |
 | `ANIM3D_WORKSPACES` | (없음) | `on` 일 때 3D 를 쓸 작업공간 코드(16자 이상, 쉼표 구분). 비어 있으면 아무도 쓰지 못한다. 허용되지 않은 기기의 화면에 그 기기의 코드가 나온다. 캐릭터 원본과 서버 비용을 지키는 장치다 |
 | `ANIM3D_WORKER` | (꺼짐) | `on` 인 Worker 만 3D Job 을 맡는다. 다른 Job 이 항상 먼저다 |
 | `ANIM3D_RENDER_WORKERS` | 1 | CPU·메모리가 허용하는 범위에서만 늘어난다. 구운 조명 장면은 작업자마다 3코어·1.4GB 가 있어야 늘린다(4코어에서는 2개로 해도 빨라지지 않고 메모리만 3.2GB) |

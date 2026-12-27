@@ -16,11 +16,13 @@ const version = process.env.ANIM3D_MASTER_VERSION || '1.8.0-rc2'
 const TYPES: Record<string, string> = { '.glb': 'model/gltf-binary', '.json': 'application/json', '.png': 'image/png', '.e5': 'application/octet-stream', '.f16': 'application/octet-stream' } // e5·f16: 구운 조명
 const list = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(join(d, e.name)) : [join(d, e.name)]))
 // 렌더에 쓰는 것만: 등록 목록이 가리키는 배경·소품·구운 조명 폴더, 바탕 결, 동작, 이 버전의 MASTER, 그리고 등록한 캐릭터·세계관. 옛 조명·옛 목록은 올리지 않는다
-const only = anim3dUniverses(process.env), universeFiles = existsSync(join(dir, 'universes')) ? list(join(dir, 'universes')).filter((f) => f.endsWith('.json') && (!only || relative(join(dir, 'universes'), f) === 'index.json' || only.includes(relative(join(dir, 'universes'), f).split(/[\\/]/)[0]))) : []
+const rights = process.env.ANIM3D_RIGHTS_CONFIRMED === 'yes', testing = process.env.ANIM3D_TEST_UPLOAD === 'yes' && pack.startsWith('test-')
+const only = anim3dUniverses({ ...process.env, ANIM3D_MODE: process.env.ANIM3D_UNIVERSES && !testing ? 'on' : '' }), universeFiles = existsSync(join(dir, 'universes')) ? list(join(dir, 'universes')).filter((f) => f.endsWith('.json') && (!only || relative(join(dir, 'universes'), f) === 'index.json' || only.includes(relative(join(dir, 'universes'), f).split(/[\\/]/)[0]))) : []
 const cast = [...new Set(universeFiles.flatMap((f) => (JSON.parse(readFileSync(f, 'utf8')).characters ?? []) as string[]).map((r) => r.split('@')))] // 세계관이 부르는 캐릭터(이름@버전)
 if (only?.some((id) => id !== 'globloani' && !universeFiles.some((f) => relative(join(dir, 'universes'), f).startsWith(`${id}/`)))) { console.error(`등록되지 않은 세계관이 있습니다: ${only.join(', ')}`); process.exit(2) }
 const characters = only ? cast.map(([k, v]) => `characters/${k}/${v}`).filter((p) => existsSync(join(dir, p))) : ['characters'].filter((p) => existsSync(join(dir, p)))
 const builtIn = !only || only.includes('globloani') || cast.some(([k, v]) => !existsSync(join(dir, `characters/${k}/${v}`))) // 기존 GlobloAni 캐릭터를 쓰는 세계관만 그 MASTER 를 담는다
+if (flag === '--upload' && only && !only.includes('globloani') && builtIn) { console.error('GlobloAni 캐릭터를 쓰는 세계관입니다. 전체 권리를 확인한 뒤 올리세요.'); process.exit(1) }
 const worlds = universeFiles.map((f) => readFileSync(f, 'utf8')) // 세계관이 가져온 배경·소품도 함께 담는다
 const registry = [readFileSync(join(dir, 'env/registry.json'), 'utf8'), ...worlds].join('\n')
 const refs = [...new Set([...registry.matchAll(/"(env\/[^"]+)"/g)].map((m) => m[1]))]
@@ -30,7 +32,7 @@ const paths = [...new Set(['env/registry.json', 'env/motions.json', 'env/motion_
 const files = paths.map((f) => { const bytes = readFileSync(f); return { path: relative(dir, f), sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length } })
 console.log(JSON.stringify({ pack, masterVersion: version, files: files.length, unique: new Set(files.map((f) => f.sha256)).size, bytes: files.reduce((n, f) => n + f.bytes, 0) }))
 if (flag === '--upload') {
-  if (process.env.ANIM3D_RIGHTS_CONFIRMED !== 'yes' && !process.env.ANIM3D_UNIVERSES && !(process.env.ANIM3D_TEST_UPLOAD === 'yes' && pack.startsWith('test-'))) { console.error('캐릭터 이용 권리를 확인하기 전에는 올리지 않습니다(ANIM3D_RIGHTS_CONFIRMED=yes).'); process.exit(1) }
+  if (!rights && !testing && !only?.length) { console.error('캐릭터 이용 권리를 확인하기 전에는 올리지 않습니다(ANIM3D_RIGHTS_CONFIRMED=yes).'); process.exit(1) }
   const { createVercelJobBlobStore } = await import('../lib/jobs/blobs.js')
   const blobs = createVercelJobBlobStore(), manifest = `anim3d/masters/${pack}/manifest.json`
   if (await blobs.getJson(manifest)) { console.error('같은 이름의 묶음이 있습니다. 새 이름을 쓰세요.'); process.exit(1) }
