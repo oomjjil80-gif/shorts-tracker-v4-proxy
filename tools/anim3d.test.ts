@@ -146,7 +146,9 @@ test('ball stays off the face, bystanders are not cut at the edge, three people 
   }
   const park = issues('제목: 공\n길이: 15~20초.\n장소: 공원.\n등장인물: NOOB, GUBBY, BLACK.\n스토리:\n구비가 공원에서 공을 가지고 놀고 있다.\n블랙이 공을 빼앗으려 한다.\n뉴비가 구비를 도와준다.\n블랙은 균형을 잃고 넘어지고, 뉴비와 구비는 기뻐한다.')
   assert.deepEqual(park.codes.filter((c: string) => /BALL|OCCLUDED|EDGE|^fix/.test(c)), [])
-  assert.deepEqual(park.made.scene.camera.shots.at(-1).hide, ['black'])
+  // 결말의 구경꾼은 빼거나 온전히 담는다(가장자리에 걸치지 않는다)
+  const last = park.made.scene.camera.shots.at(-1)
+  assert.ok(last.hide?.includes('black') || last.subjects.includes('black'), JSON.stringify(last))
   const home = issues('제목: 케이크\n눈 오는 겨울 밤, 거실에서 아들이 케이크를 먹으려 한다. 아빠가 몰래 다가와 케이크를 빼앗아 도망간다. 아들은 엉엉 울고, 엄마가 아빠를 혼낸다. 아빠는 사과하며 아들에게 케이크를 돌려준다. 모두 웃는다.')
   assert.deepEqual(home.codes.filter((c: string) => c.startsWith('fix')), [])
 })
