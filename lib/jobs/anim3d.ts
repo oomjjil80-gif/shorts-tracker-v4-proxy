@@ -296,15 +296,15 @@ export async function anim3dDownload(store: JobStore, blobs: JobBlobStore, ws: s
 
 // ── Worker ──────────────────────────────────────────────────────────
 /** 컨테이너의 CPU·메모리 한도 안에서만 작업자를 늘린다. 기본 1. */
-/** 동시에 그릴 작업자 수를 CPU·남은 메모리로 제한한다. studio 실측(4 vCPU): 작업자 하나가 3코어·1.75GB, 둘은 3.2GB 를 쓰고 더 빨라지지 않는다. */
+/** 동시에 그릴 작업자 수를 CPU·남은 메모리로 제한한다. studio 실측(4 vCPU, 1080p): 작업자 하나가 3코어·2.2GB(공원)~3.6GB(별빛 숲)를 쓴다. 한도는 남은 메모리도 넘지 않아 Worker 자체가 꺼지지 않는다. */
 export function renderWorkers(env: Env = process.env, machine: { cpus?: number; availableMb?: number } = {}, studio = false) {
-  const cores = studio ? 3 : 2, each = studio ? 1400 : 800
+  const cores = studio ? 3 : 2, each = studio ? 3400 : 800
   let cpus = machine.cpus ?? availableParallelism()
   if (machine.cpus === undefined) try { const [q, p] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(' '); if (q !== 'max') cpus = Math.min(cpus, Math.max(1, Math.floor(Number(q) / Number(p)))) } catch { /* cgroup v2 가 아님 */ }
   const availableMb = machine.availableMb ?? ((process as any).availableMemory?.() ?? freemem()) / 1048576
   const wanted = Math.max(1, Math.min(4, Math.floor(Number(env.ANIM3D_RENDER_WORKERS) || 1)))
   const workers = Math.min(wanted, Math.max(1, Math.floor(cpus / cores)), Math.max(1, Math.floor((availableMb - 700) / each)))
-  return { workers, enough: availableMb >= (studio ? 1900 : 1500), availableMb: Math.round(availableMb), cpus, maxMb: Number(env.ANIM3D_MAX_MB) || 900 + workers * each }
+  return { workers, enough: availableMb >= (studio ? 2800 : 1500), availableMb: Math.round(availableMb), cpus, maxMb: Number(env.ANIM3D_MAX_MB) || Math.round(Math.min(900 + workers * each, Math.max(1300, availableMb - 300))) }
 }
 
 /** 끝난 자식 프로세스(브라우저·인코더 포함)가 쓴 CPU 시간. /proc 이 없으면 0 */

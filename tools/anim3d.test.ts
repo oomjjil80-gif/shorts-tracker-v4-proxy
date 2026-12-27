@@ -83,7 +83,8 @@ test('worker count follows CPU and memory; the quote never promises zero cost', 
   assert.equal(renderWorkers({ ANIM3D_RENDER_WORKERS: '4' }, { cpus: 8, availableMb: 2000 }).workers, 1)
   assert.equal(renderWorkers({}, { cpus: 2, availableMb: 900 }).enough, false)
   assert.deepEqual([4, 8].map((cpus) => renderWorkers({ ANIM3D_RENDER_WORKERS: '4' }, { cpus, availableMb: 16000 }, true).workers), [1, 2], 'studio 는 작업자마다 3코어')
-  assert.ok(renderWorkers({}, { cpus: 4, availableMb: 16000 }, true).maxMb > 1750 && !renderWorkers({}, { cpus: 4, availableMb: 1700 }, true).enough)
+  // 실측 최대 3.6GB(별빛 숲 1080p)보다 넉넉하고, 남은 메모리가 적으면 그 안에서 멈춘다
+  assert.ok(renderWorkers({}, { cpus: 4, availableMb: 16000 }, true).maxMb >= 4000 && renderWorkers({}, { cpus: 4, availableMb: 3000 }, true).maxMb <= 2700 && !renderWorkers({}, { cpus: 4, availableMb: 1700 }, true).enough)
   assert.ok(anim3dQuote(600).usd >= 0.01)
   assert.ok(anim3dQuote(600, true).seconds > anim3dQuote(600).seconds)
   assert.ok(anim3dQuote(600, true, true).seconds > anim3dQuote(600, true).seconds)

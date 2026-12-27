@@ -44,8 +44,8 @@
 | `ANIM3D_UNIVERSES` | (없음) | `on` 일 때 제작을 허용할 세계관(예: `starwood`, 쉼표 구분). 이용 권리를 확인한 세계관만 적는다. `globloani` 와 그 캐릭터를 빌려 쓰는 세계관은 `ANIM3D_RIGHTS_CONFIRMED=yes` 가 있어야 열린다 |
 | `ANIM3D_WORKSPACES` | (없음) | `on` 일 때 3D 를 쓸 작업공간 코드(16자 이상, 쉼표 구분). 비어 있으면 아무도 쓰지 못한다. 허용되지 않은 기기의 화면에 그 기기의 코드가 나온다. 캐릭터 원본과 서버 비용을 지키는 장치다 |
 | `ANIM3D_WORKER` | (꺼짐) | `on` 인 Worker 만 3D Job 을 맡는다. 다른 Job 이 항상 먼저다 |
-| `ANIM3D_RENDER_WORKERS` | 1 | CPU·메모리가 허용하는 범위에서만 늘어난다. 구운 조명 장면은 작업자마다 3코어·1.4GB 가 있어야 늘린다(4코어에서는 2개로 해도 빨라지지 않고 메모리만 3.2GB) |
-| `ANIM3D_TIMEOUT_MS`, `ANIM3D_MAX_MB` | 20분, 작업자 수에 비례 | 넘으면 중단(`world` 장면은 예상 시간의 1.5배까지). 끝난 CUT 은 보존 |
+| `ANIM3D_RENDER_WORKERS` | 1 | CPU·메모리가 허용하는 범위에서만 늘어난다. 구운 조명 장면은 작업자마다 3코어·3.4GB 가 있어야 늘린다(4코어에서는 2개로 해도 빨라지지 않는다) |
+| `ANIM3D_TIMEOUT_MS`, `ANIM3D_MAX_MB` | 20분, 4,300MB(남은 메모리 안에서) | 실측 최대: GlobloAni 공원 2.3GB, 별빛 숲 3.6GB. 넘으면 중단(`world` 장면은 예상 시간의 1.5배까지). 끝난 CUT 은 보존 |
 | `ANIM3D_ACTING` | full | `basic` 이면 새 자동 연출을 연기 보정 없이 만든다. 저장한 연출은 바뀌지 않는다(`docs/anim3d-acting.md`) |
 | `ANIM3D_LOOK` | cinema | `studio` 면 새 자동 연출을 이전 화면으로 만든다. 저장한 연출은 바뀌지 않는다(`docs/anim3d-cinema.md`) |
 | `ANIM3D_GL` | 자동 | `mesa-vulkan-drivers` 가 있으면 lavapipe, 없으면 SwiftShader(구운 조명 장면 실측 2.4배 느림) |
