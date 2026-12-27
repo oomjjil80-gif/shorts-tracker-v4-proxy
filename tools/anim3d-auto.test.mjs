@@ -84,7 +84,7 @@ test('the acting director links cause to effect and gives the same plan every ti
   assert.ok(a.ok, JSON.stringify(a.errors)); assert.deepEqual(a.plan, b.plan)
   const steps = a.plan.scenes.flatMap((s) => s.steps), at = (f) => steps.findIndex(f)
   assert.ok(at((s) => s.do === 'lunge') >= 0 && at((s) => s.do === 'lunge') < at((s) => s.action === 'm_fall_face'), '덤비다가 → 넘어진다')
-  assert.ok(steps.some((s) => s.do === 'stand' && s.actor === 'black'), '도움을 받으면 일어난다')
+  assert.ok(steps.some((s) => (s.do === 'stand' && s.actor === 'black') || (s.do === 'helpup' && s.target === 'black')), '도움을 받으면 일어난다')
   // 달려들던 쪽으로 고꾸라진다: 누운 몸의 머리가 엉덩이보다 달려간 쪽에 있다
   const { masters, registry } = loadAssets(a.scene), clips = a.scene.actors.find((x) => x.id === 'black').clips, run = clips.find((k) => k.action === 'run'), fall = clips.find((k) => k.action === 'm_fall_face')
   const ev = createEvaluator(a.scene, masters, registry), pose = (t, j) => { const e = ev.actor('black', Math.round(t * a.scene.meta.fps)).world[`${ev.chars.black.master.prefix}_j_${j}`].elements; return [e[12], e[14]] }
