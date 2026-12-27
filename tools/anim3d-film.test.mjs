@@ -94,3 +94,13 @@ test('기획안의 캐릭터 상태 이름표를 읽는다', async () => {
   assert.deepEqual(s.states.map((x) => [x.who[0], x.set[0]]), [['dad', 'tired'], ['son', 'hungry'], ['son', 'tearful']])
   assert.equal(s.unread, undefined)
 })
+
+test('울 때는 눈물만, 눈 아래에서 턱까지 흐른다', async () => {
+  const { faceDrops } = await import('../lib/anim3d/engine/effects.mjs')
+  const an = { headHalf: 0.28, chin: 0.02, tear: [{ x: 0.05, y: 0.16, z: 0.17 }, { x: -0.05, y: 0.16, z: 0.17 }], damp: [{ x: 0.18, y: 0.35, z: 0.2 }] }, at = (x, y, z) => [x, y, z]
+  for (let T = 0; T < 3; T += 0.1) {
+    const cry = faceDrops({ cry: 1, sweat: 1 }, T, at, an)
+    assert.ok(cry.every((d) => d.kind === 'tear' && d.p[1] <= 0.16 && d.p[1] >= 0.02 && Math.abs(d.p[0]) < 0.07))
+    assert.ok(faceDrops({ sweat: 1 }, T, at, an).every((d) => d.kind === 'bead' && d.p[1] > 0.25))
+  }
+})
