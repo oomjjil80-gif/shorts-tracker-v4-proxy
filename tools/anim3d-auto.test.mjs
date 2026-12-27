@@ -69,3 +69,31 @@ test('different stories become plans made only of existing assets, with cues, ch
   if (c.ok) assert.ok(inspect(c, bad, assets, { step: 6, draft: true }).cuts[0].issues.some((i) => i.code === 'PENETRATION' && i.level === 'fix'))
   else assert.equal(c.errors[0].path.startsWith('cast'), true)
 })
+
+test('feelings and consequences are read as their own acts', () => {
+  assert.deepEqual(acts(parseStory('공원에서 구비가 겁을 먹는다. 뉴비가 구비를 걱정한다. 뉴비가 생각한다. 구비가 감동한다. 블랙이 부끄러워한다. 구비가 블랙을 외면한다. 블랙이 뉴비를 밀어 넘어뜨린다.', { registry })),
+    ['afraid gubby', 'worry noob gubby', 'think noob', 'moved gubby', 'bashful black', 'ignore gubby black', 'topple black noob'])
+})
+
+const skip2 = existsSync(`${DIR}/masters-1.8.0-rc2/masters.json`) ? false : '비공개 자산 없음'
+test('the acting director links cause to effect and gives the same plan every time', { skip: skip2 }, () => {
+  process.env.ANIM3D_ASSETS_DIR ??= DIR
+  const story = '제목: 헛손질\n길이: 8~25초\n장소: 공원\n등장인물: BLACK, NOOB\n스토리:\n블랙이 뉴비를 밀치려고 달려간다.\n블랙이 넘어진다.\n뉴비가 블랙을 도와준다.\n블랙이 부끄러워한다.'
+  const [a, b] = [1, 2].map(() => buildProject({ story, masterVersion: '1.8.0-rc2' }))
+  assert.ok(a.ok, JSON.stringify(a.errors)); assert.deepEqual(a.plan, b.plan)
+  const steps = a.plan.scenes.flatMap((s) => s.steps), at = (f) => steps.findIndex(f)
+  assert.ok(at((s) => s.do === 'lunge') >= 0 && at((s) => s.do === 'lunge') < at((s) => s.action === 'm_fall_face'), '덤비다가 → 넘어진다')
+  assert.ok(steps.some((s) => s.do === 'stand' && s.actor === 'black'), '도움을 받으면 일어난다')
+})
+
+test('kick, tug and a shove that knocks someone down leave marks the actors react to', { skip: skip2 }, () => {
+  process.env.ANIM3D_ASSETS_DIR ??= DIR
+  const assets = loadAssets({ actors: [{ master: 'x@1.8.0-rc2' }] }), c = (id, x, z, yaw) => ({ id, character: id, pos: [x, z], yaw })
+  const run = (cast, props, steps) => compilePlan({ schema: 'globloani.plan/1', meta: { id: 't', title: 't' }, background: 'park', world: { acting: 'full' }, cast, props, scenes: [{ id: 'a_1', beat: 'action', note: 't', steps }] }, assets, { draft: true })
+  const kick = run([c('son', -1.7, 1, 70), c('dad', 1.4, 0.9, -60)], [{ id: 'ball', asset: 'ball', pos: [-0.6, 0, 1] }], [{ actor: 'son', do: 'kick', prop: 'ball', to: [1.4, 0.9] }])
+  assert.ok(kick.ok, JSON.stringify(kick.errors)); assert.ok(kick.scene.props[0].track.some((e) => e.physics?.bodies), '찬 공은 몸에도 부딪힌다')
+  const tug = run([c('gubby', -0.8, 1, 70), c('black_gubby', 0.7, 1, -70)], [{ id: 'ball', asset: 'ball', heldBy: { actor: 'gubby' } }], [{ actor: 'black_gubby', do: 'tug', target: 'gubby', prop: 'ball', win: 'black_gubby' }])
+  assert.ok(tug.ok, JSON.stringify(tug.errors)); assert.equal(tug.scene.props[0].track.findLast((e) => e.attach)?.attach.actor, 'black_gubby')
+  const shove = run([c('black', -1.1, 0.9, 70), c('noob', 0.3, 0.9, -70)], [], [{ actor: 'black', do: 'push', target: 'noob', fall: true }, { actor: 'noob', do: 'stand' }])
+  assert.ok(shove.ok, JSON.stringify(shove.errors)); assert.deepEqual(shove.scene.actors.find((a) => a.id === 'noob').clips.map((k) => k.action).filter((k) => /^(fall|getup)$/.test(k)), ['fall', 'getup'])
+})
