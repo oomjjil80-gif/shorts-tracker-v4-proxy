@@ -1,0 +1,94 @@
+{
+ "schema": "globloani.director/1",
+ "meta": {
+  "id": "video_a",
+  "title": "영상 A — 구비에게 간식을 주는 뉴비",
+  "fps": 24,
+  "width": 720,
+  "height": 1280
+ },
+ "background": "house_yard",
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.3.0-rc1",
+   "start": {
+    "pos": [
+     -1.6,
+     0.35
+    ],
+    "yaw": 90
+   }
+  },
+  {
+   "id": "gubby",
+   "master": "GA-CHAR-GUBBY@1.3.0-rc1",
+   "start": {
+    "pos": [
+     0.75,
+     0.45
+    ],
+    "yaw": -25
+   }
+  }
+ ],
+ "props": [
+  {
+   "id": "carrot",
+   "asset": "carrot",
+   "heldBy": {
+    "actor": "noob"
+   }
+  }
+ ],
+ "timeline": [
+  {
+   "actor": "noob",
+   "do": "approach",
+   "target": "gubby"
+  },
+  {
+   "actor": "gubby",
+   "do": "look",
+   "target": "noob"
+  },
+  {
+   "actor": "noob",
+   "do": "give",
+   "target": "gubby",
+   "prop": "carrot"
+  },
+  {
+   "actor": "gubby",
+   "do": "eat",
+   "prop": "carrot"
+  },
+  {
+   "actor": "noob",
+   "do": "pet",
+   "target": "gubby"
+  },
+  {
+   "actor": "noob",
+   "do": "expression",
+   "name": "happy",
+   "parallel": false
+  },
+  {
+   "actor": "gubby",
+   "do": "expression",
+   "name": "happy",
+   "parallel": true
+  },
+  {
+   "actor": "noob",
+   "do": "rejoice",
+   "parallel": false
+  },
+  {
+   "actor": "gubby",
+   "do": "rejoice",
+   "parallel": true
+  }
+ ]
+}

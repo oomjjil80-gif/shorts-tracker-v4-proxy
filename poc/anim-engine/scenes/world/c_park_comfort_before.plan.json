@@ -1,0 +1,143 @@
+{
+ "schema": "globloani.plan/1",
+ "meta": {
+  "id": "c_park_comfort_before",
+  "title": "떨어진 아이스크림(기존 기능)",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+ },
+ "background": "house_yard",
+ "cast": [
+  {
+   "id": "son",
+   "character": "son",
+   "pos": [
+    0.5,
+    1.5
+   ],
+   "yaw": -10
+  },
+  {
+   "id": "mom",
+   "character": "mom",
+   "pos": [
+    -3.4,
+    1.4
+   ],
+   "yaw": 70
+  }
+ ],
+ "props": [
+  {
+   "id": "ice",
+   "asset": "icecream",
+   "heldBy": {
+    "actor": "son"
+   }
+  }
+ ],
+ "scenes": [
+  {
+   "id": "drop",
+   "beat": "setup",
+   "note": "아이스크림을 떨어뜨린다",
+   "camera": {
+    "preset": "follow",
+    "subjects": [
+     "son"
+    ],
+    "azimuth": 0,
+    "fill": 0.74
+   },
+   "steps": [
+    {
+     "actor": "son",
+     "do": "rejoice",
+     "duration": 1.2
+    },
+    {
+     "actor": "son",
+     "do": "drop",
+     "prop": "ice"
+    },
+    {
+     "actor": "son",
+     "do": "expression",
+     "name": "surprise",
+     "parallel": true
+    }
+   ]
+  },
+  {
+   "id": "cry",
+   "beat": "action",
+   "note": "엉엉 운다",
+   "sfx": [
+    {
+     "name": "sad_trombone",
+     "offset": 0.4
+    }
+   ],
+   "steps": [
+    {
+     "actor": "son",
+     "do": "action",
+     "action": "m_wail",
+     "expression": "cry",
+     "repeat": 3
+    },
+    {
+     "actor": "mom",
+     "do": "expression",
+     "name": "surprise",
+     "delay": 1.5,
+     "parallel": true
+    },
+    {
+     "actor": "mom",
+     "do": "approach",
+     "target": "son",
+     "gait": "run",
+     "distance": 0.8,
+     "delay": 2.6,
+     "parallel": true
+    }
+   ]
+  },
+  {
+   "id": "comfort",
+   "beat": "twist",
+   "note": "엄마가 달려와 안아 준다",
+   "steps": [
+    {
+     "actor": "mom",
+     "do": "hug",
+     "target": "son",
+     "duration": 2
+    }
+   ]
+  },
+  {
+   "id": "laugh",
+   "beat": "reaction",
+   "note": "함께 웃는다",
+   "steps": [
+    {
+     "actor": "son",
+     "do": "action",
+     "action": "m_giggle",
+     "expression": "happy"
+    },
+    {
+     "actor": "mom",
+     "do": "action",
+     "action": "m_giggle",
+     "expression": "happy",
+     "delay": 0.2,
+     "parallel": true
+    }
+   ]
+  }
+ ]
+}

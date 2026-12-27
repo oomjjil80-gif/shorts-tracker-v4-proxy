@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { ApprovalError, requireApproval, recordSpend, type Approval } from '../generative/paidApproval.js'
 import { executeApprovedScene } from '../sceneWorkerAdapter.js'
 import { putAddressed, type JobBlobStore } from './blobs.js'
+import { openEpisodeSnapshot } from './episodeSnapshot.js'
 import type { JobStore } from './store.js'
 import { JobError } from './types.js'
 import { StageError, type StageExecutor } from '../../worker/types.js'
@@ -82,35 +83,9 @@ function storyboardRevision(ep: any) {
 }
 
 async function verifyMaster(blobs: JobBlobStore, ws: string, spec: ReturnType<typeof clipTerms>['spec']) {
-  const prefix = 'tracker-sync/'+ws+'/episodes/'+spec.projectId
-  const manifest = await blobs.getJson<any>(prefix+'.json')
   const mismatch = () => new JobError('BAD_REQUEST','승인된 에피소드 클라우드 저장본과 MASTER 또는 연출이 일치하지 않습니다.')
   const snapshotRequired = () => new JobError('CLIP_CLOUD_SNAPSHOT_REQUIRED','STORY LOCK이 반영된 에피소드 클라우드 저장본이 필요합니다.')
-  if (!manifest || !spec.cloudRevision || manifest.revision !== spec.cloudRevision) throw snapshotRequired()
-  if (manifest.episodeId !== spec.projectId) throw mismatch()
-  const chunkSize = 2 * 1024 * 1024
-  const legacy = manifest.object && manifest.object.startsWith(prefix+'/legacy/') ? await blobs.getBytes(manifest.object) : null
-  if (!legacy && !/^u[a-f0-9]{32}$/.test(manifest.activeSlot)) throw mismatch()
-  const chunk = (index: number) => blobs.getBytes(prefix+'/'+manifest.activeSlot+'/chunk-'+index+'.bin')
-  const first = legacy || await chunk(0)
-  if (!first || first.length < 8 || first.toString('ascii',0,4) !== 'SPB1') throw mismatch()
-  async function readRange(start: number, length: number) {
-    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length < 1 ||
-        start+length > manifest.byteLength || length > 32*1024*1024) throw mismatch()
-    if (legacy) return legacy.subarray(start,start+length)
-    const pieces: Buffer[] = []
-    for (let position=start; position<start+length;) {
-      const index = Math.floor(position/chunkSize), offset = position%chunkSize
-      const data = index === 0 ? first : await chunk(index)
-      const count = Math.min(chunkSize-offset,start+length-position)
-      if (!data || data.length < offset+count) throw mismatch()
-      pieces.push(data.subarray(offset,offset+count))
-      position += count
-    }
-    return Buffer.concat(pieces)
-  }
-  const headerLength = first.readUInt32LE(4)
-  const header = JSON.parse((await readRange(8,headerLength)).toString())
+  const { header, headerLength, readRange } = await openEpisodeSnapshot(blobs, ws, spec.projectId, spec.cloudRevision, { mismatch, snapshotRequired })
   const ep = header.episodes?.[0], state = ep?.simpleProductionV2, board = state?.storyboard
   const parent = state?.parents?.find((p:any)=>String(p.index)===spec.sceneId)
   const direction = Array.from(String(parent?.direction ?? parent?.sceneDirection ?? '').replace(/\s+/g,' ').trim()).slice(0,600).join('')

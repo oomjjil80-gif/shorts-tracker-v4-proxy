@@ -1,0 +1,140 @@
+{
+ "schema": "globloani.plan/1",
+ "meta": {
+  "id": "b_living_slip_before",
+  "title": "바나나 껍질과 청소로봇(기존 기능)",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+ },
+ "background": "living_room",
+ "cast": [
+  {
+   "id": "dad",
+   "character": "dad",
+   "pos": [
+    -1.35,
+    0.9
+   ],
+   "yaw": 90
+  },
+  {
+   "id": "robot",
+   "character": "cleaning_robot",
+   "pos": [
+    2.15,
+    1.3
+   ],
+   "yaw": -60
+  },
+  {
+   "id": "gubby",
+   "character": "gubby",
+   "pos": [
+    1.35,
+    1.6
+   ],
+   "yaw": 60
+  }
+ ],
+ "props": [
+  {
+   "id": "peel",
+   "asset": "banana_peel",
+   "pos": [
+    0.1,
+    0,
+    0.9
+   ]
+  }
+ ],
+ "scenes": [
+  {
+   "id": "board",
+   "beat": "setup",
+   "steps": [
+    {
+     "actor": "gubby",
+     "do": "ride",
+     "target": "robot"
+    },
+    {
+     "actor": "dad",
+     "do": "look",
+     "target": "robot",
+     "duration": 2,
+     "parallel": true
+    }
+   ]
+  },
+  {
+   "id": "slip",
+   "beat": "action",
+   "steps": [
+    {
+     "actor": "dad",
+     "do": "walk",
+     "to": [
+      -0.3,
+      0.9
+     ]
+    },
+    {
+     "actor": "dad",
+     "do": "action",
+     "action": "m_slip_banana"
+    },
+    {
+     "actor": "gubby",
+     "do": "expression",
+     "name": "surprise",
+     "delay": 1.0,
+     "parallel": true
+    }
+   ]
+  },
+  {
+   "id": "tease",
+   "beat": "twist",
+   "steps": [
+    {
+     "actor": "robot",
+     "do": "drive",
+     "to": [
+      1.75,
+      1.15
+     ]
+    },
+    {
+     "actor": "gubby",
+     "do": "expression",
+     "name": "playful",
+     "parallel": true
+    }
+   ]
+  },
+  {
+   "id": "end",
+   "beat": "reaction",
+   "steps": [
+    {
+     "actor": "dad",
+     "do": "action",
+     "action": "angry",
+     "expression": "angry"
+    },
+    {
+     "actor": "robot",
+     "do": "drive",
+     "to": [
+      2.35,
+      1.3
+     ],
+     "style": "reverse",
+     "delay": 0.6,
+     "parallel": true
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+// 편집 규칙 검사: node tools/editor_check.mjs <장면.json>
+import { readFileSync } from 'node:fs';
+import { createEditor } from '../engine/editor.mjs';
+import { createEvaluator } from '../engine/stage.mjs';
+import { loadAssets } from '../engine/assets.mjs';
+
+const scene = JSON.parse(readFileSync(process.argv[2] ?? 'scenes/plan/comedy_icecream.scene.json'));
+const { masters, registry } = loadAssets(scene);
+const source = JSON.stringify(scene);
+const ed = createEditor(scene);
+let pass = 0, all = 0;
+const check = (name, ok) => { all++; pass += !!ok; console.log(ok ? 'PASS' : 'FAIL', name); };
+const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+const id = scene.actors[0].id;
+const still = ed.clips(id).find((c) => !c.to && !c.follow);
+const moving = ed.clips(id).find((c) => c.to);
+ed.apply({ type: 'clipAction', actor: id, index: still.index, action: 'wave' });
+check('동작 변경', ed.scene.actors[0].clips[still.index].action === 'wave');
+ed.apply({ type: 'clipTime', actor: id, index: still.index, t0: 1, dur: 2 });
+check('시작·길이 수정', ed.scene.actors[0].clips[still.index].t1 === 3);
+ed.apply({ type: 'expression', actor: id, t: 2, name: 'angry' });
+ed.apply({ type: 'place', actor: id, x: -1.4, yaw: 80 });
+ed.apply({ type: 'camera', shot: 0, preset: 'upper_body', fill: 0.7 });
+check('표정·위치·카메라', ed.scene.actors[0].expressions.some((e) => e.name === 'angry') && ed.scene.actors[0].start.pos[0] === -1.4 && ed.scene.camera.shots[0].preset === 'upper_body');
+const fr = createEvaluator(ed.scene, masters, registry).frame(30);
+check('바꾼 장면이 그대로 계산됨', fr.camera.preset === 'upper_body');
+const before = JSON.stringify(ed.scene);
+check('없는 동작 거절', throws(() => ed.apply({ type: 'clipAction', actor: id, index: still.index, action: 'fly' })));
+check('없는 표정 거절', throws(() => ed.apply({ type: 'expression', actor: id, t: 1, name: 'x' })));
+check('이동 동작을 제자리 동작으로 바꾸기 거절', !moving || throws(() => ed.apply({ type: 'clipAction', actor: id, index: moving.index, action: 'wave' })));
+check('거절하면 바뀌지 않음', JSON.stringify(ed.scene) === before);
+while (ed.depth()) ed.undo();
+check('실행 취소로 원본 복귀', !ed.changed());
+check('원본 보존', JSON.stringify(scene) === source && JSON.stringify(ed.original) === source);
+console.log(`${pass}/${all}`);
+process.exit(pass === all ? 0 : 1);

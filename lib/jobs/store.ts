@@ -125,7 +125,7 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
 
     // this workspace's jobs, newest first (the phone keeps only a local list; this is how it finds them again)
     async listJobs(workspaceId: string, limit = 50): Promise<Job[]> {
-      const r = await db.query("SELECT * FROM production_jobs WHERE workspace_id = $1 AND profile <> 'tracker_scene_clip' ORDER BY created_at DESC LIMIT $2", [workspaceId, Math.max(1, Math.min(200, Math.floor(limit)))])
+      const r = await db.query("SELECT * FROM production_jobs WHERE workspace_id = $1 AND profile NOT IN ('tracker_scene_clip','tracker_anim3d') ORDER BY created_at DESC LIMIT $2", [workspaceId, Math.max(1, Math.min(200, Math.floor(limit)))])
       return r.rows.map(mapJob)
     },
 
@@ -155,7 +155,8 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
     // Atomically take the oldest runnable job for one of `stages`. A RUNNING job whose lease expired
     // (crashed worker) is runnable again. Cancel-requested jobs are never claimed; orphaned ones are closed first.
     // canGate=false: this worker cannot enforce Recipes, so it never takes a Recipe-bound job (it would run it ungated). Omitted = as before.
-    async claimJob(input: { workerId: string; stages: readonly JobStage[]; leaseMs?: number; canGate?: boolean }): Promise<Job | null> {
+    // 3D 렌더(tracker_anim3d)는 맡겠다고 한 Worker 만, 다른 Job 이 없을 때 가져간다: 기존 제작 Job 이 항상 먼저다
+    async claimJob(input: { workerId: string; stages: readonly JobStage[]; leaseMs?: number; canGate?: boolean; anim3d?: boolean }): Promise<Job | null> {
       const now = clock()
       const until = new Date(now.getTime() + (input.leaseMs ?? DEFAULT_LEASE_MS))
       await db.query(
@@ -167,16 +168,17 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
            SELECT id FROM production_jobs
            WHERE NOT cancel_requested AND stage = ANY($4::text[])
              ${input.canGate === false ? `AND NOT EXISTS (SELECT 1 FROM job_recipes r WHERE r.job_id = production_jobs.id AND r.recipe_id NOT LIKE 'legacy\\_%')` : ''}
+             ${input.anim3d ? '' : `AND profile <> 'tracker_anim3d'`}
              AND (run_after IS NULL OR run_after <= $3::timestamptz)
              AND (status='QUEUED' OR (status='RUNNING' AND (lease_until IS NULL OR lease_until < $3::timestamptz)))
-           ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+           ORDER BY ${input.anim3d ? `(profile = 'tracker_anim3d'), ` : ''}created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
          RETURNING *`,
         [input.workerId, iso(until), iso(now), [...input.stages]])
       return r.rows[0] ? mapJob(r.rows[0]) : null
     },
 
     // Schedule the next check for a deferred retry or lease expiry without touching idle rows.
-    async nextClaimAt(stages: readonly JobStage[]): Promise<number | null> {
+    async nextClaimAt(stages: readonly JobStage[], anim3d = false): Promise<number | null> {
       const result = await db.query<{ at: Date | string | null }>(
         `SELECT MIN(CASE
            WHEN cancel_requested THEN COALESCE(lease_until + interval '1 millisecond', now())
@@ -184,7 +186,7 @@ export function createJobStore(db: SqlDb, options: StoreOptions = {}) {
            ELSE GREATEST(COALESCE(run_after, now()), COALESCE(lease_until + interval '1 millisecond', now()))
          END) AS at
          FROM production_jobs
-         WHERE status IN ('QUEUED','RUNNING') AND (cancel_requested OR stage = ANY($1::text[]))`,
+         WHERE status IN ('QUEUED','RUNNING') AND (cancel_requested OR (stage = ANY($1::text[])${anim3d ? '' : ` AND profile <> 'tracker_anim3d'`}))`,
         [[...stages]])
       const next = result.rows[0]?.at
       return next == null ? null : new Date(next).getTime()

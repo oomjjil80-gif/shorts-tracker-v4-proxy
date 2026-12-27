@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express'
 import { isInternalAiCall, aiDirectBlocked } from '../lib/generative/internalCall.js'
-import { preserveDirections, parseFillDirectionsInput, fillDirectionsPrompt, FILL_DIRECTIONS_SCHEMA, pickRequestedDirections } from '../lib/story/sceneDirection.js'
+import { preserveDirections, parseFillDirectionsInput, fillDirectionsPrompt, FILL_DIRECTIONS_SCHEMA, FILL_DIRECTIONS_ANIM3D_SCHEMA, pickAnim3dPlan, pickRequestedDirections } from '../lib/story/sceneDirection.js'
 import { verifyPromise, promiseBrief, isPromiseCategory, checkDraftAgainstPromise, filterIssuesToScope, carryOverUnresolved, runPartialRevision, PARTIAL_SCHEMA, type TitlePromise } from '../lib/story/titlePromise.js'
 import { validateYasaStoryDna, checkYasaScript, isYasa, yasaScriptBrief } from '../lib/story/yasaStoryDna.js'
 
@@ -639,7 +639,7 @@ export default async function handler(req: Request, res: Response) {
     try {
       const response = await fetch('https://api.openai.com/v1/responses', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({
         model, store: false, reasoning: { effort: 'low' }, instructions: '확정된 한국어 대본의 장면 연출만 작성한다. 지정된 JSON Schema를 정확히 따른다.',
-        input: fillDirectionsPrompt(parsedInput), max_output_tokens: 4000, text: { format: { type: 'json_schema', name: 'scene_directions', strict: true, schema: FILL_DIRECTIONS_SCHEMA } }
+        input: fillDirectionsPrompt(parsedInput), max_output_tokens: parsedInput.anim3dGuide ? 9000 : 4000, text: { format: { type: 'json_schema', name: 'scene_directions', strict: true, schema: parsedInput.anim3dGuide ? FILL_DIRECTIONS_ANIM3D_SCHEMA : FILL_DIRECTIONS_SCHEMA } }
       }) })
       const raw = await response.text(); let data: any = {}; try { data = raw ? JSON.parse(raw) : {} } catch {}
       if (!response.ok) return res.status(response.status).json({ ok: false, error: data?.error?.message || raw || 'OpenAI API request failed' })
@@ -647,7 +647,7 @@ export default async function handler(req: Request, res: Response) {
       let parsed: any; try { parsed = JSON.parse(text) } catch { return res.status(502).json({ ok: false, error: 'OpenAI returned invalid JSON' }) }
       const picked = pickRequestedDirections(parsed, parsedInput.targets)
       if (!picked.ok) return res.status(502).json({ ok: false, error: { code: 'DIRECTIONS_INCOMPLETE', message: `model did not return a direction for scene(s): ${picked.missing.join(', ')}` } })
-      return res.status(200).json({ ok: true, mode: 'fill_directions', provider: 'OpenAI', model: data?.model || model, usage: data?.usage || null, directions: picked.directions })
+      return res.status(200).json({ ok: true, mode: 'fill_directions', provider: 'OpenAI', model: data?.model || model, usage: data?.usage || null, directions: picked.directions, ...(parsedInput.anim3dGuide ? { anim3d: pickAnim3dPlan(parsed) } : {}) })
     } catch (e: any) { return res.status(Number(e?.status) || 500).json({ ok: false, error: e?.message || String(e) }) }
   }
 

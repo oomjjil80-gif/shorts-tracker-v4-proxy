@@ -1,0 +1,167 @@
+{
+ "schema": "globloani.plan/1",
+ "meta": {
+  "id": "a_kitchen_burger",
+  "title": "혼자 먹는 햄버거",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+ },
+ "background": "kitchen",
+ "world": {
+  "time": "day"
+ },
+ "cast": [
+  {
+   "id": "noob",
+   "character": "noob",
+   "pos": [
+    -0.5,
+    0.8
+   ],
+   "yaw": -60
+  },
+  {
+   "id": "gubby",
+   "character": "gubby",
+   "pos": [
+    0.5,
+    1.5
+   ],
+   "yaw": -60
+  }
+ ],
+ "props": [
+  {
+   "id": "burger",
+   "asset": "hamburger",
+   "pos": [
+    -2.2,
+    0.825,
+    -0.1
+   ]
+  }
+ ],
+ "scenes": [
+  {
+   "id": "spot",
+   "beat": "setup",
+   "note": "뉴비가 식탁의 햄버거를 발견하고 집는다",
+   "camera": {
+    "preset": "follow",
+    "subjects": [
+     "noob"
+    ],
+    "fill": 0.72
+   },
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "pick",
+     "prop": "burger"
+    },
+    {
+     "actor": "noob",
+     "do": "expression",
+     "name": "happy",
+     "delay": 0.4,
+     "parallel": true
+    },
+    {
+     "actor": "gubby",
+     "do": "look",
+     "prop": "burger",
+     "duration": 3,
+     "parallel": true
+    }
+   ]
+  },
+  {
+   "id": "eat",
+   "beat": "action",
+   "note": "구비 앞에서 맛있게 베어 먹는다",
+   "sfx": [
+    {
+     "name": "crunch",
+     "offset": 2.4
+    }
+   ],
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "walk",
+     "to": [
+      -0.35,
+      0.9
+     ]
+    },
+    {
+     "actor": "gubby",
+     "do": "look",
+     "target": "noob",
+     "duration": 5,
+     "parallel": true
+    },
+    {
+     "actor": "noob",
+     "do": "eat",
+     "prop": "burger",
+     "bites": 3
+    }
+   ]
+  },
+  {
+   "id": "last",
+   "beat": "twist",
+   "note": "마지막 한입은 느린 화면",
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "eat",
+     "prop": "burger",
+     "bites": 2
+    },
+    {
+     "actor": "noob",
+     "do": "slowmo",
+     "duration": 0.5,
+     "rate": 0.4,
+     "delay": 0.3,
+     "parallel": true
+    },
+    {
+     "actor": "gubby",
+     "do": "expression",
+     "name": "surprise",
+     "delay": 0.5,
+     "parallel": true
+    }
+   ]
+  },
+  {
+   "id": "end",
+   "beat": "reaction",
+   "note": "입가에 소스를 묻힌 채 신난 뉴비, 풀 죽은 구비",
+   "steps": [
+    {
+     "actor": "noob",
+     "do": "action",
+     "action": "m_happy_bounce",
+     "expression": "happy"
+    },
+    {
+     "actor": "gubby",
+     "do": "action",
+     "action": "earsDown",
+     "parallel": true
+    },
+    {
+     "actor": "gubby",
+     "do": "expression",
+     "name": "sad",
+     "parallel": true
+    }
+   ]
+  }
+ ]
+}

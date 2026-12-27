@@ -1,0 +1,44 @@
+# Microsoft Rocketbox(MIT). 파일 이름은 rb:<이름>. tools/motions/rocketbox.py 로 먼저 풀어 둔다
+laugh_wild	배를 잡고 크게 웃기	감정	rb:f_gestic_laugh_extreme	once	4
+laugh_nod	고개 젖혀 웃기	감정	rb:m_gestic_laugh_loud	once	3.5
+talk_angry	화내며 말하기	감정	rb:f_gestic_talk_angry_01	loop	4
+talk_angry_hands	손 휘저으며 따지기	감정	rb:m_gestic_talk_angry_02	once	4
+idle_angry	씩씩거리며 서 있기	감정	rb:m_idle_angry_01	loop	3.5
+listen_angry	못마땅하게 듣기	감정	rb:m_gestic_listen_angry_01	loop	3.5
+talk_nervous	당황해서 더듬기	감정	rb:f_gestic_talk_nervous_01	loop	4
+listen_nervous	안절부절 듣기	감정	rb:m_gestic_listen_nervous_01	loop	4
+idle_nervous	초조하게 서성이기	감정	rb:m_idle_nervous_02	loop	4
+talk_stressed	머리 싸매고 하소연	감정	rb:f_gestic_talk_femalestressed_01	loop	4
+talk_sad	시무룩하게 말하기	감정	rb:m_gestic_talk_sad_01	loop	4
+talk_excited	신나서 떠들기	감정	rb:f_gestic_talk_excited_01	loop	4
+cheer_up	두 팔 번쩍 환호	감정	rb:f_cheer_01	once	3
+cheer_fist	주먹 쥐고 환호	감정	rb:m_cheer_03	once	3
+cheer_jump	방방 뛰며 환호	감정	rb:f_cheer_04	once	3
+clap_fast	신나게 박수	감정	rb:f_claphands_01	loop	2.5
+clap_slow	천천히 박수	감정	rb:m_claphands_02	loop	2.5
+dance_silly	엉터리 막춤	춤	rb:m_dancing_silly	loop	4
+dance_cool	으쓱으쓱 춤	춤	rb:f_dancing_cool	loop	4
+dance_wild	격한 막춤	춤	rb:f_dancing_aggressive	loop	4
+run_funny_arms	팔 흔들며 우스꽝스럽게 달리기	몸개그	rb:f_run_funny_01	loco	0
+run_funny_knee	무릎 들며 우스꽝스럽게 달리기	몸개그	rb:m_run_funny_02	loco	0
+walk_funny_big	과장된 큰 걸음	몸개그	rb:m_walk_funny_01	loco	0
+walk_funny_sway	엉덩이 흔들며 걷기	몸개그	rb:f_walk_funny_02	loco	0
+run_injured	다리 다쳐 뛰기	이동	rb:m_run_injured	loco	0
+walk_brake	걷다가 멈춰 서기	이동	rb:m_walk_stop	once	2.5
+turn_back	뒤로 돌아서기	이동	rb:m_turn_left_180	once	2.5
+turn_left90	왼쪽으로 돌아서기	이동	rb:m_turn_left_90	once	2
+turn_right90	오른쪽으로 돌아서기	이동	rb:m_turn_right_90	once	2
+crouch_down	쪼그려 앉기	이동	rb:m_crouch_in	once	2.5
+crouch_rise	쪼그렸다 일어서기	이동	rb:m_crouch_out	once	2.5
+invite_sit	자리 권하기	상호작용	rb:m_invite_sit	once	3
+knock_door	문 두드리기	상호작용	rb:m_knock_door	once	3
+listen_door	문에 귀 대고 엿듣기	상호작용	rb:m_listen_door	loop	4
+take_photo	사진 찍기	일상	rb:f_take_picture	once	4
+phone_talk	서서 통화하기	일상	rb:m_cell_phone_talk_01	loop	4
+scratch_head	머리 긁적이기	일상	rb:m_idle_scratch_head_01	once	3
+touch_hair	머리 매만지기	일상	rb:f_idle_touch_hair_01	once	3
+roll_neck	목 돌려 풀기	일상	rb:m_idle_roll_head_01	once	3
+dust_off	옷 먼지 털기	일상	rb:m_idle_dust_01	once	3
+cough	콜록콜록 기침	일상	rb:m_idle_cough_01	once	3
+finger_nail	손톱 들여다보기	일상	rb:f_idle_finger nail_01	once	3
+present_side	옆을 가리키며 소개	상호작용	rb:f_gestic_presentation_left_01	once	3

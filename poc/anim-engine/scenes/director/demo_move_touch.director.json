@@ -1,0 +1,72 @@
+{
+ "schema": "globloani.director/1",
+ "meta": {
+  "id": "demo_move_touch",
+  "fps": 24,
+  "width": 720,
+  "height": 1280
+ },
+ "background": "house_yard",
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.3.0-rc1",
+   "start": {
+    "pos": [
+     -2.0,
+     0.2
+    ],
+    "yaw": 90
+   }
+  },
+  {
+   "id": "gubby",
+   "master": "GA-CHAR-GUBBY@1.3.0-rc1",
+   "start": {
+    "pos": [
+     -1.0,
+     0.9
+    ],
+    "yaw": 60
+   }
+  }
+ ],
+ "props": [],
+ "timeline": [
+  {
+   "actor": "noob",
+   "do": "together",
+   "with": "gubby",
+   "to": [
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "actor": "noob",
+   "do": "walk",
+   "to": [
+    1.6,
+    0.0
+   ]
+  },
+  {
+   "actor": "gubby",
+   "do": "follow",
+   "target": "noob",
+   "parallel": true,
+   "duration": 2.6
+  },
+  {
+   "actor": "noob",
+   "do": "hug",
+   "target": "gubby"
+  },
+  {
+   "actor": "noob",
+   "do": "push",
+   "target": "gubby",
+   "distance": 0.7
+  }
+ ]
+}

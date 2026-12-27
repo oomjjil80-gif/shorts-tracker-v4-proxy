@@ -81,3 +81,19 @@ test('서버 승인 경로: 견적은 공급자 호출 0회, 승인 후 1회, �
     const replay = await call(req); assert.equal(replay.status, 200); assert.equal(replay.data.recovered, true); assert.equal(calls.length, 1)
   })
 })
+
+test('3D 연출 계획(선택): 같은 호출 1회로 함께 받고, 안내문이 없으면 요청·응답이 예전과 같다', async () => {
+  const plan = { schema: 'globloani.plan/1', scenes: [{ id: 'a' }] }
+  const silent = scenes.map((s) => ({ ...s, narration: '' }))
+  await withOpenAi(() => openai({ ...modelOutput(targets), anim3dPlanJson: JSON.stringify(plan) }), async (calls) => {
+    const r = await direct({ mode: 'fill_directions', input: { ...input, scenes: silent, anim3d: { guide: '검증된 목록만 사용' } } })
+    assert.equal(r.status, 200); assert.equal(calls.length, 1)
+    assert.deepEqual(r.data.anim3d, { plan })
+    assert.deepEqual(calls[0].text.format.schema.required, ['directions', 'anim3dPlanJson'])
+    assert.match(JSON.stringify(calls[0]), /검증된 목록만 사용/)
+    const plain = await direct({ mode: 'fill_directions', input })
+    assert.equal('anim3d' in plain.data, false); assert.doesNotMatch(JSON.stringify(calls[1]), /3D/)
+    assert.equal((await direct({ mode: 'fill_directions', input: { ...input, anim3d: { guide: 'x'.repeat(13_000) } } })).status, 400)
+    assert.equal(calls.length, 2)
+  })
+})

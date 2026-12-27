@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express'
-import { put, get } from '@vercel/blob'
+import { put, get } from './objectStorage.js'
 
 const PROFILE = 'benchmark-ref01-diagnostic-v1'
 const BASE = 'benchmark-clone/money-works-ref01-v1'

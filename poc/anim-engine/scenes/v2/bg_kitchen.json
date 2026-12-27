@@ -1,0 +1,94 @@
+{
+ "schema": "globloani.scene/1",
+ "meta": {
+  "id": "bg_kitchen",
+  "title": "주방",
+  "fps": 1,
+  "duration": 1,
+  "width": 720,
+  "height": 1280,
+  "motion": 2
+ },
+ "background": "kitchen",
+ "environment": {
+  "background": "#cfeadf",
+  "ambient": {
+   "color": "#e2e8f6",
+   "intensity": 0.72
+  },
+  "sun": {
+   "color": "#fffaf3",
+   "intensity": 1.75,
+   "azimuth": 24,
+   "elevation": 50
+  },
+  "ground": null,
+  "static": []
+ },
+ "camera": {
+  "shots": [
+   {
+    "t0": 0,
+    "t1": 1,
+    "preset": "two_shot",
+    "subjects": [
+     "noob",
+     "gubby"
+    ],
+    "fill": 0.56,
+    "elevation": 13,
+    "offset": [
+     0,
+     0.3
+    ],
+    "azimuth": 0
+   }
+  ]
+ },
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.1.0-rc1",
+   "start": {
+    "pos": [
+     0.45,
+     0.4
+    ],
+    "yaw": -12
+   },
+   "clips": [
+    {
+     "action": "idle",
+     "t0": 0,
+     "t1": 1
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "smile",
+     "blend": 0.01
+    }
+   ]
+  },
+  {
+   "id": "gubby",
+   "master": "GA-CHAR-GUBBY@1.1.0-rc1",
+   "start": {
+    "pos": [
+     -0.55,
+     0.85
+    ],
+    "yaw": 18
+   },
+   "clips": [
+    {
+     "action": "idle",
+     "t0": 0,
+     "t1": 1
+    }
+   ]
+  }
+ ],
+ "props": []
+}

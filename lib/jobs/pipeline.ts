@@ -6,6 +6,7 @@ export const PIPELINES: Record<string, readonly JobStage[]> = Object.fromEntries
 
 export function pipelineFor(profile: string): readonly JobStage[] {
   if (profile === 'tracker_scene_clip') return ['ASSET']
+  if (profile === 'tracker_anim3d') return ['RENDER']
   return getProfile(profile).stages
 }
 
@@ -18,6 +19,7 @@ export function nextStage(profile: string, stage: JobStage): JobStage | null {
 
 export function firstStage(profile: string, hasPlan: boolean): JobStage {
   if (profile === 'tracker_scene_clip') return 'ASSET'
+  if (profile === 'tracker_anim3d') return 'RENDER'
   const p = getProfile(profile)
   return hasPlan && p.resumeWithPlanAt ? p.resumeWithPlanAt : p.stages[0]
 }

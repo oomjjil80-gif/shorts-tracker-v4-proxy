@@ -1,0 +1,880 @@
+{
+ "schema": "globloani.scene/1",
+ "meta": {
+  "id": "catalog_noob",
+  "title": "동작 MASTER 30종 (뉴비)",
+  "fps": 24,
+  "duration": 56.6,
+  "width": 360,
+  "height": 640,
+  "motion": 2
+ },
+ "background": null,
+ "environment": {
+  "background": "#dfe9f2",
+  "ambient": {
+   "color": "#e2e8f6",
+   "intensity": 0.72
+  },
+  "sun": {
+   "color": "#fffaf3",
+   "intensity": 1.75,
+   "azimuth": 24,
+   "elevation": 50
+  },
+  "ground": {
+   "color": "#d9dee6",
+   "size": 40,
+   "roughness": 0.95
+  },
+  "static": []
+ },
+ "camera": {
+  "shots": [
+   {
+    "t0": 0.2,
+    "t1": 1.8,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 1.8,
+    "t1": 4.0,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 25
+   },
+   {
+    "t0": 4.0,
+    "t1": 5.6,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": -25
+   },
+   {
+    "t0": 5.6,
+    "t1": 6.9,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 6.9,
+    "t1": 8.4,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 8.4,
+    "t1": 10.0,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 10.0,
+    "t1": 11.4,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 11.4,
+    "t1": 13.4,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 50
+   },
+   {
+    "t0": 13.4,
+    "t1": 15.1,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 50
+   },
+   {
+    "t0": 15.1,
+    "t1": 16.8,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 45
+   },
+   {
+    "t0": 16.8,
+    "t1": 19.0,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 45
+   },
+   {
+    "t0": 19.0,
+    "t1": 21.0,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 21.0,
+    "t1": 23.0,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 23.0,
+    "t1": 24.7,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 20
+   },
+   {
+    "t0": 24.7,
+    "t1": 26.6,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 55
+   },
+   {
+    "t0": 26.6,
+    "t1": 28.5,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 55
+   },
+   {
+    "t0": 28.5,
+    "t1": 30.3,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 45
+   },
+   {
+    "t0": 30.3,
+    "t1": 32.2,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 40
+   },
+   {
+    "t0": 32.2,
+    "t1": 34.6,
+    "preset": "upper_body",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 50
+   },
+   {
+    "t0": 34.6,
+    "t1": 36.8,
+    "preset": "upper_body",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 50
+   },
+   {
+    "t0": 36.8,
+    "t1": 38.6,
+    "preset": "upper_body",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 38.6,
+    "t1": 40.4,
+    "preset": "upper_body",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 40.4,
+    "t1": 42.5,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 45
+   },
+   {
+    "t0": 42.5,
+    "t1": 44.4,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 22
+   },
+   {
+    "t0": 44.4,
+    "t1": 46.0,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 40
+   },
+   {
+    "t0": 46.0,
+    "t1": 48.0,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 48.0,
+    "t1": 50.4,
+    "preset": "upper_body",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 50.4,
+    "t1": 52.6,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ]
+   },
+   {
+    "t0": 52.6,
+    "t1": 54.1,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 55
+   },
+   {
+    "t0": 54.1,
+    "t1": 56.0,
+    "preset": "full_front",
+    "subjects": [
+     "noob"
+    ],
+    "azimuth": 55
+   }
+  ]
+ },
+ "actors": [
+  {
+   "id": "noob",
+   "master": "GA-CHAR-NOOB@1.1.0-rc1",
+   "start": {
+    "pos": [
+     -0.5,
+     0.4
+    ],
+    "yaw": 22
+   },
+   "clips": [
+    {
+     "action": "idle",
+     "t0": 0.4,
+     "t1": 1.6,
+     "face": 22
+    },
+    {
+     "action": "walk",
+     "t0": 2.0,
+     "t1": 3.8,
+     "face": 90,
+     "to": [
+      0.7,
+      0.4
+     ]
+    },
+    {
+     "action": "run",
+     "t0": 4.2,
+     "t1": 5.4,
+     "face": -90,
+     "to": [
+      -0.6,
+      0.4
+     ]
+    },
+    {
+     "action": "stop",
+     "t0": 5.8,
+     "t1": 6.7,
+     "face": 22
+    },
+    {
+     "action": "turn",
+     "t0": 7.1,
+     "t1": 8.2,
+     "face": 120
+    },
+    {
+     "action": "jump",
+     "t0": 8.6,
+     "t1": 9.8,
+     "face": 22
+    },
+    {
+     "action": "land",
+     "t0": 10.2,
+     "t1": 11.2,
+     "face": 22
+    },
+    {
+     "action": "sit",
+     "t0": 11.6,
+     "t1": 13.2,
+     "face": 22
+    },
+    {
+     "action": "standup",
+     "t0": 13.6,
+     "t1": 14.9,
+     "face": 22
+    },
+    {
+     "action": "fall",
+     "t0": 15.3,
+     "t1": 17.0,
+     "face": 22,
+     "fadeOut": 0.05
+    },
+    {
+     "action": "getup",
+     "t0": 17.0,
+     "t1": 18.8,
+     "face": 22,
+     "fadeIn": 0.05
+    },
+    {
+     "action": "wave",
+     "t0": 19.2,
+     "t1": 20.8,
+     "face": 22
+    },
+    {
+     "action": "clap",
+     "t0": 21.2,
+     "t1": 22.8,
+     "face": 22
+    },
+    {
+     "action": "point",
+     "t0": 23.2,
+     "t1": 24.5,
+     "face": 22
+    },
+    {
+     "action": "pickup",
+     "t0": 24.9,
+     "t1": 26.4,
+     "face": 22,
+     "target": {
+      "prop": "ball"
+     },
+     "contact": 0.6
+    },
+    {
+     "action": "putdown",
+     "t0": 26.8,
+     "t1": 28.3,
+     "face": 22,
+     "target": {
+      "point": [
+       -0.668,
+       0.16,
+       1.139
+      ]
+     },
+     "contact": 0.6
+    },
+    {
+     "action": "give",
+     "t0": 28.7,
+     "t1": 30.1,
+     "face": 22
+    },
+    {
+     "action": "receive",
+     "t0": 30.5,
+     "t1": 32.0,
+     "face": 22
+    },
+    {
+     "action": "eat",
+     "t0": 32.4,
+     "t1": 34.4,
+     "face": 22
+    },
+    {
+     "action": "drink",
+     "t0": 34.8,
+     "t1": 36.6,
+     "face": 22
+    },
+    {
+     "action": "nod",
+     "t0": 37.0,
+     "t1": 38.4,
+     "face": 22
+    },
+    {
+     "action": "shake",
+     "t0": 38.8,
+     "t1": 40.2,
+     "face": 22
+    },
+    {
+     "action": "bow",
+     "t0": 40.6,
+     "t1": 42.3,
+     "face": 22
+    },
+    {
+     "action": "lookback",
+     "t0": 42.7,
+     "t1": 44.2,
+     "face": -113
+    },
+    {
+     "action": "recoil",
+     "t0": 44.6,
+     "t1": 45.8,
+     "face": 22,
+     "to": [
+      -0.769,
+      -0.017
+     ]
+    },
+    {
+     "action": "laugh",
+     "t0": 46.2,
+     "t1": 47.8,
+     "face": 22
+    },
+    {
+     "action": "cry",
+     "t0": 48.2,
+     "t1": 50.2,
+     "face": 22
+    },
+    {
+     "action": "angry",
+     "t0": 50.6,
+     "t1": 52.4,
+     "face": 22
+    },
+    {
+     "action": "kick",
+     "t0": 52.8,
+     "t1": 53.9,
+     "face": 22
+    },
+    {
+     "action": "slip",
+     "t0": 54.3,
+     "t1": 55.8,
+     "face": 22
+    }
+   ],
+   "expressions": [
+    {
+     "t": 0,
+     "name": "default"
+    },
+    {
+     "t": 46.2,
+     "name": "happy"
+    },
+    {
+     "t": 47.9,
+     "name": "default"
+    },
+    {
+     "t": 48.2,
+     "name": "cry"
+    },
+    {
+     "t": 50.3,
+     "name": "default"
+    },
+    {
+     "t": 50.6,
+     "name": "angry"
+    },
+    {
+     "t": 52.5,
+     "name": "default"
+    }
+   ]
+  }
+ ],
+ "props": [
+  {
+   "id": "ball",
+   "asset": "ball",
+   "visible": true,
+   "pos": [
+    -0.668,
+    0.0,
+    1.139
+   ],
+   "track": [
+    {
+     "t0": 25.8,
+     "t1": 27.7,
+     "attach": {
+      "actor": "noob",
+      "at": "hand_R"
+     }
+    }
+   ]
+  },
+  {
+   "id": "icecream",
+   "asset": "icecream",
+   "visible": false,
+   "pos": [
+    0,
+    -5,
+    0
+   ],
+   "track": [
+    {
+     "t0": 28.6,
+     "t1": 30.2,
+     "visible": true,
+     "attach": {
+      "actor": "noob",
+      "at": "hand_R"
+     }
+    },
+    {
+     "t": 30.25,
+     "visible": false
+    },
+    {
+     "t0": 32.2,
+     "t1": 34.5,
+     "visible": true,
+     "attach": {
+      "actor": "noob",
+      "at": "hand_R"
+     }
+    },
+    {
+     "t": 34.55,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "gift_box",
+   "asset": "gift_box",
+   "visible": false,
+   "pos": [
+    0,
+    -5,
+    0
+   ],
+   "track": [
+    {
+     "t": 30.5,
+     "set": [
+      -0.038,
+      0.9,
+      1.791
+     ],
+     "visible": true
+    },
+    {
+     "t0": 30.6,
+     "t1": 31.2,
+     "move": [
+      -0.368,
+      0.92,
+      0.975
+     ]
+    },
+    {
+     "t0": 31.2,
+     "t1": 32.05,
+     "attach": {
+      "actor": "noob",
+      "at": "chest"
+     },
+     "offset": [
+      0,
+      0.22,
+      0.6
+     ]
+    },
+    {
+     "t": 32.1,
+     "visible": false
+    }
+   ]
+  },
+  {
+   "id": "cup",
+   "asset": "cup",
+   "visible": false,
+   "pos": [
+    0,
+    -5,
+    0
+   ],
+   "track": [
+    {
+     "t0": 34.6,
+     "t1": 35.25,
+     "visible": true,
+     "attach": {
+      "actor": "noob",
+      "at": "hand_R"
+     }
+    },
+    {
+     "t0": 35.25,
+     "t1": 36.35,
+     "attach": {
+      "actor": "noob",
+      "at": "hand_R"
+     },
+     "tilt": [
+      -34,
+      0,
+      0
+     ]
+    },
+    {
+     "t0": 36.35,
+     "t1": 36.7,
+     "attach": {
+      "actor": "noob",
+      "at": "hand_R"
+     }
+    },
+    {
+     "t": 36.75,
+     "visible": false
+    }
+   ]
+  }
+ ],
+ "marks": [
+  {
+   "action": "idle",
+   "t": 1.144,
+   "t0": 0.4,
+   "t1": 1.6
+  },
+  {
+   "action": "walk",
+   "t": 3.116,
+   "t0": 2.0,
+   "t1": 3.8
+  },
+  {
+   "action": "run",
+   "t": 4.944,
+   "t0": 4.2,
+   "t1": 5.4
+  },
+  {
+   "action": "stop",
+   "t": 6.358,
+   "t0": 5.8,
+   "t1": 6.7
+  },
+  {
+   "action": "turn",
+   "t": 7.782,
+   "t0": 7.1,
+   "t1": 8.2
+  },
+  {
+   "action": "jump",
+   "t": 9.344,
+   "t0": 8.6,
+   "t1": 9.8
+  },
+  {
+   "action": "land",
+   "t": 10.82,
+   "t0": 10.2,
+   "t1": 11.2
+  },
+  {
+   "action": "sit",
+   "t": 12.592,
+   "t0": 11.6,
+   "t1": 13.2
+  },
+  {
+   "action": "standup",
+   "t": 14.406,
+   "t0": 13.6,
+   "t1": 14.9
+  },
+  {
+   "action": "fall",
+   "t": 16.106,
+   "t0": 15.3,
+   "t1": 16.6
+  },
+  {
+   "action": "getup",
+   "t": 18.116,
+   "t0": 17.0,
+   "t1": 18.8
+  },
+  {
+   "action": "wave",
+   "t": 20.192,
+   "t0": 19.2,
+   "t1": 20.8
+  },
+  {
+   "action": "clap",
+   "t": 22.192,
+   "t0": 21.2,
+   "t1": 22.8
+  },
+  {
+   "action": "point",
+   "t": 24.006,
+   "t0": 23.2,
+   "t1": 24.5
+  },
+  {
+   "action": "pickup",
+   "t": 25.83,
+   "t0": 24.9,
+   "t1": 26.4
+  },
+  {
+   "action": "putdown",
+   "t": 27.73,
+   "t0": 26.8,
+   "t1": 28.3
+  },
+  {
+   "action": "give",
+   "t": 29.568,
+   "t0": 28.7,
+   "t1": 30.1
+  },
+  {
+   "action": "receive",
+   "t": 31.43,
+   "t0": 30.5,
+   "t1": 32.0
+  },
+  {
+   "action": "eat",
+   "t": 33.64,
+   "t0": 32.4,
+   "t1": 34.4
+  },
+  {
+   "action": "drink",
+   "t": 35.916,
+   "t0": 34.8,
+   "t1": 36.6
+  },
+  {
+   "action": "nod",
+   "t": 37.868,
+   "t0": 37.0,
+   "t1": 38.4
+  },
+  {
+   "action": "shake",
+   "t": 39.668,
+   "t0": 38.8,
+   "t1": 40.2
+  },
+  {
+   "action": "bow",
+   "t": 41.654,
+   "t0": 40.6,
+   "t1": 42.3
+  },
+  {
+   "action": "lookback",
+   "t": 43.63,
+   "t0": 42.7,
+   "t1": 44.2
+  },
+  {
+   "action": "recoil",
+   "t": 45.344,
+   "t0": 44.6,
+   "t1": 45.8
+  },
+  {
+   "action": "laugh",
+   "t": 47.192,
+   "t0": 46.2,
+   "t1": 47.8
+  },
+  {
+   "action": "cry",
+   "t": 49.44,
+   "t0": 48.2,
+   "t1": 50.2
+  },
+  {
+   "action": "angry",
+   "t": 51.716,
+   "t0": 50.6,
+   "t1": 52.4
+  },
+  {
+   "action": "kick",
+   "t": 53.482,
+   "t0": 52.8,
+   "t1": 53.9
+  },
+  {
+   "action": "slip",
+   "t": 55.23,
+   "t0": 54.3,
+   "t1": 55.8
+  }
+ ]
+}

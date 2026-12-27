@@ -1,0 +1,295 @@
+# id	한글명	분류	CMU 파일	방식(loco=이동 반복, loop=제자리 반복, once=한 번)	길이(초)	비고(free=발 교차 조건 없음)
+walk_stiff	뻣뻣하게 걷기	이동	74_01	loco	0
+walk_angry	씩씩대며 걷기	이동	17_01	loco	0
+walk_stealth	살금살금 걷기	이동	17_03	loco	0
+walk_hobble	절룩거리며 걷기	이동	17_05	loco	0
+walk_jaunty	콧노래 부르며 걷기	이동	17_06	loco	0
+walk_heavy	육중하게 걷기	이동	17_08	loco	0
+walk_excited	들떠서 걷기	이동	104_12	once	3
+walk_stumble	비틀비틀 걷기	이동	104_13	once	3
+walk_stern	근엄하게 걷기	이동	104_28	loco	0
+walk_slow	느릿느릿 걷기	이동	104_35	loco	0
+walk_zombie	좀비처럼 걷기	이동	104_41	loco	0
+run_start	달리기 출발	이동	104_53	once	3
+run_stop	달리다 멈추기	이동	104_56	once	3
+walk_mummy	미라처럼 걷기	이동	105_05	loco	0
+walk_drunk	휘청휘청 걷기	이동	105_09	loco	0
+walk_lavish	호화롭게 걷기	이동	105_11	loco	0
+walk_toocool	멋 부리며 걷기	이동	105_12	loco	0
+walk_sad	슬프게 걷기	이동	105_13	loco	0
+walk_depressed	축 처져 걷기	이동	105_14	loco	0
+walk_clumsy	덤벙대며 걷기	이동	105_15	loco	0
+walk_quick	빠르게 걷기	이동	105_17	loco	0
+walk_careful	두리번거리며 걷기	이동	105_18	loco	0
+walk_march	행진하기	이동	105_19	loco	0
+walk_shy	수줍게 걷기	이동	105_20	loco	0
+walk_cool	여유롭게 걷기	이동	105_23	loco	0
+walk_dragleg	한쪽 다리 끌며 걷기	이동	105_25	loco	0
+walk_stomach	배 아파하며 걷기	이동	105_26	loco	0
+walk_macho	힘자랑하며 걷기	이동	105_33	loco	0
+walk_balance	팔 벌려 균형 잡고 걷기	이동	132_01	loco	0
+walk_duckfoot	오리발로 걷기	이동	132_14	loco	0
+walk_kneesbent	무릎 굽혀 걷기	이동	132_15	loco	0
+walk_crossover	다리 꼬며 걷기	이동	132_16	loco	0	free
+hop_onefoot	한 발로 콩콩 뛰기	이동	132_23	loco	0	free
+walk_bouncy	통통 튀며 걷기	이동	132_29	loco	0
+walk_lean	한쪽으로 기울여 걷기	이동	132_35	loco	0
+walk_pigeon	안짱다리로 걷기	이동	132_39	loco	0
+walk_shoulders	어깨 흔들며 걷기	이동	132_42	loco	0
+walk_legsapart	다리 벌려 걷기	이동	132_53	loco	0
+walk_wildarms	팔 마구 휘두르며 걷기	이동	132_54	loco	0
+walk_wildlegs	다리 마구 뻗으며 걷기	이동	132_55	loco	0
+walk_back	뒤로 걷기	이동	132_13	loco	0
+walk_crawl	엉금엉금 가기	이동	133_01	loco	0	free
+walk_babyjump	아장아장 뛰기	이동	133_03	loco	0	free
+walk_bent	허리 숙여 걷기	이동	136_01	loco	0
+walk_crouch	쪼그려 걷기	이동	136_09	loco	0
+walk_tiptoe	발소리 죽여 걷기	이동	136_27	loco	0
+walk_highknee	다리 높이 들어 걷기	이동	136_17	loco	0
+walk_quail	종종걸음	이동	136_31	loco	0
+walk_sideways	옆으로 걷기	이동	143_40	loco	0	free
+walk_catlike	고양이처럼 사뿐히 걷기	이동	137_04	loco	0
+walk_chickenlike	닭처럼 걷기	이동	137_08	loco	0
+walk_dinosaur	공룡처럼 걷기	이동	137_12	loco	0
+walk_gangly	흐느적흐느적 걷기	이동	137_20	loco	0
+walk_graceful	우아하게 걷기	이동	137_24	loco	0
+walk_old	노인처럼 걷기	이동	137_33	loco	0
+walk_strong	덩치처럼 걷기	이동	137_42	loco	0
+run_cross	다리 꼬며 달리기	이동	75_05	loco	0
+walk_creep	웅크려 살피며 걷기	이동	77_14	loco	0
+sneak_side	옆으로 숨어 이동	이동	139_14	loco	0	free
+walk_childish	아이처럼 걷기	이동	142_01	loco	0
+walk_elated	날아갈 듯 걷기	이동	142_06	loco	0
+walk_rushed	허둥지둥 걷기	이동	142_14	loco	0
+drink_soda	음료 벌컥 마시기	일상	13_09	once	4
+open_bottle	병뚜껑 열기	일상	13_07	once	4
+wash_window	창문 닦기	일상	13_20	loop	3
+sweep	비질하기	일상	13_23	loop	3
+mop	걸레질하기	일상	14_13	loop	3
+stretch	온몸 스트레칭	일상	42_01	once	6
+yawn	기지개와 하품	일상	141_13	once	5
+chop_wood	장작 패기	일상	79_01	loop	3
+swim	헤엄치는 시늉	일상	79_02	loop	3
+dig	삽질하기	일상	79_04	loop	3
+sew	바느질하기	일상	79_05	loop	3
+slice_bread	빵 썰기	일상	79_09	loop	2.5
+chop_onion	양파 다지기	일상	79_10	loop	2.5
+eat_dinner	식사하기	일상	79_12	loop	4
+mix_batter	반죽 젓기	일상	79_13	loop	3
+eat_sandwich	샌드위치 먹기	일상	79_15	once	4
+violin	바이올린 켜기	일상	79_17	loop	3
+drums	드럼 치기	일상	79_18	loop	3
+piano	피아노 치기	일상	79_19	loop	3
+hang_picture	그림 걸기	일상	79_20	once	5
+wear_pullover	스웨터 입기	일상	79_21	once	5
+wear_jacket	겉옷 입기	일상	79_23	once	5
+lift_box	무거운 상자 옮기기	일상	79_25	once	5
+plant	화분 심기	일상	79_27	once	5
+wear_cap	모자 쓰기	일상	79_28	once	3
+push_swing	그네 밀기	일상	79_30	loop	3
+chalkboard	칠판에 쓰기	일상	79_31	loop	3
+fishing	낚시하기	일상	79_34	once	5
+phone_answer	전화 받기	일상	79_36	once	4
+phone_dial	전화 걸기	일상	79_37	once	4
+coffee	커피 홀짝이기	일상	79_41	once	4
+soup	수프 떠먹기	일상	79_42	loop	3
+paint	그림 그리기	일상	79_43	loop	3
+drive	운전하기	일상	79_76	loop	4
+vacuum	청소기 돌리기	일상	79_77	loop	3
+film	촬영하기	일상	79_78	loop	4
+headphones	헤드폰 쓰기	일상	79_79	once	4
+brush_teeth	양치질하기	일상	79_81	loop	2.5
+shave	면도하기	일상	79_83	loop	3
+comb	머리 빗기	일상	79_84	loop	3
+laptop	노트북 두드리기	일상	79_85	loop	3
+rake	갈퀴질하기	일상	79_87	loop	3
+swat_fly	파리 쫓기	일상	79_88	once	4
+hold_baby	아기 안고 어르기	일상	79_89	loop	3
+wash_body	몸 씻기	일상	79_90	loop	3
+saw	톱질하기	일상	62_03	loop	2.5
+umbrella_open	우산 펴기	일상	62_14	once	4
+screwdriver	나사 조이기	일상	62_04	loop	3
+open_box	상자 열기	일상	62_19	once	4
+coil_rope	밧줄 감기	일상	62_21	loop	3
+make_coffee	커피 내리기	일상	80_31	once	5
+teach	수업하기	일상	80_14	loop	4
+push_broom	밀대로 쓸기	일상	80_19	loop	3
+wait_bored	지루하게 기다리기	일상	141_20	loop	4
+pace	서성이기	일상	143_29	once	6
+pick_laundry	빨래 바구니 들기	일상	143_13	once	5
+look_around	웅크려 주위 살피기	일상	77_01	loop	4
+search_ground	바닥 뒤지기	일상	77_06	once	5
+sit_relax	바닥에 앉아 쉬기	일상	82_05	loop	4
+reach_high	까치발로 높은 곳 잡기	일상	13_10	once	4
+bottle_drink	병나발 불기	일상	80_40	once	4
+shiver	추위에 떨기	감정	79_68	loop	3
+overjoyed	기뻐 날뛰기	감정	79_69	loop	3
+laugh_big	배꼽 잡고 웃기	감정	79_70	loop	3
+sad	풀 죽기	감정	79_71	loop	3
+sob	흐느껴 울기	감정	79_72	loop	3
+scared	겁에 질리기	감정	79_73	loop	3
+upset	속상해하기	감정	79_74	loop	3
+freeze_cold	꽁꽁 얼어 떨기	감정	80_41	loop	3
+happy_bounce	신나서 들썩이기	감정	80_43	loop	3
+wail	엉엉 울기	감정	80_45	loop	3
+giggle	킥킥 웃기	감정	80_44	loop	3
+laugh_knee	무릎 치며 웃기	감정	13_14	loop	3
+laugh_back	젖히며 웃기	감정	14_17	loop	3
+mope	시무룩하게 서성이기	감정	141_27	once	5
+shrug	어깨 으쓱	감정	141_21	once	3
+argue	따지기	감정	80_48	loop	4
+wait_drunk	비몽사몽 서 있기	감정	137_15	loop	4
+wait_old	힘없이 서 있기	감정	137_32	loop	4
+wait_strong	으스대며 서 있기	감정	137_41	loop	4
+wait_graceful	도도하게 서 있기	감정	137_23	loop	4
+wait_gangly	어정쩡하게 서 있기	감정	137_19	loop	4
+curtsey	공손히 무릎 인사	감정	141_26	once	3
+fists_anger	주먹 쥐고 성내기	감정	56_02	once	5
+slip_banana	바나나 껍질에 미끄러지기	몸개그	90_17	once	4
+rug_pull	발밑이 당겨져 넘어지기	몸개그	90_18	once	4
+fall_face	앞으로 철퍼덕 넘어지기	몸개그	90_16	once	4
+mime_prairiedog	미어캣 흉내	몸개그	28_09	loop	3
+mime_whale	고래 흉내	몸개그	28_10	loop	4
+mime_bear	곰 흉내	몸개그	28_11	loop	4
+mime_dog	강아지 흉내	몸개그	28_12	loop	4
+mime_snake	뱀 흉내	몸개그	28_13	loop	4
+mime_chicken	닭 흉내	몸개그	28_14	loop	3
+mime_monkey	원숭이 흉내	몸개그	28_15	loop	3
+mime_mouse	쥐 흉내	몸개그	28_16	loop	3
+mime_cat	고양이 흉내	몸개그	28_17	loop	4
+mime_elephant	코끼리 흉내	몸개그	28_18	loop	4
+mime_dinosaur	공룡 흉내	몸개그	28_19	loop	4
+mime_fish	물고기 흉내	몸개그	29_19	loop	3
+mime_penguin	펭귄 흉내	몸개그	54_11	loop	4
+mime_pterosaur	익룡 흉내	몸개그	54_04	loop	4
+mime_mantis	사마귀 흉내	몸개그	54_09	loop	4
+mime_ghost	유령 흉내	몸개그	54_10	loop	4
+mime_squirrel	다람쥐 흉내	몸개그	54_17	loop	3
+mime_robot_squirrel	로봇처럼 뚝딱거리기	몸개그	54_19	loop	3
+mime_hummingbird	벌새 흉내	몸개그	54_24	loop	3
+mime_genie	요술램프 요정 흉내	몸개그	55_03	loop	4
+mime_dancing_bear	춤추는 곰 흉내	몸개그	55_12	loop	4
+mime_hippo	하마 발레 흉내	몸개그	55_20	loop	4
+mime_devil	악당 흉내	몸개그	55_23	loop	4
+mime_panda	판다 흉내	몸개그	55_16	loop	4
+mime_dragon	용 흉내	몸개그	54_12	loop	4
+mime_hero	영웅 흉내	몸개그	54_16	once	5
+mime_gorilla	고릴라 흉내	몸개그	80_49	loop	3
+mime_horse	말 흉내	몸개그	79_65	loop	3
+mime_tiger	호랑이 흉내	몸개그	79_63	loop	3
+mime_cow	소 흉내	몸개그	79_61	loop	3
+mime_bird	새 흉내	몸개그	79_58	loop	3
+mime_ant	춤추는 개미 흉내	몸개그	55_27	loop	4
+balance_nose	이마에 물건 세우기	몸개그	89_01	loop	4
+boxing	권투하기	액션	13_17	loop	3
+sword	칼싸움 시늉	액션	02_07	once	5
+punch_combo	주먹 연타	액션	02_05	once	4
+jump_kick	뛰어 차기	액션	90_05	once	4
+soccer_kick	축구공 차기	액션	10_01	once	4
+pitch_ball	야구공 던지기	액션	124_01	once	4
+bat_swing	야구 방망이 휘두르기	액션	124_07	once	4
+bunt	번트 대기	액션	124_08	once	4
+frisbee	원반 던지기	액션	124_09	once	4
+hoop_shoot	농구 슛	액션	124_03	once	4
+hoop_jumpshot	점프 슛	액션	124_05	once	4
+hoop_layup	레이업 슛	액션	124_06	once	4
+toss_under	아래로 던지기	액션	124_12	once	4
+golf_swing	골프 스윙	액션	64_01	once	4
+weights	역기 들기	액션	79_93	loop	4
+flex	알통 자랑	액션	79_94	loop	4
+rowing	노 젓기	액션	79_95	loop	3
+bow_arrow	활쏘기	액션	79_86	once	4
+cartwheel	옆돌기	액션	90_02	once	4
+back_flip	뒤공중돌기	액션	87_03	once	4
+side_flip	옆공중돌기	액션	90_08	once	4
+back_roll	뒤구르기	액션	90_01	once	4
+front_handflip	손 짚고 앞공중돌기	액션	90_14	once	4
+helicopter	다리 돌려 돌기	액션	85_08	once	5
+kick_flip	차며 공중돌기	액션	85_06	once	4
+handstand_kick	물구나무 발차기	액션	85_05	once	5
+jump_twist	뛰며 몸 비틀기	액션	85_01	once	4
+karate_front	앞차기	액션	135_04	once	4
+karate_round	돌려차기	액션	135_07	once	4
+karate_side	옆차기	액션	135_11	once	4
+karate_punch	정권 지르기	액션	135_09	once	4
+karate_low	아래막기	액션	135_05	once	4
+karate_knife	손날막기	액션	135_10	once	4
+lunge	런지	액션	144_17	loop	4
+block_guard	막기 자세 연속	액션	144_26	once	4
+dive_roll	달려가 몸 날려 구르기	액션	127_23	once	5
+run_jumpover	달려가 뛰어넘기	액션	127_25	once	4
+run_duck	달려가 숙여 지나기	액션	127_29	once	4
+run_rollunder	달려가 굴러 지나기	액션	128_09	once	5
+jump_360	한 바퀴 돌며 뛰기	액션	75_09	once	3
+hopscotch	사방치기	액션	75_13	once	5
+jump_high	높이 뛰기	액션	16_03	once	3
+jumping_jack	팔벌려 뛰기	액션	22_16	loop	2
+squat	스쿼트	액션	22_14	loop	3
+sun_salute	요가 태양 인사	액션	144_30	once	8
+tai_chi	태극권	액션	12_04	once	8
+duck_hide	몸 숙여 피하기	액션	139_09	once	4
+dodge	공격 피하기	액션	76_03	once	4
+punch_kick	치고 차기	액션	141_14	once	4
+getup_face	엎드렸다 일어나기	액션	140_01	once	5
+getup_side	옆으로 누웠다 일어나기	액션	140_03	once	5
+getup_back	누웠다 일어나기	액션	140_08	once	5
+throw_football	미식축구공 던지기	액션	143_22	once	5
+dribble	공 튀기기	액션	06_02	loco	0
+dance_pirouette	피루엣	춤	05_02	once	6
+dance_arabesque	아라베스크	춤	05_03	once	6
+dance_leap	그랑 주테	춤	05_17	once	5
+dance_legcircle	공중 다리 돌리기	춤	05_08	once	6
+dance_smalljump	잔뜀 발레	춤	05_13	once	6
+dance_armshigh	팔 높이 든 발레	춤	05_12	once	6
+dance_bend	뒤로 젖히는 현대무용	춤	05_18	once	6
+dance_curl	몸 말아 넣는 현대무용	춤	49_10	once	6
+dance_lean	한쪽 다리로 기대는 현대무용	춤	49_22	once	6
+dance_whirl	빙글빙글 춤	춤	55_01	loop	4
+dance_lambada	람바다	춤	55_02	loop	4
+dance_salsa	살사(리드)	춤	60_01	loop	4
+dance_salsa_b	살사(팔로우)	춤	61_01	loop	4
+dance_charleston	찰스턴	춤	93_03	loop	4
+dance_charleston_fancy	화려한 찰스턴	춤	93_08	loop	4
+dance_lindyhop	린디합	춤	93_06	loop	4
+dance_indian1	인도 춤 1	춤	94_01	loop	4
+dance_indian2	인도 춤 2	춤	94_05	loop	4
+dance_indian3	인도 춤 3	춤	94_09	loop	4
+dance_break	브레이크댄스	춤	90_28	once	6
+dance_moonwalk	뒤로 미끄러지는 춤	춤	90_32	once	4
+dance_twist	트위스트	춤	141_12	loop	3
+dance_footwork	화려한 발재간	춤	85_04	loop	4
+dance_animal	동물 춤	춤	55_25	loop	4
+high_five	하이파이브	상호작용	141_22	once	4
+slap_hands	손뼉 맞부딪치기	상호작용	141_28	once	4
+peekaboo	까꿍 놀이	상호작용	141_18	loop	4
+pull_person	상대 잡아끌기	상호작용	18_03	once	4
+resist_pull	끌려가지 않으려 버티기	상호작용	19_03	once	4
+lead_arm	팔 잡고 데려가기	상호작용	18_07	once	5
+talk_gesture	손짓하며 설명하기	상호작용	18_08	loop	4
+talk_listen	맞장구치며 듣기	상호작용	19_08	loop	4
+quarrel_a	삿대질하며 다투기	상호작용	18_10	loop	4
+quarrel_b	맞받아치며 다투기	상호작용	19_10	loop	4
+comfort_kneel	무릎 꿇고 위로하기	상호작용	23_03	once	5
+comfort_one	어깨에 손 얹어 위로	상호작용	22_07	once	4
+comfort_both	두 손으로 어깨 잡아 위로	상호작용	22_05	once	4
+help_up	일으켜 세워 주기	상호작용	22_01	once	4
+hold_hands	손잡고 흔들며 걷기	상호작용	22_08	loco	0
+massage	어깨 주물러 주기	상호작용	22_09	loop	3
+shelter	아이 감싸 지키기	상호작용	22_10	once	5
+arm_wrestle	팔씨름하기	상호작용	22_17	once	5
+pass_soda	음료 건네고 마시기	상호작용	22_13	once	5
+catch_throw	공 주고받기	상호작용	33_01	once	5
+toss_catch	공 던졌다 받기	상호작용	141_10	once	4
+push_heavy	무거운 것 밀기	상호작용	81_05	once	4
+pull_heavy	무거운 것 당기기	상호작용	81_07	once	4
+drag_heavy	무거운 것 끌기	상호작용	81_08	once	4
+bang_high	높은 곳 두드리기	상호작용	82_16	loop	3
+traffic	교통정리하기	상호작용	13_26	loop	4
+give_directions	길 알려 주기	상호작용	139_25	once	5
+highfive_walk	지나가며 하이파이브	상호작용	20_11	once	5
+ring_dance	손잡고 빙글 돌기	상호작용	20_09	loop	4
+swing_partner	서로 잡고 돌기	상호작용	20_10	once	4
+poke_ground	바닥 찔러 보기	상호작용	77_07	loop	3
+pay	돈 내고 물건 사기	상호작용	79_16	once	4
+wave_hello	크게 손 흔들어 부르기	상호작용	141_16	once	4
+scold_stare	노려보며 몰아붙이기	상호작용	22_18	once	5
