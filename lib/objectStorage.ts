@@ -231,7 +231,7 @@ export async function put(path: string, body: string | Buffer, opts: PutOpts = {
 
 // Atomic create-once: true = this call created the object, false = it already existed (another request won).
 // Conditional PUT (If-None-Match: *, 412 when present).
-export async function putIfAbsent(path: string, body: string, contentType = 'application/json'): Promise<boolean> {
+export async function putIfAbsent(path: string, body: string | Buffer, contentType = 'application/json'): Promise<boolean> {
   requireR2()
   const res = await signedFetch('PUT', path, { body, contentType, ifNoneMatch: true })
   if (res.status === 412 || res.status === 409) return false
