@@ -10,6 +10,7 @@ import { buildProject, directorGuide } from '../lib/anim3d/project.mjs'
 import { loadAssets } from '../lib/anim3d/engine/assets.mjs'
 import { compilePlan } from '../lib/anim3d/engine/plan.mjs'
 import { motionGrade } from '../lib/anim3d/engine/director.mjs'
+import { createEvaluator } from '../lib/anim3d/engine/stage.mjs'
 import { ANIM3D_GUIDE_MAX } from '../lib/story/sceneDirection.ts'
 
 const V = '1.7.0-rc1', DIR = fileURLToPath(new URL('../poc/anim-engine/assets', import.meta.url)), skip = existsSync(`${DIR}/masters-${V}/masters.json`) ? false : '비공개 자산 없음'
@@ -84,6 +85,11 @@ test('the acting director links cause to effect and gives the same plan every ti
   const steps = a.plan.scenes.flatMap((s) => s.steps), at = (f) => steps.findIndex(f)
   assert.ok(at((s) => s.do === 'lunge') >= 0 && at((s) => s.do === 'lunge') < at((s) => s.action === 'm_fall_face'), '덤비다가 → 넘어진다')
   assert.ok(steps.some((s) => s.do === 'stand' && s.actor === 'black'), '도움을 받으면 일어난다')
+  // 달려들던 쪽으로 고꾸라진다: 누운 몸의 머리가 엉덩이보다 달려간 쪽에 있다
+  const { masters, registry } = loadAssets(a.scene), clips = a.scene.actors.find((x) => x.id === 'black').clips, run = clips.find((k) => k.action === 'run'), fall = clips.find((k) => k.action === 'm_fall_face')
+  const ev = createEvaluator(a.scene, masters, registry), pose = (t, j) => { const e = ev.actor('black', Math.round(t * a.scene.meta.fps)).world[`${ev.chars.black.master.prefix}_j_${j}`].elements; return [e[12], e[14]] }
+  const from = pose(run.t0, 'torso'), dir = [run.to[0] - from[0], run.to[1] - from[1]], land = fall.t0 + 1.6, head = pose(land, 'head'), hip = pose(land, 'body')
+  assert.ok((head[0] - hip[0]) * dir[0] + (head[1] - hip[1]) * dir[1] > 0, '관성과 같은 쪽으로 넘어진다')
 })
 
 test('kick, tug and a shove that knocks someone down leave marks the actors react to', { skip: skip2 }, () => {
