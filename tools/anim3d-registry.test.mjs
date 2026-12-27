@@ -104,6 +104,7 @@ test('a registered cast is directed end to end without engine changes and never 
     const mixed = run({ plan: { ...ok.plan, cast: [...ok.plan.cast, { id: 'noob', character: 'noob', pos: [2, 1] }] } }); assert.equal(mixed.ok, false) // 다른 세계관의 캐릭터
     assert.equal(run({ plan: { ...ok.plan, props: [{ id: 'x', asset: 'carrot', pos: [0, 0, 1] }] } }).ok, false) // 다른 세계관의 소품
     assert.equal(run({ plan: { ...ok.plan, universe: undefined } }).ok, false) // 새 캐릭터는 GlobloAni 에 나오지 않는다
+    const guide = run({ op: 'guide', universe: 'boxland@1.0.0' }), home = run({ op: 'guide' }); assert.ok(JSON.stringify(guide.schema).includes('boxland/noon') && !JSON.stringify(guide.schema).includes('GA-CHAR')); assert.ok(!JSON.stringify(home).includes('boxland') && !JSON.stringify(home).includes('박스보이'))
     assert.equal(run({ story: '세계관: 없는 나라\n1. 뉴비가 웃는다.' }).ok, false)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
