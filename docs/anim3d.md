@@ -55,6 +55,17 @@ Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="..
 실제 서버 시험 절차와 비용 상한은 `docs/anim3d-railway-test.md`.
 
 ## 켜는 순서
-1. 권리 확인 → `ANIM3D_RIGHTS_CONFIRMED=yes` 로 `tools/anim3d-assets.ts` 업로드(기본은 목록만 확인). 이미 있는 묶음은 덮어쓰지 않는다.
-2. API 와 Worker 에 `ANIM3D_MODE=on`, `ANIM3D_ASSETS_PACK`, API 에 `ANIM3D_WORKSPACES`, 맡길 Worker 에만 `ANIM3D_WORKER=on`.
-3. 화면은 기기마다 `?anim3d=1` 로 켠다(`?anim3d=0` 으로 끈다). 끄려면 `ANIM3D_MODE` 만 지우면 되고 이미 적용한 CUT 영상은 그대로다.
+병합·배포만으로는 아무것도 켜지지 않는다(`ANIM3D_MODE` 가 없으면 꺼짐). 켤 때는 아래 순서로 한다.
+1. 권리를 확인한 세계관의 자산 묶음을 올린다(기본은 목록만 확인). 이미 있는 묶음은 덮어쓰지 않는다.
+   별빛 숲만: `ANIM3D_UNIVERSES=starwood tsx tools/anim3d-assets.ts <자산 폴더> <묶음 이름> --upload` · 전체: `ANIM3D_RIGHTS_CONFIRMED=yes …`
+2. Railway 환경 변수(두 서비스는 이미 있는 것을 쓴다. 새 서비스를 만들지 않는다)
+
+   | 서비스 | 변수 |
+   |---|---|
+   | API `tracker-api-continuity` | `ANIM3D_MODE=on` · `ANIM3D_ASSETS_PACK=<묶음 이름>` · `ANIM3D_UNIVERSES=<세계관>` · `ANIM3D_WORKSPACES=<작업공간 코드>` · `RAILPACK_DEPLOY_APT_PACKAGES=libnss3 libnspr4 libexpat1 mesa-vulkan-drivers` |
+   | Worker `shorts-tracker-v4-proxy` | 위 네 개에서 `ANIM3D_WORKSPACES` 만 빼고 같음 + `ANIM3D_WORKER=on` · `ANIM3D_RENDER_WORKERS=1` |
+
+   GlobloAni 를 켤 때만 두 서비스에 `ANIM3D_RIGHTS_CONFIRMED=yes` 를 더한다.
+3. 화면은 기기마다 주소 뒤에 `?anim3d=1` 로 켠다(`?anim3d=0` 으로 끈다). 작업공간이 허용되지 않았다는 안내가 나오면 거기 적힌 코드를 `ANIM3D_WORKSPACES` 에 넣는다.
+4. `확인용 360p` 로 한 번 렌더해 시간·메모리·금액을 본 뒤 1080p 를 쓴다.
+5. 되돌리기: `ANIM3D_MODE` 를 지운다. 저장한 프로젝트와 이미 적용한 CUT 영상은 그대로다.
