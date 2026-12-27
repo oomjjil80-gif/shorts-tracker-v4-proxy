@@ -108,3 +108,17 @@ test('every registered character walks and runs within natural limits, new ones 
     else assert.ok(knee < (act === 'walk' ? 72 : 112), `${id} ${act}: 무릎 ${knee.toFixed(0)}°`)
   }
 })
+
+test('sitting, crouching, picking up and falling keep every two-legged character on the ground', { skip }, async () => {
+  const { buildProject } = await import('../lib/anim3d/project.mjs'), { createEvaluator } = await import('../lib/anim3d/engine/stage.mjs'), { loadUniverse, universes } = await import('../lib/anim3d/engine/assets.mjs')
+  const homes = ['noob', 'dad', 'son'].map((id) => [null, id]); for (const [u, v] of Object.entries(universes())) if (u !== 'globloani') for (const id of Object.keys(loadUniverse(`${u}@${v}`).masters.characters)) if (!homes.some(([, x]) => x === id)) homes.push([`${u}@${v}`, id])
+  for (const [universe, id] of homes) {
+    const act = (action, duration) => ({ actor: id, do: 'action', action, duration })
+    const b = buildProject({ masterVersion: V, plan: { schema: 'globloani.plan/1', ...(universe ? { universe } : {}), meta: { id: 'g', title: 'g' }, background: 'park', world: { look: 'cinema', acting: 'full', film: 'cinematic' }, cast: [{ id, character: id, pos: [-0.8, 1.2], yaw: 90 }], props: [{ id: 'ball', asset: 'ball', pos: [0.2, 0, 1.2] }], scenes: [{ id: 'a', beat: 'action', note: 'x', camera: { preset: 'full_side', subjects: [id] }, steps: [act('sit', 2.2), act('standup', 1.7), { actor: id, do: 'pick', prop: 'ball' }, { actor: id, do: 'drop' }, act('fall', 1.8)] }] } })
+    if (!b.ok && /UNIVERSE|QUAD|HANDS|HUMAN/.test(b.errors[0].code)) continue
+    const human = b.ok && createEvaluator(b.scene, b.assets.masters, b.assets.registry); if (!human || !human.chars[id].rig?.natural) continue
+    const m = human.chars[id].master, clips = b.scene.actors[0].clips, y = (w, test) => Math.min(...m.parts.filter(test).flatMap((p) => { const e = w[p.joint].elements; return p.points.map((q) => e[1] * q[0] + e[5] * q[1] + e[9] * q[2] + e[13]) })), foot = (p) => /_m_foot_/.test(p.name), at = (t) => human.actor(id, Math.round(t * 30)).world
+    for (const k of clips.filter((c) => /^(sit|crouch|putdown)$/.test(c.action))) for (let t = k.t0 + 0.4; t < k.t1 - 0.3; t += 0.2) { const h = y(at(t), foot); assert.ok(h > -0.012 && h < 0.03, `${id} ${k.action} ${t.toFixed(1)}초: 발이 ${(h * 100).toFixed(1)}cm 떠 있음`) }
+    const fall = clips.find((c) => c.action === 'fall'), w = at(fall.t0 + 1.5), seat = y(w, (p) => /_m_(pelvis|thigh|torso)/.test(p.name)); assert.ok(seat < 0.05 && seat > -0.02, `${id} 넘어짐: 몸이 ${(seat * 100).toFixed(1)}cm 떠 있음`)
+  }
+})
