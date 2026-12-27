@@ -87,3 +87,10 @@ test('auto-direction carries conditions through the plan and does not end every 
   assert.ok(r.plan.scenes.every((s) => LIGHT_NAMES.includes(s.light)))
   assert.ok(!r.plan.scenes.at(-1).steps.some((s) => /jump|bounce|dance/.test(s.action ?? '')))
 })
+
+test('기획안의 캐릭터 상태 이름표를 읽는다', async () => {
+  const { parseStory } = await import('../lib/anim3d/auto/story.mjs')
+  const s = parseStory('장소: 거실\n캐릭터 상태: 아빠 지침, 아들 배고픔·눈물\n스토리: 아빠가 들어온다.', { registry: { props: {}, backgrounds: { living_room: { name: '거실' } } } })
+  assert.deepEqual(s.states.map((x) => [x.who[0], x.set[0]]), [['dad', 'tired'], ['son', 'hungry'], ['son', 'tearful']])
+  assert.equal(s.unread, undefined)
+})
