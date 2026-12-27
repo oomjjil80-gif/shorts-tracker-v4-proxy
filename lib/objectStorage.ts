@@ -219,57 +219,46 @@ async function r2Presign(path: string, validForMs = 60 * 60 * 1000) {
   return { url, validUntil: Date.now() + expires * 1000 }
 }
 
-// New writes go to R2 when configured. Reads fall back to the old private
-// Vercel Blob store so existing source assets/jobs keep working during cutover.
+// Every write goes to R2. Vercel Blob is read-only legacy data (its quota is full): a process without R2 settings
+// refuses to store instead of silently filling Blob again. Reads still fall back to Blob so old assets keep working.
+function requireR2() {
+  if (!r2Configured()) throw Object.assign(new Error('저장소(Cloudflare R2)가 설정되지 않아 저장하지 않았습니다.'), { code: 'STORAGE_NOT_CONFIGURED', status: 503 })
+}
 export async function put(path: string, body: string | Buffer, opts: PutOpts = {}) {
-  if (r2Configured()) return r2Put(path, body, opts)
-  return (vercelBlob as any).put(path, body, opts)
+  requireR2()
+  return r2Put(path, body, opts)
 }
 
 // Atomic create-once: true = this call created the object, false = it already existed (another request won).
-// R2: conditional PUT (If-None-Match: *, 412 when present). Vercel Blob: allowOverwrite:false rejects an existing path.
+// Conditional PUT (If-None-Match: *, 412 when present).
 export async function putIfAbsent(path: string, body: string, contentType = 'application/json'): Promise<boolean> {
-  if (r2Configured()) {
-    const res = await signedFetch('PUT', path, { body, contentType, ifNoneMatch: true })
-    if (res.status === 412 || res.status === 409) return false
-    if (!res.ok) throw new Error(`R2 conditional PUT failed (${res.status}): ${await res.text()}`)
-    return true
-  }
-  try { await (vercelBlob as any).put(path, body, { access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType }); return true }
-  catch (e: any) { if (/already exists|exists/i.test(String(e?.message || e))) return false; throw e }
+  requireR2()
+  const res = await signedFetch('PUT', path, { body, contentType, ifNoneMatch: true })
+  if (res.status === 412 || res.status === 409) return false
+  if (!res.ok) throw new Error(`R2 conditional PUT failed (${res.status}): ${await res.text()}`)
+  return true
 }
 
 // Compare-and-swap write. expectedEtag === null: create only if absent (If-None-Match: *). Otherwise: replace only if the stored
 // object still has that ETag (If-Match). { ok:false } when the precondition fails — the caller must re-read; there is NO unconditional fallback.
-// R2: conditional PUT (412 on mismatch). Vercel Blob: allowOverwrite:false / ifMatch (BlobPreconditionFailedError).
+// Conditional PUT (412 on mismatch).
 export async function putIfMatch(path: string, body: string | Buffer, expectedEtag: string | null, opts: PutOpts = {}): Promise<{ ok: true; etag: string | null } | { ok: false; status?: number; code?: string }> {
   const contentType = opts.contentType || 'application/json'
-  if (r2Configured()) {
-    const res = await signedFetch('PUT', path, expectedEtag === null ? { body, contentType, ifNoneMatch: true } : { body, contentType, ifMatch: expectedEtag })
-    if (res.status === 412 || res.status === 409) {
-      // 거절한 저장소의 상태와 오류 코드를 돌려준다(진단용: 조건 불일치(412)인지 동시 쓰기 충돌(409)인지 구분). 본문 전체는 싣지 않는다.
-      const code = (await res.text().catch(() => '')).match(/<Code>([^<]{1,60})<\/Code>/)?.[1]
-      return { ok: false, status: res.status, ...(code ? { code } : {}) }
-    }
-    if (!res.ok) throw new Error(`R2 conditional PUT failed (${res.status}): ${await res.text()}`)
-    return { ok: true, etag: res.headers.get('etag') || null }
+  requireR2()
+  const res = await signedFetch('PUT', path, expectedEtag === null ? { body, contentType, ifNoneMatch: true } : { body, contentType, ifMatch: expectedEtag })
+  if (res.status === 412 || res.status === 409) {
+    // 거절한 저장소의 상태와 오류 코드를 돌려준다(진단용: 조건 불일치(412)인지 동시 쓰기 충돌(409)인지 구분). 본문 전체는 싣지 않는다.
+    const code = (await res.text().catch(() => '')).match(/<Code>([^<]{1,60})<\/Code>/)?.[1]
+    return { ok: false, status: res.status, ...(code ? { code } : {}) }
   }
-  try {
-    const blob: any = await (vercelBlob as any).put(path, body, {
-      access: 'private', addRandomSuffix: false, contentType, cacheControlMaxAge: opts.cacheControlMaxAge,
-      ...(expectedEtag === null ? { allowOverwrite: false } : { allowOverwrite: true, ifMatch: expectedEtag })
-    })
-    return { ok: true, etag: blob?.etag || null }
-  } catch (e: any) {
-    if (e?.name === 'BlobPreconditionFailedError' || /precondition|already exists|exists/i.test(String(e?.message || e))) return { ok: false }
-    throw e
-  }
+  if (!res.ok) throw new Error(`R2 conditional PUT failed (${res.status}): ${await res.text()}`)
+  return { ok: true, etag: res.headers.get('etag') || null }
 }
 
 // Large files (a 60-120+ minute MP4 / narration): streamed from disk to the store, never read whole into memory.
 export async function putFile(path: string, filePath: string, opts: PutOpts = {}) {
-  if (r2Configured()) return r2PutFile(path, filePath, opts)
-  return (vercelBlob as any).put(path, createReadStream(filePath), opts)
+  requireR2()
+  return r2PutFile(path, filePath, opts)
 }
 
 // A suspended legacy store must not turn every normal R2 miss into repeated

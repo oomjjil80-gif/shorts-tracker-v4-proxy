@@ -1,5 +1,5 @@
 import express from 'express'
-import { put, get } from '@vercel/blob'
+import { put, get } from '../lib/objectStorage.js'
 import { createHash, randomUUID } from 'node:crypto'
 
 const app = express()

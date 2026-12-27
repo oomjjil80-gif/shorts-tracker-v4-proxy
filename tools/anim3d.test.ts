@@ -126,6 +126,24 @@ test('private asset pack is verified file by file and one stored file serves eve
   assert.equal(blobs.binaries.size, 2)
 })
 
+test('asset import takes only the exact pack named by the server and never opens by itself', async () => {
+  const blobs = createMemoryBlobStore(), ws = 'a'.repeat(64), a = Buffer.from('model a'), b = Buffer.from('light b')
+  const manifest = JSON.stringify({ schema: 'anim3d-pack/1', files: [{ path: 'env/a.glb', sha256: sha256(a) }, { path: 'env/room.e5', sha256: sha256(b) }] })
+  const env = { ANIM3D_MODE: 'on', ANIM3D_RIGHTS_CONFIRMED: 'yes', ANIM3D_WORKSPACES: ws.slice(0, 16), ANIM3D_ASSETS_PACK: 'prod-1', ANIM3D_ASSETS_SHA256: sha256(manifest) }
+  const send = (input: any, e: any = env, who = ws): Promise<any> => anim3dHttp((() => assert.fail('DB 를 쓰지 않는다')) as any, blobs, who, { taskType: 'job_anim3d_asset', ...input }, undefined, e)
+  await assert.rejects(send({ manifest }, { ...env, ANIM3D_ASSETS_SHA256: '' }), /닫혀/)
+  await assert.rejects(send({ manifest }, env, 'b'.repeat(64)), /허용되지/)
+  await assert.rejects(send({ path: 'env/a.glb', data: a.toString('base64') }), /먼저/)
+  await assert.rejects(send({ manifest: manifest + ' ' }), /다른 목록/)
+  assert.deepEqual(await send({ manifest }), { missing: 2, registered: false })
+  await assert.rejects(send({ path: 'env/a.glb', data: Buffer.from('other').toString('base64') }), /없는 파일/)
+  await send({ path: 'env/a.glb', data: a.toString('base64') })
+  assert.equal((await send({ manifest })).registered, false)
+  await send({ path: 'env/room.e5', data: b.toString('base64') })
+  assert.deepEqual(await send({ manifest }), { missing: 0, registered: true })
+  assert.deepEqual(await blobs.getJson('anim3d/masters/prod-1/manifest.json'), JSON.parse(manifest))
+})
+
 test('every shader switch the studio look reads is one the renderer defines', () => {
   const read = (f: string) => readFileSync(new URL(`../lib/anim3d/three/${f}`, import.meta.url), 'utf8')
   const look = read('look.js') + read('cinema.js'), used = [...(look + read('studio.js')).matchAll(/#ifdef ([A-Z]+)\b/g)].map((m) => m[1]).filter((n) => n !== 'OPAQUE') // three.js 가 켜는 것

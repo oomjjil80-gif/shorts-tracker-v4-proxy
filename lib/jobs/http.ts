@@ -226,7 +226,7 @@ export function createJobsHttp(deps: JobsDeps) {
       if (taskType.startsWith('job_anim3d')) {
         if (req.method !== 'POST') throw new JobError('METHOD_NOT_ALLOWED','POST required')
         if (taskType === 'job_anim3d_download') return res.type('video/mp4').send(await anim3dDownload(await deps.getStore(),deps.blobs,workspaceId,input))
-        if (!['job_anim3d','job_anim3d_check','job_anim3d_status'].includes(taskType)) throw new JobError('BAD_REQUEST','지원하지 않는 3D 작업입니다.')
+        if (!['job_anim3d','job_anim3d_check','job_anim3d_status','job_anim3d_asset'].includes(taskType)) throw new JobError('BAD_REQUEST','지원하지 않는 3D 작업입니다.')
         try { return res.status(200).json({ok:true,...await anim3dHttp(deps.getStore,deps.blobs,workspaceId,input,deps.notifyWorker)}) }
         catch (e) {
           if (e instanceof ApprovalError) return res.status(e.code === 'APPROVAL_USED' ? 409 : 402).json({ok:false,error:{code:e.code,message:e.message},...e.extra})

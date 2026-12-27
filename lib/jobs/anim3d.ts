@@ -95,6 +95,29 @@ export async function anim3dAssets(blobs: JobBlobStore, env: Env = process.env):
   return pulling
 }
 
+/**
+ * 자산 묶음 등록(1회). R2 열쇠를 밖으로 내보내지 않고, 서버 설정 ANIM3D_ASSETS_SHA256(목록의 sha256)이 가리키는 바로 그 묶음의 파일만 받는다.
+ * 허용된 작업공간만 부를 수 있고, 이미 있는 파일은 다시 쓰지 않는다. 설정을 지우면 닫힌다.
+ */
+let importing: { key: string; text: string; files: Map<string, string>; stored: Set<string> } | null = null
+async function importAssets(blobs: JobBlobStore, input: any, env: Env) {
+  const key = env.ANIM3D_ASSETS_SHA256 ?? '', pack = env.ANIM3D_ASSETS_PACK ?? ''
+  if (!okHash(key) || !/^[\w.-]{1,60}$/.test(pack)) throw new JobError('ANIM3D_DISABLED', '자산 등록이 닫혀 있습니다.')
+  if (typeof input.manifest === 'string') {
+    if (createHash('sha256').update(input.manifest).digest('hex') !== key) throw bad('서버에 적힌 묶음과 다른 목록입니다.')
+    if (importing?.key !== key) importing = { key, text: input.manifest, files: new Map((JSON.parse(input.manifest).files as Array<{ path: string; sha256: string }>).map((f) => [assetFilePath(f.path, f.sha256), f.sha256])), stored: new Set() }
+    const missing = [...importing.files.keys()].filter((f) => !importing!.stored.has(f)).length
+    if (!missing) await blobs.putJson(`anim3d/masters/${pack}/manifest.json`, JSON.parse(importing.text))
+    return { missing, registered: !missing }
+  }
+  if (importing?.key !== key) throw bad('목록을 먼저 보내세요.')
+  const bytes = Buffer.from(String(input.data ?? ''), 'base64'), path = assetFilePath(String(input.path ?? ''), createHash('sha256').update(bytes).digest('hex'))
+  if (!importing.files.has(path)) throw bad('이 묶음에 없는 파일입니다.')
+  await blobs.putBytes(path, bytes, 'application/octet-stream')
+  importing.stored.add(path)
+  return { stored: true }
+}
+
 // ── 별도 프로세스 ───────────────────────────────────────────────────
 const PASS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'NODE_ENV', 'FFMPEG_PATH', 'LD_LIBRARY_PATH', 'ANIM3D_GL', 'ANIM3D_LOOK', 'ANIM3D_BROWSER', 'ANIM3D_CHROMIUM_PATH']
 type ChildResult = { code: number | null; stdout: string; stderr: string; stopped: 'timeout' | 'abort' | null }
@@ -223,6 +246,7 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
   if (state.enabled && !anim3dAllowed(ws, env)) Object.assign(state, { enabled: false, message: `이 작업공간은 3D 제작이 허용되지 않았습니다. 작업공간 코드: ${ws.slice(0, 16)}` })
   if (input.taskType === 'job_anim3d_check' && input.probe === true) return { enabled: state.enabled, mode: state.mode, message: state.message }
   if (!state.enabled) throw new JobError('ANIM3D_DISABLED', state.message)
+  if (input.taskType === 'job_anim3d_asset') return input.legacyBlob === true ? (await import('../storageAudit.js')).auditLegacyBlob() : importAssets(blobs, input, env) // legacyBlob: 옛 Blob 에만 남은 데이터를 세는 읽기 전용 점검
   const version = masterVersion(env), allowed = anim3dUniverses(env)
 
   if (input.taskType === 'job_anim3d_check') { // 무료: 저장·Job·AI 호출 없음

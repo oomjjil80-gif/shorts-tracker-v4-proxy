@@ -12,7 +12,7 @@ import { createTestDb } from './testDb.js'
 import { createJobStore } from '../lib/jobs/store.js'
 import { createJobsHttp } from '../lib/jobs/http.js'
 import { createVercelJobBlobStore, sha256File } from '../lib/jobs/blobs.js'
-import { get as storageGet, head as storageHead, storageBackend } from '../lib/objectStorage.js'
+import { get as storageGet, head as storageHead, put as storagePut, putFile as storagePutFile, putIfAbsent, putIfMatch, storageBackend } from '../lib/objectStorage.js'
 
 const R2 = 'https://acct.r2.cloudflarestorage.com', BUCKET = 'tracker'
 const ENV = { R2_ENDPOINT: R2, R2_BUCKET: BUCKET, R2_ACCESS_KEY_ID: 'AKIDTEST', R2_SECRET_ACCESS_KEY: 'secret', BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_teststore_secret' }
@@ -198,4 +198,21 @@ test('legacy metadata also suspended: fail closed, no repeated Blob probes, R2-o
     assert.equal(await new Response(existing!.stream).text(), 'existing R2 content')
     assert.equal(s.vercel.length, after, 'no second legacy call after metadata access is blocked')
   } finally { s.restore() }
+})
+
+test('without R2 settings every write is refused and nothing reaches Vercel Blob', async () => {
+  const s = installStorage()
+  try {
+    delete process.env.R2_ENDPOINT
+    for (const write of [() => storagePut('a.bin', 'x'), () => putIfAbsent('a.json', '{}'), () => putIfMatch('a.json', '{}', null), () => storagePutFile('a.mp4', '/dev/null'), () => createVercelJobBlobStore().putJson('jobs/a.json', { a: 1 })]) await assert.rejects(write, /R2/)
+    assert.deepEqual(s.vercelWrites(), []); assert.equal(s.r2.length, 0)
+  } finally { s.restore() }
+})
+
+test('legacy Blob audit counts what exists only there and changes nothing', async () => {
+  const { auditLegacyBlob } = await import('../lib/storageAudit.js')
+  const blob = async (o: any) => o.cursor ? { blobs: [{ pathname: 'renders/b.mp4', size: 30, uploadedAt: '2026-10-02T00:00:00Z' }], hasMore: false } : { blobs: [{ pathname: 'renders/a.mp4', size: 10 }, { pathname: 'jobs/x.json', size: 1 }], hasMore: true, cursor: 'n' }
+  const r: any = await auditLegacyBlob({ blob, r2: async () => ({ blobs: [{ pathname: 'renders/a.mp4', size: 10 }], hasMore: false }) })
+  assert.deepEqual([r.files, r.bytes, r.onlyInBlob, r.onlyInBlobBytes, r.kinds.renders.onlyInBlob], [3, 41, 2, 31, 1])
+  assert.equal((await auditLegacyBlob({ blob: async () => { throw new Error('suspended') } })).readable, false)
 })

@@ -58,6 +58,7 @@ Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="..
 병합·배포만으로는 아무것도 켜지지 않는다(`ANIM3D_MODE` 가 없으면 꺼짐). 켤 때는 아래 순서로 한다.
 1. 권리를 확인한 세계관의 자산 묶음을 올린다(기본은 목록만 확인). 이미 있는 묶음은 덮어쓰지 않는다.
    별빛 숲만: `ANIM3D_UNIVERSES=starwood tsx tools/anim3d-assets.ts <자산 폴더> <묶음 이름> --upload` · 전체: `ANIM3D_RIGHTS_CONFIRMED=yes …`
+   R2 열쇠가 없는 곳에서는 `--manifest <파일>` 로 목록을 만들고, 나온 `ANIM3D_ASSETS_SHA256` 을 API 변수에 넣은 뒤 `job_anim3d_asset` 으로 올린다. 서버는 그 목록에 있는 파일만 받고, 다 올린 뒤 변수를 지우면 닫힌다.
 2. Railway 환경 변수(두 서비스는 이미 있는 것을 쓴다. 새 서비스를 만들지 않는다)
 
    | 서비스 | 변수 |

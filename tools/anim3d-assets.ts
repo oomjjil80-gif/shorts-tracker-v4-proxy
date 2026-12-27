@@ -3,10 +3,11 @@
 //   tsx tools/anim3d-assets.ts <자산 폴더> <묶음 이름>             # 목록만 출력(업로드 없음)
 //   ANIM3D_RIGHTS_CONFIRMED=yes tsx tools/anim3d-assets.ts <자산 폴더> <묶음 이름> --upload
 //   ANIM3D_UNIVERSES=starwood … --upload                          # 권리를 확인한 세계관만: 그 세계관의 캐릭터·배경·소품만 담는다
+//   … <묶음 이름> --manifest <파일>                                 # 목록을 파일로 쓴다. 그 sha256 을 ANIM3D_ASSETS_SHA256 에 넣으면 R2 열쇠 없이 API(job_anim3d_asset)로 올릴 수 있다
 //   ANIM3D_TEST_UPLOAD=yes … test-<이름> --upload                 # 권리 확인 전 비공개 시험용. 이 이름의 묶음은 운영(on)에서 쓸 수 없다
 // 중간에 끊기면 같은 명령을 다시 실행한다: 이미 올라간 파일은 건너뛰고, 목록은 모두 올라간 뒤에만 쓴다.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
 import { anim3dUniverses, assetFilePath } from '../lib/jobs/anim3d.js'
 
@@ -31,6 +32,7 @@ const paths = [...new Set(['env/registry.json', 'env/motions.json', 'env/motion_
   .filter((f) => TYPES[extname(f)]).sort()
 const files = paths.map((f) => { const bytes = readFileSync(f); return { path: relative(dir, f), sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length } })
 console.log(JSON.stringify({ pack, masterVersion: version, files: files.length, unique: new Set(files.map((f) => f.sha256)).size, bytes: files.reduce((n, f) => n + f.bytes, 0) }))
+if (flag === '--manifest') { const text = JSON.stringify({ schema: 'anim3d-pack/1', masterVersion: version, files }); writeFileSync(process.argv[5], text); console.log(`ANIM3D_ASSETS_SHA256=${createHash('sha256').update(text).digest('hex')}`) }
 if (flag === '--upload') {
   if (!rights && !testing && !only?.length) { console.error('캐릭터 이용 권리를 확인하기 전에는 올리지 않습니다(ANIM3D_RIGHTS_CONFIRMED=yes).'); process.exit(1) }
   const { createVercelJobBlobStore } = await import('../lib/jobs/blobs.js')
