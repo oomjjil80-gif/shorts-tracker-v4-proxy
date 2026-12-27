@@ -268,7 +268,7 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
     const story = input.story ?? (input.plan?.schema === 'globloani.story/1' ? input.plan : undefined)
     if (story !== undefined && typeof story !== 'string' && (typeof story !== 'object' || !story)) throw bad('이야기(story)가 올바르지 않습니다.')
     const renderer = await quoteRenderer(env)
-    const r = await compute({ op: input.preview === true && story === undefined ? 'preview' : 'check', precheck: true, renderer, masterVersion: version, allowed, ...(story !== undefined ? { story } : sourceOf(input)) }, assets)
+    const r = await compute({ op: input.preview === true && story === undefined ? 'preview' : 'check', precheck: true, renderer, masterVersion: version, allowed, ...(story !== undefined ? { story, ...(input.allowSkip === true ? { allowSkip: true } : {}) } : sourceOf(input)) }, assets)
     if (!r.ok) return { valid: false, errors: r.errors, ...(r.story ? { story: r.story } : {}) }
     const costs = await estimates(blobs, ws, r.summary, r.keys, renderer)
     return { valid: true, errors: [], summary: r.summary, estimate: costs.final, estimates: costs, monthly: anim3dMonthly(r.summary.frames, r.summary.world, r.summary.studio), ...(r.html ? { html: r.html } : {}), ...(r.plan ? { plan: r.plan, story: r.story, report: r.report } : {}) }
