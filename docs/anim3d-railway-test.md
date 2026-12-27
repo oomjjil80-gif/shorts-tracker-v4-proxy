@@ -30,7 +30,7 @@ API·Worker 공통 변수:
 | `R2_ENDPOINT` `R2_BUCKET` `R2_ACCESS_KEY_ID` `R2_SECRET_ACCESS_KEY` | 시험 버킷 |
 | `ANIM3D_MODE` | `test` (환경 이름이 `production` 이면 켜지지 않는다) |
 | `ANIM3D_ASSETS_PACK` | `test-1.8.0-rc2` |
-| `RAILPACK_DEPLOY_APT_PACKAGES` | `libnss3 libnspr4 libexpat1 mesa-vulkan-drivers` (Chromium 이 실제로 부르는 라이브러리 + 소프트웨어 GPU) |
+| `RAILPACK_DEPLOY_APT_PACKAGES` | `... libnss3 libnspr4 libexpat1 mesa-vulkan-drivers` (맨 앞 `...` 필수: 빼면 Node 가 시작하지 못한다. Chromium 이 실제로 부르는 라이브러리 + 소프트웨어 GPU) |
 | `TRENDING_COLLECT` | `off` |
 
 API 만: `ANIM3D_WORKSPACES`(4번에서 넣는다), `TRACKER_WEB_ORIGIN`(시험 화면 주소).
