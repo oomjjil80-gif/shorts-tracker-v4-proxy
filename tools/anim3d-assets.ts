@@ -15,7 +15,8 @@ const version = process.env.ANIM3D_MASTER_VERSION || '1.8.0-rc2'
 const TYPES: Record<string, string> = { '.glb': 'model/gltf-binary', '.json': 'application/json', '.png': 'image/png', '.e5': 'application/octet-stream', '.f16': 'application/octet-stream' } // e5·f16: 구운 조명
 const list = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(join(d, e.name)) : [join(d, e.name)]))
 // 렌더에 쓰는 것만: 등록 목록이 가리키는 배경·소품·구운 조명 폴더, 바탕 결, 동작, 이 버전의 MASTER, 그리고 등록한 캐릭터·세계관. 옛 조명·옛 목록은 올리지 않는다
-const registry = readFileSync(join(dir, 'env/registry.json'), 'utf8')
+const worlds = existsSync(join(dir, 'universes')) ? list(join(dir, 'universes')).filter((f) => f.endsWith('.json')).map((f) => readFileSync(f, 'utf8')) : [] // 세계관이 가져온 배경·소품도 함께 담는다
+const registry = [readFileSync(join(dir, 'env/registry.json'), 'utf8'), ...worlds].join('\n')
 const refs = [...new Set([...registry.matchAll(/"(env\/[^"]+)"/g)].map((m) => m[1]))]
 const paths = [...new Set(['env/registry.json', 'env/motions.json', 'env/motion_quality.json', 'env/tex', ...refs, `masters-${version}`, ...['characters', 'universes'].filter((p) => existsSync(join(dir, p)))]
   .flatMap((p) => { const full = join(dir, p); return statSync(full).isDirectory() ? list(full) : [full] }))]

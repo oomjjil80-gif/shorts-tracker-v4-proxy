@@ -12,9 +12,10 @@ universes/<id>/<버전>.json · universes/index.json        세계관 MASTER 와
 
 ## 1. 캐릭터 등록
 
-준비물: 3D 모델 1개(GLB, 텍스처 포함)와 신청서(JSON) 1개.
+준비물: 3D 모델 1개(GLB. 텍스처는 안에 들었거나 GLB 옆 폴더의 PNG)와 신청서(JSON) 1개.
 
 ```
+node tools/anim3d-character.mjs inspect <원본.glb> [--body human|quad|robot] [--map '{…}']   # 먼저 보기: 메시·떨어진 덩어리와 자리
 node tools/anim3d-character.mjs add <신청서.json> [--motions used|all|none] [--jobs 3]
 ```
 
@@ -32,14 +33,19 @@ node tools/anim3d-character.mjs add <신청서.json> [--motions used|all|none] [
 |---|---|---|
 | `rig.map` | `{"body": "Hips", …}` 관절 이름을 직접 잇기(`null` 이면 쓰지 않음) | 이름으로 자동(Mixamo·VRM·Rigify·Blender, 또는 모양이 달린 부품) |
 | `rig.front` · `rig.armAngle` | 원본이 보는 방향(도) · 선 자세의 팔 각도 | 다리 위치로 자동 · 9도 |
+| `rig.at` | `{"head": [0, 0.5, -0.15]}` 관절 자리를 직접(원본 좌표, 앞이 +Z). 통짜 모델의 목·몸 중심에 쓴다 | 원본의 노드 자리 |
+| `rig.wear` | `{"hat": "Hat"}`(메시 이름) · `{"ears": {"joint": "head", "above": 0.66}}`(등록 뒤 높이 m 보다 위). 화면에는 보이고 몸이 닿는 자리로는 세지 않는다. 넓은 모자·망토·솟은 귀가 안기·쓰다듬기·건네기를 막을 때 쓴다 | 모두 몸으로 센다 |
 | `rig.limits` | `{"head": [[-25,25],[-70,70],[-15,15]]}` 관절 회전 범위(도) | 엔진 기본 범위 |
+| `face.pick` | `{"eyes": [[x,y,z], …], "brows": […], "mouth": […]}` 얼굴이 몸과 한 메시일 때 그 자리에 가장 가까운 덩어리를 떼어 쓴다(`inspect` 가 자리를 알려 준다) | 메시 이름(`face.eyes` …) |
+| `face.draw.mouth` | `{"at": [x,y], "w", "h", "curve", "color"}` 입이 없는 모델에 입을 그린다 | 그리지 않는다 |
 | `face.forms` · `face.still` | 표정별 눈·입 값 덮어쓰기 · 얼굴 고정 | 원본의 표정을 쓰고, 없는 것은 눈·입 모양에서 14가지를 만든다 |
 | `materials` · `finish` · `finishes` | 색·재질 덮어쓰기 · 부위별 마감 | 원본 재질 |
 | `hide` | 싣지 않을 메시(정규식) | 모두 싣는다 |
+| `motion.avoid` | `["m_fall_face"]` 이 캐릭터에 어울리지 않는 동작. 자동 연출이 고르지 않는다 | 등급만 따른다 |
 | `motion.substitute` · `motion.verbs` | 동작·행동의 대신할 것 | 아래 대체 표 |
 | `persona.idle` · `body` · `faces` · `response` | 가만히 있을 때의 버릇·몸짓·표정·반응 | 몸 종류의 기본값 |
 
-등록할 때 자동으로 하는 일: 단위·키·바닥 맞춤, 방향 맞춤, T·A 자세를 팔 내린 자세로, 없는 허리·팔꿈치·무릎 관절 만들기, 손·귀·꼬리가 없으면 보이지 않는 관절로 채우기, 접지·충돌·손 접촉 자리 재기, 자동 연출이 고를 수 있는 모션 캡처 동작을 이 캐릭터의 비율로 돌려 등급(PASS·WARNING·FAIL) 매기기. FAIL 동작은 자동 연출이 고르지 않는다.
+등록할 때 자동으로 하는 일: 단위·키·바닥 맞춤, 방향 맞춤, T·A 자세를 팔 내린 자세로, 없는 허리·팔꿈치·무릎 관절 만들기, 손·귀·꼬리가 없으면 보이지 않는 관절로 채우기, 접지·충돌·손 접촉 자리 재기, 자동 연출이 고를 수 있는 모션 캡처 동작을 이 캐릭터의 비율로 돌려 등급(PASS·WARNING·FAIL) 매기기. FAIL 동작은 자동 연출이 고르지 않는다. 사족에서 몸과 머리가 한 덩어리면 앞쪽을 머리, 뒤쪽을 몸으로 부드럽게 나눈다.
 
 꼭 있어야 하는 관절: 이족·기계형은 `body` `head` `hip_L/R` `foot_L/R`, 사족은 `body` `head` 와 네 다리. 못 찾으면 원본의 이름 목록과 함께 멈춘다. Draco·meshopt 로 압축한 GLB 는 풀어서 넣는다.
 
@@ -71,6 +77,23 @@ node tools/anim3d-character.mjs universe <세계관.json>
   "sound": { "sfx": { "boing": "pop" }, "bgm": { "tense": "playful" } },
   "story": { "silent": true, "genre": "family", "background": "park", "instead": { "scold": "talk" } }
 }
+```
+
+### 새 배경·소품을 가져오는 세계관
+
+공통 등록부(`env/registry.json`)에 없는 배경·소품은 `own` 에 항목을 통째로 넣는다. 다른 세계관과 GlobloAni 의 목록에는 나타나지 않는다.
+
+```jsonc
+"backgrounds": { "use": { "park": { "name": "놀이터" } }, "own": { "my_place": { … entry.json … } } },
+"props": { "use": ["apple"], "own": { … props.json … } }
+```
+
+`entry.json`·`props.json` 은 배치표(JSON) 하나로 만든다. 무료 에셋(GLB)을 어디에 어떤 크기·색으로 놓을지만 적으면 된다.
+
+```
+python poc/anim-engine/blender/env_place.py <자산 폴더> <원본 에셋 폴더> <배치표.json>            # 배치 → GLB, entry.json, props.json
+RICH=1 python poc/anim-engine/blender/bake_light.py <자산 폴더> <…/entry.json> <임시 폴더> 1       # 간접광 굽기
+python poc/anim-engine/blender/pack_light.py <임시 폴더> <…/light>
 ```
 
 - 배경·소품·동작은 공통 폴더의 파일을 **가리키기만** 한다(복사하지 않는다). 적지 않은 것은 그 세계관에서 보이지 않는다.

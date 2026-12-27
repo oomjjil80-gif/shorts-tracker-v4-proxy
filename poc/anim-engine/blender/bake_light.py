@@ -1,11 +1,11 @@
 """배경의 간접광을 한 번 구워 실시간 렌더러가 쓰게 한다(원본 배경·소품 GLB 는 바꾸지 않는다). 모든 배경이 같은 설정을 쓴다.
-  .venv/bin/python blender/bake_light.py <assets> <배경> <출력 폴더> [배율]      RICH=1 이면 꾸밈 확장판(rich)을 굽는다
+  .venv/bin/python blender/bake_light.py <assets> <배경> <출력 폴더> [배율]      RICH=1 이면 꾸밈 확장판(rich)을 굽는다. 세계관이 가져온 배경은 이름 대신 entry.json 의 경로
 결과: room | front | props(제자리 가구 전부) 의 .npy + 두 번째 UV 를 가진 GLB, probe(둘러본 풍경). 실내는 낮(이름) 과 실내등(이름_lamp) 두 벌"""
 import bpy, json, math, os, sys, time
 import numpy as np
 from mathutils import Vector
 A, BG, OUT, SCALE = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 1
-os.makedirs(OUT, exist_ok=True); reg = json.load(open(f'{A}/env/registry.json')); bg = reg['backgrounds'][BG]; more = bg.get('more', {}); t0 = time.time()
+os.makedirs(OUT, exist_ok=True); reg = json.load(open(f'{A}/env/registry.json')); bg = json.load(open(BG)) if BG.endswith('.json') else reg['backgrounds'][BG]; more = bg.get('more', {}); t0 = time.time()
 OUTDOOR = bool(bg.get('outdoor')) or BG == 'house_yard'
 L = dict(key=dict(az=32, el=52, color=(1, .955, .87), power=3.4, soft=2.2), sky=dict(color=(.50, .72, 1), low=(.86, .93, 1), power=.95), window=dict(color=(.70, .86, 1), power=0), lamp=dict(color=(1, .83, .60), power=0)) if OUTDOOR else \
     dict(key=dict(az=-36, el=43, color=(1, .965, .91), power=3.0, soft=9), sky=dict(color=(.80, .89, 1), power=.55), window=dict(color=(.70, .86, 1), power=8.0), lamp=dict(color=(1, .83, .60), power=13))

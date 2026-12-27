@@ -103,3 +103,9 @@ test('kick, tug and a shove that knocks someone down leave marks the actors reac
   const shove = run([c('black', -1.1, 0.9, 70), c('noob', 0.3, 0.9, -70)], [], [{ actor: 'black', do: 'push', target: 'noob', fall: true }, { actor: 'noob', do: 'stand' }])
   assert.ok(shove.ok, JSON.stringify(shove.errors)); assert.deepEqual(shove.scene.actors.find((a) => a.id === 'noob').clips.map((k) => k.action).filter((k) => /^(fall|getup)$/.test(k)), ['fall', 'getup'])
 })
+
+test('a story that opens with someone holding a thing starts with it in the hand', { skip: skip2 }, () => {
+  const heldBy = (line) => { const r = buildProject({ story: `등장인물: 뉴비, 구비\n장소: 공원\n스토리:\n${line} 구비가 공을 본다.`, masterVersion: '1.8.0-rc2' }); assert.ok(r.ok, JSON.stringify(r.errors)); return r.plan.props.find((p) => p.asset === 'ball').heldBy?.actor }
+  assert.equal(heldBy('뉴비가 공을 들고 기뻐한다.'), 'noob')
+  assert.notEqual(heldBy('뉴비가 공을 보고 기뻐한다.'), 'noob')
+})

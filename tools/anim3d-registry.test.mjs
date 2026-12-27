@@ -12,6 +12,7 @@ import { characterSheet, checkPack, checkUniverse, connect, fitAction, fitVerb, 
 import { BONDS } from '../lib/anim3d/engine/persona.mjs'
 import { readGlb, writer } from '../lib/anim3d/glb.mjs'
 import { buildCharacter } from '../lib/anim3d/register.mjs'
+import { faceMarks } from '../lib/anim3d/engine/stage.mjs'
 
 const REAL = process.env.ANIM3D_ASSETS_DIR || fileURLToPath(new URL('../poc/anim-engine/assets', import.meta.url)), V = '1.8.0-rc2'
 const hasAssets = existsSync(join(REAL, `masters-${V}/masters.json`)) && existsSync(join(REAL, 'env/registry.json'))
@@ -19,14 +20,14 @@ const hasAssets = existsSync(join(REAL, `masters-${V}/masters.json`)) && existsS
 /** 상자 캐릭터 GLB: [이름, 부모, 관절 위치, 상자 가운데(관절 기준), 상자 크기, 색] */
 function boxes(rows, scale = 1) {
   const w = writer(), at = Object.fromEntries(rows.map((r) => [r[0], r[2]])), colors = [...new Set(rows.map((r) => r[5] ?? '1,1,1'))]
-  const meshes = [], nodes = rows.map(([name, parent, p, mid, size, color]) => {
+  const meshes = [], nodes = rows.map(([name, parent, p, mid, size, color, more = []]) => { // more: 같은 메시에 붙은 다른 덩어리 [[가운데, 크기]…]
     const o = parent ? at[parent] : [0, 0, 0], node = { name, translation: p.map((v, c) => (v - o[c]) * scale), children: rows.flatMap((r, i) => (r[1] === name ? [i] : [])) }
     if (!node.children.length) delete node.children
     if (!size) return node
     const pos = [], nor = [], idx = [] // 면마다 3×3 칸: 표정이 휘어질 점이 있어야 한다
-    for (const [a, b, c, s] of [[0, 1, 2, 1], [0, 1, 2, -1], [1, 2, 0, 1], [1, 2, 0, -1], [2, 0, 1, 1], [2, 0, 1, -1]]) {
+    for (const [mid0, size0] of [[mid, size], ...more]) for (const [a, b, c, s] of [[0, 1, 2, 1], [0, 1, 2, -1], [1, 2, 0, 1], [1, 2, 0, -1], [2, 0, 1, 1], [2, 0, 1, -1]]) {
       const base = pos.length / 3
-      for (let i = 0; i <= 3; i++) for (let j = 0; j <= 3; j++) { const q = [0, 0, 0], n = [0, 0, 0]; q[a] = i / 3 - 0.5; q[b] = j / 3 - 0.5; q[c] = s / 2; n[c] = s; pos.push(...q.map((v, k) => (mid[k] + v * size[k]) * scale)); nor.push(...n) }
+      for (let i = 0; i <= 3; i++) for (let j = 0; j <= 3; j++) { const q = [0, 0, 0], n = [0, 0, 0]; q[a] = i / 3 - 0.5; q[b] = j / 3 - 0.5; q[c] = s / 2; n[c] = s; pos.push(...q.map((v, k) => (mid0[k] + v * size0[k]) * scale)); nor.push(...n) }
       for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const v = base + i * 4 + j, f = s > 0 ? [v, v + 4, v + 5, v, v + 5, v + 1] : [v, v + 5, v + 4, v, v + 1, v + 5]; idx.push(...f) }
     }
     meshes.push({ name, primitives: [{ attributes: { POSITION: w.add(new Float32Array(pos), 'VEC3', { target: 34962, range: true }), NORMAL: w.add(new Float32Array(nor), 'VEC3', { target: 34962 }) }, indices: w.add(new Uint16Array(idx), 'SCALAR', { target: 34963 }), material: colors.indexOf(color ?? '1,1,1') }] })
@@ -59,6 +60,21 @@ test('models with other proportions, units and missing parts become masters the 
   assert.ok(robot.virtual.includes('wrist_R') && !(boy.virtual ?? []).includes('wrist_R'))
   const wrist = boy.joints.find((j) => j.short === 'wrist_L'); assert.ok(wrist, '손목') // 벌린 팔은 내린 자세로 맞춘다
   assert.throws(() => buildCharacter(boxes([['Hips', null, [0, 0.5, 0], [0, 0, 0], [0.2, 0.2, 0.2]]]), FORMS.boxy), /head|머리|관절/)
+})
+
+test('a one-piece animal without separate face, head or mouth is set up from the form alone', () => {
+  // 몸·머리·귀·눈이 한 메시인 모델(무료 동물 모델에 흔하다)
+  const one = [['root', null, [0, 0, 0]], ['body', 'root', [0, 0, 0], [0, 0.45, 0], [0.5, 0.5, 0.7], '0.9,0.5,0.2', [[[0.15, 0.8, 0.25], [0.08, 0.2, 0.06]], [[-0.15, 0.8, 0.25], [0.08, 0.2, 0.06]], [[0.12, 0.5, 0.36], [0.08, 0.1, 0.02]], [[-0.12, 0.5, 0.36], [0.08, 0.1, 0.02]]]],
+    ...[['front', 0.2], ['back', -0.2]].flatMap(([n, z]) => [['left', 1], ['right', -1]].map(([s, k]) => [`leg-${n}-${s}`, 'root', [0.15 * k, 0.2, z], [0, -0.1, 0], [0.12, 0.2, 0.12], '0.6,0.4,0.2']))]
+  const f = form('cubby', 'BOX-CHAR-CUBBY', '큐비', 'quad', 0.9, { rig: { body: 'quad', height: 0.9, map: { body: 'root', head: 'body' }, at: { body: [0, 0.4, -0.1], head: [0, 0.45, 0] }, wear: { ears: { joint: 'head', above: 0.72 } } }, face: { pick: { eyes: [[0.12, 0.5, 0.37], [-0.12, 0.5, 0.37]] }, draw: { mouth: { at: [0, 0.36], w: 0.14, h: 0.02, curve: 0.2, color: '#5a2f2a' } } }, motion: { avoid: ['m_fall_face'] } })
+  const { pack, master, glb } = buildCharacter(boxes(one), f), part = (n) => master.parts.find((p) => p.name.endsWith(n)), top = (p) => Math.max(...p.points.map((q) => q[1])); checkPack(pack)
+  assert.ok(Math.abs(master.height - 0.9) < 0.02 && part('_m_body').vertices > 0 && part('_m_head').vertices > 0, '몸과 머리를 나눈다')
+  assert.ok(part('_m_eyes') && part('_m_mouth') && part('_m_mouth').points.every((q) => q[2] > 0), '고른 눈과 그린 입')
+  assert.ok(top(part('_m_wear_ears_head')) > top(part('_m_head')) + 0.1, '귀는 몸이 닿는 자리로 세지 않는다')
+  for (const [id] of EXPRESSION_LIST) assert.ok(id === 'default' || master.expressions.includes(id), id)
+  // 꼭짓점이 적어 턱을 못 재는 얼굴에서도 눈물은 눈 아래로 흐른다
+  const face = faceMarks(master), eyes = Math.min(...part('_m_eyes').points.map((q) => q[1])); assert.ok(face.chin + 0.035 < Math.min(...face.tear.map((e) => e.y)) && face.tear.every((e) => e.y < eyes), '눈물의 끝은 눈보다 아래')
+  assert.deepEqual(readGlb(glb).json.meshes.find((m) => /_m_eyes$/.test(m.name)).extras.targetNames.includes('cry'), true); assert.deepEqual(pack.motion.avoid, ['m_fall_face'])
 })
 
 test('registration never touches the nine existing characters and rejects bad forms', () => {
