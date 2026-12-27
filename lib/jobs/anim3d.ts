@@ -220,6 +220,8 @@ const cutPath = (ws: string, key: string, quality: Anim3dQuality) => `anim3d/${w
 type Stored = { sha256: string; bytes: number }
 const storedCut = (blobs: JobBlobStore, path: string) => blobs.getJson<Stored>(path.replace(/mp4$/, 'json'))
 async function rendererMode(): Promise<string> { const { glMode } = await import('../anim3d/three/browser.mjs' as string); return glMode().mode }
+/** 견적과 '이미 그린 CUT' 은 실제로 그리는 Worker 의 렌더러 기준이다. API 서버에는 GPU 라이브러리가 없으므로 제 것을 보지 않는다. */
+const quoteRenderer = async (env: Env) => env.ANIM3D_GL || (env.ANIM3D_MODE === 'on' && env.ANIM3D_WORKER !== 'on' ? 'lavapipe' : await rendererMode())
 /** 품질마다 아직 그리지 않은 CUT 만 계산한 견적 */
 async function estimates(blobs: JobBlobStore, ws: string, summary: Anim3dSummary, keys: Record<string, string> | undefined, renderer: string) {
   const one = async (quality: Anim3dQuality) => {
@@ -246,7 +248,11 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
   if (state.enabled && !anim3dAllowed(ws, env)) Object.assign(state, { enabled: false, message: `이 작업공간은 3D 제작이 허용되지 않았습니다. 작업공간 코드: ${ws.slice(0, 16)}` })
   if (input.taskType === 'job_anim3d_check' && input.probe === true) return { enabled: state.enabled, mode: state.mode, message: state.message }
   if (!state.enabled) throw new JobError('ANIM3D_DISABLED', state.message)
-  if (input.taskType === 'job_anim3d_asset') return input.legacyBlob === true ? (await import('../storageAudit.js')).auditLegacyBlob() : importAssets(blobs, input, env) // legacyBlob: 옛 Blob 에만 남은 데이터를 세는 읽기 전용 점검
+  if (input.taskType === 'job_anim3d_asset') { // legacyBlob: 옛 Blob 에만 남은 데이터를 세고(copy 면 R2 로 복사·대조), Blob 은 읽기만 한다
+    if (input.legacyBlob !== true) return importAssets(blobs, input, env)
+    const audit = await import('../storageAudit.js')
+    return input.copy === true ? audit.copyLegacyBlob() : audit.auditLegacyBlob()
+  }
   const version = masterVersion(env), allowed = anim3dUniverses(env)
 
   if (input.taskType === 'job_anim3d_check') { // 무료: 저장·Job·AI 호출 없음
@@ -261,7 +267,7 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
     // 이야기(기획안 문장 또는 이야기 구조)를 주면 서버가 연출 계획으로 바꿔 돌려준다. 화면은 그 계획을 저장한다
     const story = input.story ?? (input.plan?.schema === 'globloani.story/1' ? input.plan : undefined)
     if (story !== undefined && typeof story !== 'string' && (typeof story !== 'object' || !story)) throw bad('이야기(story)가 올바르지 않습니다.')
-    const renderer = await rendererMode()
+    const renderer = await quoteRenderer(env)
     const r = await compute({ op: input.preview === true && story === undefined ? 'preview' : 'check', precheck: true, renderer, masterVersion: version, allowed, ...(story !== undefined ? { story } : sourceOf(input)) }, assets)
     if (!r.ok) return { valid: false, errors: r.errors, ...(r.story ? { story: r.story } : {}) }
     const costs = await estimates(blobs, ws, r.summary, r.keys, renderer)
@@ -295,7 +301,7 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
   if (ep.productionMasterBrief?.episodeExtensions?.globloAni?.productionType !== 'globloani-silent-comedy') throw bad('GlobloAni 프로젝트에서만 3D 제작을 할 수 있습니다.')
   if (ep.anim3d?.approval?.hash !== input.approvalHash) throw new JobError('ANIM3D_CLOUD_SNAPSHOT_REQUIRED', '저장된 프로젝트에 이 연출의 승인이 없습니다. 다시 승인하고 저장하세요.')
   const source = sourceOf(ep.anim3d)
-  const renderer = await rendererMode()
+  const renderer = await quoteRenderer(env)
   const made = await compute<{ ok: boolean; errors: any[]; summary: Anim3dSummary; keys?: Record<string, string> }>({ op: 'check', renderer, masterVersion: version, ...source, allowed }, await anim3dAssets(blobs, env))
   if (!made.ok || made.summary.approvalHash !== input.approvalHash) throw new JobError('ANIM3D_APPROVAL_CHANGED', '승인한 뒤 연출·MASTER·엔진·렌더 설정이 바뀌었습니다. 미리보기를 다시 확인하고 승인해 주세요.')
   const quote = (await estimates(blobs, ws, made.summary, made.keys, renderer))[quality]
@@ -416,7 +422,7 @@ export function anim3dExecutor(env: Env = process.env): StageExecutor {
           await report()
           if (r.stopped) throw new StageError('ANIM3D_TIMEOUT', timeoutText)
           if (r.code === 4) throw new StageError('ANIM3D_MEMORY', `렌더 메모리가 한도(${maxMb}MB)를 넘어 중단했습니다.`)
-          if (r.code !== 0) throw new StageError('ANIM3D_RENDER', `3D 렌더 실패: ${r.stderr.split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300)}`, true)
+          if (r.code !== 0) throw new StageError('ANIM3D_RENDER', `3D 렌더 실패: ${(r.stderr.split('\n').find((x) => /Error/.test(x)) ?? r.stderr.split('\n').filter(Boolean).slice(-2).join(' ')).slice(0, 300)}`, true)
           const s = JSON.parse(await readFile(statsFile, 'utf8'))
           if (s.errors?.length) throw new StageError('ANIM3D_RENDER', `3D 렌더 오류: ${String(s.errors[0]).slice(0, 200)}`, true)
           Object.assign(stats, { framesRendered: s.framesRendered + s.framesRepeated, peakMB: s.peakPssMB })

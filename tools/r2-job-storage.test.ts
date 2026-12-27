@@ -216,3 +216,19 @@ test('legacy Blob audit counts what exists only there and changes nothing', asyn
   assert.deepEqual([r.files, r.bytes, r.onlyInBlob, r.onlyInBlobBytes, r.kinds.renders.onlyInBlob], [3, 41, 2, 31, 1])
   assert.equal((await auditLegacyBlob({ blob: async () => { throw new Error('suspended') } })).readable, false)
 })
+
+test('legacy Blob copy verifies every file, never overwrites R2, never writes to Blob and resumes', async () => {
+  const { copyLegacyBlob } = await import('../lib/storageAudit.js')
+  const old = new Map([['renders/a.mp4', 'new?'], ['renders/b.mp4', 'video'], ['jobs/x.json', '{}'], ['jobs/broken.json', 'zz'], [`tracker-sync/${'a'.repeat(64)}/episodes/e.json`, '{}']]), r2 = new Map<string, Buffer>([['renders/a.mp4', Buffer.from('kept')]])
+  const page = (m: Map<string, any>) => async () => ({ blobs: [...m].map(([pathname, v]) => ({ pathname, size: v.length })), hasMore: false })
+  const o = {
+    blob: page(old), r2: async () => page(r2)(), read: async (p: string) => ({ bytes: Buffer.from(p === 'jobs/broken.json' ? 'z' : old.get(p)!) }),
+    create: async (p: string, b: Buffer) => { if (r2.has(p)) return false; r2.set(p, b); return true }, readBack: async (p: string) => r2.get(p) ?? null,
+  }
+  const later = await copyLegacyBlob({ ...o, maxMs: -1 }); assert.deepEqual([later.copied, later.remaining], [0, 3])
+  const r = await copyLegacyBlob(o)
+  assert.deepEqual([r.copied, r.remaining, r.skipped, r.failed.map((f) => f.path)], [2, 0, 1, ['jobs/broken.json']])
+  assert.equal(r2.get('renders/a.mp4')!.toString(), 'kept'); assert.equal(r2.get('renders/b.mp4')!.toString(), 'video'); assert.equal(r2.has('jobs/broken.json'), false)
+  assert.equal((await copyLegacyBlob(o)).copied, 0)
+  await assert.rejects(copyLegacyBlob({ ...o, r2: async () => ({ blobs: [], hasMore: true, cursor: 'x' }) }), /끝까지/)
+})

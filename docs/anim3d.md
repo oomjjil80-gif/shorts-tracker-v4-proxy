@@ -51,7 +51,7 @@
 | `ANIM3D_GL` | 자동 | `mesa-vulkan-drivers` 가 있으면 lavapipe, 없으면 SwiftShader(구운 조명 장면 실측 2.4배 느림) |
 
 렌더 중에는 그 Worker 가 다른 Job 을 처리하지 못한다. Worker 가 하나뿐이면 켜기 전에 이 점을 정해야 한다.
-Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="... mesa-vulkan-drivers"` 가 필요하다(운영에서 확인 전).
+Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="... libnss3 libnspr4 libexpat1 mesa-vulkan-drivers"` 가 필요하다(맨 앞 `...` 필수).
 실제 서버 시험 절차와 비용 상한은 `docs/anim3d-railway-test.md`.
 
 ## 켜는 순서
@@ -63,8 +63,10 @@ Railway(Railpack)에서 lavapipe 를 쓰려면 `RAILPACK_DEPLOY_APT_PACKAGES="..
 
    | 서비스 | 변수 |
    |---|---|
-   | API `tracker-api-continuity` | `ANIM3D_MODE=on` · `ANIM3D_ASSETS_PACK=<묶음 이름>` · `ANIM3D_UNIVERSES=<세계관>` · `ANIM3D_WORKSPACES=<작업공간 코드>` · `RAILPACK_DEPLOY_APT_PACKAGES=libnss3 libnspr4 libexpat1 mesa-vulkan-drivers` |
-   | Worker `shorts-tracker-v4-proxy` | 위 네 개에서 `ANIM3D_WORKSPACES` 만 빼고 같음 + `ANIM3D_WORKER=on` · `ANIM3D_RENDER_WORKERS=1` |
+   | API `tracker-api-continuity` | `ANIM3D_MODE=on` · `ANIM3D_ASSETS_PACK=<묶음 이름>` · `ANIM3D_UNIVERSES=<세계관>` · `ANIM3D_WORKSPACES=<작업공간 코드>` |
+   | Worker `shorts-tracker-v4-proxy` | 위 네 개에서 `ANIM3D_WORKSPACES` 만 빼고 같음 + `ANIM3D_WORKER=on` · `ANIM3D_RENDER_WORKERS=1` · `RAILPACK_DEPLOY_APT_PACKAGES=... libnss3 libnspr4 libexpat1 mesa-vulkan-drivers` |
+
+   값 맨 앞의 `...` 를 빼면 안 된다. Railpack 은 `...` 가 없으면 기본 설치 목록을 덮어쓰고, Node 25 이상에 필요한 `libatomic1` 이 빠져 서버가 시작하자마자 종료된다(2026-12-28 운영 장애 원인). 이 변수는 렌더하는 Worker 에만 넣는다.
 
    GlobloAni 를 켤 때만 두 서비스에 `ANIM3D_RIGHTS_CONFIRMED=yes` 를 더한다.
 3. 화면은 기기마다 주소 뒤에 `?anim3d=1` 로 켠다(`?anim3d=0` 으로 끈다). 작업공간이 허용되지 않았다는 안내가 나오면 거기 적힌 코드를 `ANIM3D_WORKSPACES` 에 넣는다.
