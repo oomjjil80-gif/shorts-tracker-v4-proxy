@@ -6,7 +6,7 @@ import test from 'node:test'
 import { createMemoryBlobStore, sha256 } from '../lib/jobs/blobs.js'
 import { createJobStore } from '../lib/jobs/store.js'
 import { createJobsHttp } from '../lib/jobs/http.js'
-import { anim3dAllowed, anim3dAssets, anim3dHttp, anim3dMonthly, anim3dQuote, assetFilePath, anim3dState, renderWorkers } from '../lib/jobs/anim3d.js'
+import { anim3dAllowed, anim3dAssets, anim3dHttp, anim3dMonthly, anim3dQuote, assetFilePath, anim3dState, anim3dUniverses, renderWorkers } from '../lib/jobs/anim3d.js'
 import { firstStage, nextStage } from '../lib/jobs/pipeline.js'
 import { parseFillDirectionsInput, fillDirectionsPrompt, pickAnim3dPlan } from '../lib/story/sceneDirection.js'
 import { runOnce } from '../worker/runJob.js'
@@ -49,6 +49,12 @@ test('flag is off by default, needs rights in production and never runs test mod
   assert.equal(anim3dState({}).enabled, false)
   assert.equal(anim3dState({ ANIM3D_MODE: 'on' }).enabled, false)
   assert.equal(anim3dState({ ANIM3D_MODE: 'on', ANIM3D_RIGHTS_CONFIRMED: 'yes' }).enabled, true)
+  // 권리를 확인한 세계관만 먼저 열기: GlobloAni 는 이름을 적어도 전체 권리 확인 전에는 열리지 않는다
+  assert.equal(anim3dState({ ANIM3D_MODE: 'on', ANIM3D_UNIVERSES: 'starwood' }).enabled, true)
+  assert.equal(anim3dState({ ANIM3D_MODE: 'on', ANIM3D_UNIVERSES: 'globloani' }).enabled, false)
+  assert.deepEqual(anim3dUniverses({ ANIM3D_MODE: 'on', ANIM3D_UNIVERSES: 'globloani, starwood' }), ['starwood'])
+  assert.deepEqual(anim3dUniverses({ ANIM3D_MODE: 'on', ANIM3D_UNIVERSES: 'globloani,starwood', ANIM3D_RIGHTS_CONFIRMED: 'yes' }), ['globloani', 'starwood'])
+  assert.equal(anim3dUniverses({ ANIM3D_MODE: 'test' }), undefined)
   assert.equal(anim3dState({ ANIM3D_MODE: 'test', RAILWAY_ENVIRONMENT_NAME: 'production' }).enabled, false)
   assert.equal(anim3dState({ ANIM3D_MODE: 'on', ANIM3D_RIGHTS_CONFIRMED: 'yes', ANIM3D_ASSETS_PACK: 'test-1' }).enabled, false) // 시험용 자산은 운영에서 쓰지 않는다
   setEnv({})

@@ -109,3 +109,14 @@ test('a story that opens with someone holding a thing starts with it in the hand
   assert.equal(heldBy('뉴비가 공을 들고 기뻐한다.'), 'noob')
   assert.notEqual(heldBy('뉴비가 공을 보고 기뻐한다.'), 'noob')
 })
+
+test('a universe can be opened alone: the screen list, the guide and every build are limited to it', { skip: skip2 }, async () => {
+  const { buildProject, directorGuide, listUniverses } = await import('../lib/anim3d/project.mjs'), masterVersion = '1.8.0-rc2'
+  const all = listUniverses({ masterVersion }); assert.ok(all[0].id === 'globloani' && all[0].characters.some((c) => c.name === '뉴비') && all.every((u) => u.name && u.characters.length))
+  const other = all.find((u) => u.id === 'starwood') ?? all[1]; if (!other) return
+  assert.deepEqual(listUniverses({ masterVersion, allowed: [other.id] }).map((u) => u.id), [other.id])
+  const guide = directorGuide(masterVersion, other.id, [other.id]); for (const w of ['noob', 'gubby', '구비', '뉴비']) assert.ok(!(guide.prompt + guide.planPrompt).includes(w), `다른 세계관의 지시문에 ${w} 가 남았다`)
+  assert.equal(directorGuide(masterVersion, null, [other.id]).errors[0].code, 'UNIVERSE_NOT_ALLOWED')
+  assert.equal(buildProject({ story: '뉴비가 달린다.', masterVersion, allowed: [other.id] }).errors[0].code, 'UNIVERSE_NOT_ALLOWED')
+  assert.equal(buildProject({ plan: { schema: 'globloani.plan/1', background: 'park', cast: [{ id: 'noob', character: 'noob', pos: [0, 0] }], scenes: [{ steps: [] }] }, masterVersion, allowed: [other.id] }).errors[0].code, 'UNIVERSE_NOT_ALLOWED')
+})

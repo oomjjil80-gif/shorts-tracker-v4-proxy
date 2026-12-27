@@ -30,10 +30,18 @@ const bad = (message: string) => new JobError('BAD_REQUEST', message)
 const okId = (x: unknown): x is string => typeof x === 'string' && /^[\w-]{1,100}$/.test(x)
 const okHash = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x)
 
+/**
+ * 만들 수 있는 세계관(undefined = 등록된 것 모두). ANIM3D_UNIVERSES 에 쉼표로 적으면 그 세계관만 보이고 만들어진다.
+ * 운영(on)에서 전체 권리 확인(ANIM3D_RIGHTS_CONFIRMED=yes) 전이면 적은 것만, 그중에서도 GlobloAni 는 뺀다. 적지 않으면 아무것도 만들 수 없다.
+ */
+export function anim3dUniverses(env: Env = process.env): string[] | undefined {
+  const list = (env.ANIM3D_UNIVERSES ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z][a-z0-9_]{1,30}$/.test(x)), closed = env.ANIM3D_MODE === 'on' && env.ANIM3D_RIGHTS_CONFIRMED !== 'yes'
+  return closed ? list.filter((x) => x !== 'globloani') : list.length ? list : undefined
+}
 /** 기능 플래그. 기본은 꺼짐. 운영(on)은 캐릭터 권리 확인을 따로 적어야 켜지고, 검증(test)은 운영 배포에서 켜지지 않는다. */
 export function anim3dState(env: Env = process.env): { enabled: boolean; mode: string; message: string } {
   const mode = String(env.ANIM3D_MODE || 'off')
-  if (mode === 'on' && env.ANIM3D_RIGHTS_CONFIRMED !== 'yes') return { enabled: false, mode, message: '캐릭터 이용 권리 확인 전이라 3D 제작을 켤 수 없습니다.' }
+  if (mode === 'on' && env.ANIM3D_RIGHTS_CONFIRMED !== 'yes' && !anim3dUniverses(env)?.length) return { enabled: false, mode, message: '캐릭터 이용 권리 확인 전이라 3D 제작을 켤 수 없습니다.' }
   if (mode === 'on' && env.ANIM3D_ASSETS_PACK?.startsWith('test-')) return { enabled: false, mode, message: '시험용 캐릭터 자산은 운영에서 사용할 수 없습니다.' }
   if (mode === 'test' && (env.RAILWAY_ENVIRONMENT_NAME === 'production' || env.VERCEL_ENV === 'production')) return { enabled: false, mode, message: '3D 제작 검증 모드는 운영 배포에서 사용할 수 없습니다.' }
   if (mode !== 'on' && mode !== 'test') return { enabled: false, mode: 'off', message: '3D 애니메이션 제작 기능이 꺼져 있습니다.' }
@@ -215,16 +223,22 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
   if (state.enabled && !anim3dAllowed(ws, env)) Object.assign(state, { enabled: false, message: `이 작업공간은 3D 제작이 허용되지 않았습니다. 작업공간 코드: ${ws.slice(0, 16)}` })
   if (input.taskType === 'job_anim3d_check' && input.probe === true) return { enabled: state.enabled, mode: state.mode, message: state.message }
   if (!state.enabled) throw new JobError('ANIM3D_DISABLED', state.message)
-  const version = masterVersion(env)
+  const version = masterVersion(env), allowed = anim3dUniverses(env)
 
   if (input.taskType === 'job_anim3d_check') { // 무료: 저장·Job·AI 호출 없음
     const assets = await anim3dAssets(blobs, env)
-    if (input.guide === true) return compute({ op: 'guide', masterVersion: version }, assets)
+    if (input.universes === true) return compute({ op: 'universes', masterVersion: version, allowed }, assets) // 화면의 세계관 선택 목록
+    if (input.guide === true) {
+      if (input.universe !== undefined && !/^[a-z][a-z0-9_]{1,30}(@[\w.-]{1,20})?$/.test(String(input.universe))) throw bad('세계관을 확인하세요.')
+      const guide = await compute({ op: 'guide', masterVersion: version, allowed, ...(input.universe ? { universe: String(input.universe) } : {}) }, assets)
+      if (!guide.ok) throw bad(guide.errors[0].message)
+      return guide
+    }
     // 이야기(기획안 문장 또는 이야기 구조)를 주면 서버가 연출 계획으로 바꿔 돌려준다. 화면은 그 계획을 저장한다
     const story = input.story ?? (input.plan?.schema === 'globloani.story/1' ? input.plan : undefined)
     if (story !== undefined && typeof story !== 'string' && (typeof story !== 'object' || !story)) throw bad('이야기(story)가 올바르지 않습니다.')
     const renderer = await rendererMode()
-    const r = await compute({ op: input.preview === true && story === undefined ? 'preview' : 'check', precheck: true, renderer, masterVersion: version, ...(story !== undefined ? { story } : sourceOf(input)) }, assets)
+    const r = await compute({ op: input.preview === true && story === undefined ? 'preview' : 'check', precheck: true, renderer, masterVersion: version, allowed, ...(story !== undefined ? { story } : sourceOf(input)) }, assets)
     if (!r.ok) return { valid: false, errors: r.errors, ...(r.story ? { story: r.story } : {}) }
     const costs = await estimates(blobs, ws, r.summary, r.keys, renderer)
     return { valid: true, errors: [], summary: r.summary, estimate: costs.final, estimates: costs, monthly: anim3dMonthly(r.summary.frames, r.summary.world, r.summary.studio), ...(r.html ? { html: r.html } : {}), ...(r.plan ? { plan: r.plan, story: r.story, report: r.report } : {}) }
@@ -258,7 +272,7 @@ export async function anim3dHttp(store: () => Promise<JobStore>, blobs: JobBlobS
   if (ep.anim3d?.approval?.hash !== input.approvalHash) throw new JobError('ANIM3D_CLOUD_SNAPSHOT_REQUIRED', '저장된 프로젝트에 이 연출의 승인이 없습니다. 다시 승인하고 저장하세요.')
   const source = sourceOf(ep.anim3d)
   const renderer = await rendererMode()
-  const made = await compute<{ ok: boolean; errors: any[]; summary: Anim3dSummary; keys?: Record<string, string> }>({ op: 'check', renderer, masterVersion: version, ...source }, await anim3dAssets(blobs, env))
+  const made = await compute<{ ok: boolean; errors: any[]; summary: Anim3dSummary; keys?: Record<string, string> }>({ op: 'check', renderer, masterVersion: version, ...source, allowed }, await anim3dAssets(blobs, env))
   if (!made.ok || made.summary.approvalHash !== input.approvalHash) throw new JobError('ANIM3D_APPROVAL_CHANGED', '승인한 뒤 연출·MASTER·엔진·렌더 설정이 바뀌었습니다. 미리보기를 다시 확인하고 승인해 주세요.')
   const quote = (await estimates(blobs, ws, made.summary, made.keys, renderer))[quality]
   const approval = await requireApproval(blobs, { ws, input, quote })
@@ -313,7 +327,7 @@ export function anim3dExecutor(env: Env = process.env): StageExecutor {
       const dir = await mkdtemp(join(tmpdir(), 'anim3d-render-'))
       try {
         const scene = join(dir, 'scene.json')
-        const made = await compute<{ ok: boolean; summary: Anim3dSummary; keys: Record<string, string> }>({ op: 'prepare', masterVersion: plan.masterVersion, ...plan.source, out: scene, renderer }, assets, { signal, limit: 9 })
+        const made = await compute<{ ok: boolean; summary: Anim3dSummary; keys: Record<string, string> }>({ op: 'prepare', masterVersion: plan.masterVersion, ...plan.source, out: scene, renderer, allowed: anim3dUniverses(env) }, assets, { signal, limit: 9 })
         // 승인 당시와 MASTER·엔진·설정이 하나라도 다르면 렌더하지 않는다
         if (!made.ok || made.summary.approvalHash !== plan.summary.approvalHash) throw new StageError('ANIM3D_APPROVAL_CHANGED', '승인 이후 MASTER·엔진·렌더 설정이 바뀌어 렌더하지 않았습니다. 다시 승인해 주세요.')
         // 승인한 연출로 컴파일한 장면을 결과와 함께 남긴다(복구·확인용)
