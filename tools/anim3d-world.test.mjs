@@ -191,7 +191,10 @@ test('the same moment is played differently by character and partner, and never 
   assert.ok(new Set(cast.map((c) => tint(c, 'smile'))).size >= 4)
   assert.notEqual(tint('gubby', 'smile', 'noob'), tint('gubby', 'smile', 'black')) // 같은 미소도 상대가 다르면 다르다
   assert.equal(afterShock('noob', 'gubby').face, 'scared'); assert.equal(afterShock('noob', 'black').face, 'flustered') // 착한 뉴비는 맞수가 넘어져도 비웃지 않는다
-  assert.equal(PERSONA_STATUS, 'draft')
+  assert.equal(PERSONA_STATUS, 'confirmed')
+  for (const c of cast.filter((x) => x !== 'cleaning_robot')) for (const p of cast) for (const mine of [false, true]) assert.ok((TONES[respond(c, 'harm', p, { mine, hurt: true }).face] ?? 0) <= 0, `${c} 는 정말 다친 ${p} 를 비웃지 않는다`)
+  for (const c of ['black', 'rich']) for (const f of ['sad', 'scared', 'flustered', 'happy', 'cry']) assert.equal(tint(c, f), f) // 슬픔·공포·당황·기쁨을 그대로 드러낼 수 있다
+  assert.deepEqual([respond('black', 'harm', 'noob', { mine: true, hurt: true }).face, respond('rich', 'kind').face], ['sad', 'flustered']) // 뉘우침과 감동
   assert.notDeepEqual(respond('black', 'harm', 'noob'), respond('black', 'harm', 'noob', { mood: 'thanks' })) // 앞서 있었던 일에 따라 달라진다
   assert.equal(respond('gubby', 'harm', 'black', { mood: 'grudge' }).face, 'happy')
   const past = [{ type: 'take', t: 1, from: 'gubby', to: 'black' }, { type: 'hug', t: 2, from: 'mom', to: 'gubby' }], self = (x) => x
